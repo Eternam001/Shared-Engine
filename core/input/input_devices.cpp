@@ -86,7 +86,7 @@ void EnregistreClavier(int s, HWND window, UINT message, WPARAM touche, LPARAM d
     const std::uint8_t code = ToucheUnity(touche, details);
     if (!code) return;
     if (cl.nombreTouches == cl.touches.size()) AnnuleClavier(s);
-    cl.touches[cl.nombreTouches++] = {code, appui};
+    cl.touches[cl.nombreTouches++] = {code, appui, ++v.prochaineSequenceEntree};
 }
 
 
@@ -277,26 +277,33 @@ void AppliqueEtatClavier(int s, void* clavier, EvenementClavierUnity& evenement)
     apiClavier.tempsEvenement(&evenement, apiClavier.tempsEntrees(nullptr), nullptr);
     const int precedent = traiteToucheDeSession;
     traiteToucheDeSession = s;
+    // Synchronous InputSystem shortcut handlers (e.g. F1 skip turn, spell hotkeys)
+    // clear combat previews and access per-session entity/zone statics.
+    const int cible = (GetCurrentThreadId() == mainThread && EstSessionSecondaire(s))
+        ? s : SESSION_INDETERMINEE;
+    const auto avant = EntreContexteVisuel(cible, OrigineBascule::PointeurUi);
     __try {
         constexpr int miseAJourParDefaut = 0;
         apiClavier.appliqueEtat(clavier, &evenement, miseAJourParDefaut, nullptr);
     } __finally {
+        QuitteContexteVisuel(avant);
         traiteToucheDeSession = precedent;
     }
 }
 
 
-void ActualiseClavier(int s) {
-    if (!apiClavierPrete || !EstSessionSecondaire(s)) return;
+static void* PrepareClavierSession(int s, void*& referenceClavier) {
+    referenceClavier = nullptr;
+    if (!apiClavierPrete || !EstSessionSecondaire(s)) return nullptr;
     auto& v = vues[s];
     auto& cl = claviers[s];
-    if (!v.window || !v.hasFrame || !cl.lecteurB) return;
+    if (!v.window || !v.hasFrame || !cl.lecteurB) return nullptr;
     if (!cl.peripherique && !ApparieClavier(s)) {
         if (!cl.journaliseLecteurs && mondes[s].affiche) {
             cl.journaliseLecteurs = true;
             Log("input=keyboard_devices_unavailable");
         }
-        return;
+        return nullptr;
     }
 
     auto& evenement = cl.evenement;
@@ -309,13 +316,13 @@ void ActualiseClavier(int s) {
         }
         cl.restaureCourant = false;
     }
-    if (!cl.nombreTouches && !cl.efface) return;
-    if (!cl.peripherique) return;
+    if (!cl.nombreTouches && !cl.efface) return nullptr;
+    if (!cl.peripherique) return nullptr;
     void* clavier = vueApi.target(cl.peripherique);
     if (!PeripheriquesIsoles(s, clavier, cl.souris ? vueApi.target(cl.souris) : nullptr)) {
         LibereClavier(s, true);
         LogVerbose("input=keyboard_pairing_reset");
-        return;
+        return nullptr;
     }
     if (!apiClavier.peripheriqueActif(clavier, nullptr)) {
         if (apiClavier.activePeripherique) {
@@ -330,14 +337,14 @@ void ActualiseClavier(int s) {
             cl.journaliseInactif = true;
             Log("input=keyboard_suspended_by_unity");
         }
-        return;
+        return nullptr;
     }
-    void* referenceClavier = cl.peripherique;
+    referenceClavier = cl.peripherique;
     if (cl.efface) {
         cl.efface = false;
         evenement.etat = {};
         AppliqueEtatClavier(s, clavier, evenement);
-        if (cl.peripherique != referenceClavier) return;
+        if (cl.peripherique != referenceClavier) return nullptr;
         if (!focus && SessionFenetrePremierPlan() == 0) {
             if (cl.clavierA) {
                 if (void* clavierA = vueApi.target(cl.clavierA)) {
@@ -351,24 +358,137 @@ void ActualiseClavier(int s) {
             cl.restaureCourant = true;
         }
     }
+    return focus ? clavier : nullptr;
+}
+
+
+static bool TraiteToucheClavier(int s, void* clavier, void* referenceClavier, const ToucheFenetre& entree) {
+    auto& v = vues[s];
+    auto& cl = claviers[s];
+    if (!v.window || GetForegroundWindow() != v.window || cl.peripherique != referenceClavier) {
+        return false;
+    }
+    apiClavier.rendCourant(clavier, nullptr);
+    apiClavier.etatTouche(cl.evenement.etat.data(), entree.touche, entree.appui, nullptr);
+    AppliqueEtatClavier(s, clavier, cl.evenement);
+    if (cl.peripherique != referenceClavier) return false;
+    if (entree.appui && !cl.journaliseUneTouche) {
+        cl.journaliseUneTouche = true;
+        void* controle = apiClavier.controleTouche(clavier, entree.touche, nullptr);
+        LogVerbose(controle && apiClavier.toucheEnfoncee(controle, nullptr)
+            ? "input=keyboard_press_verified"
+            : "input=keyboard_press_missing");
+    }
+    cl.restaureCourant = true;
+    return true;
+}
+
+
+bool AClicCarteEnAttente(int s) {
+    if (!EstSessionSecondaire(s) || !apiMondePrete || !mondes[s].affiche || !FocusCarteSession(s)) {
+        return false;
+    }
+    const int trame = apiMonde.trame();
+    // Only left (0) and right (1) buttons are consumed by InteractiveCellManager.
+    return mondes[s].boutons[0].EnAttenteLecture(trame)
+        || mondes[s].boutons[1].EnAttenteLecture(trame);
+}
+
+
+void ActualiseClavier(int s) {
+    void* referenceClavier = nullptr;
+    void* clavier = PrepareClavierSession(s, referenceClavier);
+    if (!clavier) return;
+    auto& cl = claviers[s];
     const auto touches = cl.touches;
     const size_t nombre = cl.nombreTouches;
     cl.nombreTouches = 0;
-    if (nombre) apiClavier.rendCourant(clavier, nullptr);
-    for (size_t i = 0; i < nombre && v.window && GetForegroundWindow() == v.window; ++i) {
-        const auto [touche, appui] = touches[i];
-        apiClavier.etatTouche(evenement.etat.data(), touche, appui, nullptr);
-        AppliqueEtatClavier(s, clavier, evenement);
-        if (cl.peripherique != referenceClavier) return;
-        if (appui && !cl.journaliseUneTouche) {
-            cl.journaliseUneTouche = true;
-            void* controle = apiClavier.controleTouche(clavier, touche, nullptr);
-            LogVerbose(controle && apiClavier.toucheEnfoncee(controle, nullptr)
-                ? "input=keyboard_press_verified"
-                : "input=keyboard_press_missing");
-        }
+    for (size_t i = 0; i < nombre; ++i) {
+        if (!TraiteToucheClavier(s, clavier, referenceClavier, touches[i])) return;
     }
-    if (nombre) cl.restaureCourant = true;
+}
+
+
+void ActualiseEntreesFenetre(int s) {
+    static thread_local bool enCours = false;
+    if (enCours || !EstSessionSecondaire(s)) return;
+    auto& v = vues[s];
+    auto& cl = claviers[s];
+    if (!v.window) return;
+
+    enCours = true;
+    __try {
+        void* referenceClavier = nullptr;
+        void* clavier = apiClavierPrete ? PrepareClavierSession(s, referenceClavier) : nullptr;
+        const size_t nbPtr = v.nombreEntrees;
+        const size_t nbKey = clavier ? cl.nombreTouches : 0;
+        if (!nbPtr && !nbKey) return;
+
+        void* panneau = nbPtr ? PanneauSecondaireCourant(s) : nullptr;
+        void* donnees = (nbPtr && v.donneesPointeurHandle) ? vueApi.target(v.donneesPointeurHandle) : nullptr;
+        size_t iPtr = 0;
+        size_t iKey = 0;
+
+        while (v.window && (iPtr < nbPtr || iKey < nbKey)) {
+            const bool aPtr = iPtr < nbPtr && iPtr < v.nombreEntrees;
+            const bool aKey = clavier && iKey < nbKey && iKey < cl.nombreTouches
+                && cl.peripherique == referenceClavier && GetForegroundWindow() == v.window;
+            if (!aPtr && !aKey) break;
+
+            const bool suivantClavier = aKey && (!aPtr || cl.touches[iKey].sequence < v.entrees[iPtr].sequence);
+            if (suivantClavier) {
+                // Keep shortcuts (F1, spell hotkeys) strictly behind any unread map click so
+                // F1 cannot cancel or overtake a fast spell click before InteractiveCellManager reads it.
+                if (AClicCarteEnAttente(s)) break;
+                const ToucheFenetre touche = cl.touches[iKey];
+                ++iKey;
+                if (!TraiteToucheClavier(s, clavier, referenceClavier, touche)) {
+                    clavier = nullptr;
+                }
+            } else {
+                const EvenementFenetre entree = v.entrees[iPtr];
+                if (AClicCarteEnAttente(s)) {
+                    const bool relacheBoutonEnfonce = entree.type == Entree::Relache
+                        && entree.bouton >= 0 && entree.bouton < 2
+                        && mondes[s].boutons[entree.bouton].enfonce;
+                    if (!relacheBoutonEnfonce && entree.type != Entree::Annule && entree.type != Entree::Quitte) {
+                        break;
+                    }
+                }
+                ++iPtr;
+                if (!panneau || !donnees) {
+                    OrienteEntreeCarte(s, nullptr, {}, entree);
+                } else if (!DistribuePointeur(s, panneau, donnees, entree)) {
+                    AnnuleAppuisCarte(s);
+                    Log("view=pointer_event_rejected");
+                    iPtr = nbPtr;
+                    break;
+                }
+                if (!v.window) break;
+                if (iPtr < nbPtr) {
+                    panneau = PanneauSecondaireCourant(s);
+                    donnees = v.donneesPointeurHandle ? vueApi.target(v.donneesPointeurHandle) : nullptr;
+                }
+            }
+        }
+
+        if (iPtr > 0) {
+            const size_t restant = v.nombreEntrees > iPtr ? v.nombreEntrees - iPtr : 0;
+            if (restant > 0) {
+                std::memmove(v.entrees.data(), v.entrees.data() + iPtr, restant * sizeof(EvenementFenetre));
+            }
+            v.nombreEntrees = restant;
+        }
+        if (iKey > 0) {
+            const size_t restant = cl.nombreTouches > iKey ? cl.nombreTouches - iKey : 0;
+            if (restant > 0) {
+                std::memmove(cl.touches.data(), cl.touches.data() + iKey, restant * sizeof(ToucheFenetre));
+            }
+            cl.nombreTouches = restant;
+        }
+    } __finally {
+        enCours = false;
+    }
 }
 
 
@@ -567,7 +687,7 @@ void OrienteEntreeCarte(int s, void* panneau, Coordonnees2 positionPanneau, cons
     const int trame = apiMonde.trame();
     auto& bouton = m.boutons[entree.bouton];
     if (entree.type == Entree::Relache) {
-        bouton.Relache(trame);
+        bouton.Relache(trame, {entree.position.x, HauteurVue(s) - 1.0f - entree.position.y, 0.0f});
     } else if (entree.type == Entree::Appui) {
         if (m.pointeurSurInterface) {
             if (!appuiBRetenuParInterfaceObserve) {
@@ -668,6 +788,10 @@ bool PositionCarteSession(int s, Coordonnees3& position) {
             position = bouton.position;
             return true;
         }
+        if (bouton.relache.Disponible(trame)) {
+            position = bouton.positionRelache;
+            return true;
+        }
     }
     if (mondes[s].pointeurSurInterface) {
         return false;
@@ -765,6 +889,14 @@ void AppelSourisCarte(void* service, std::uintptr_t suivant, AppelSession appel,
             LogVerbose("input=mouse_map_read_active");
         }
         AppelleLecteurSouris(service, suivant, appel, original, methode);
+        // InteractiveCellManager just consumed any pending map press/release for this frame.
+        // Immediately flush queued shortcuts (e.g. F1, next spell) once the click barrier clears.
+        if (appel == AppelSession::LitSourisGrille && EstSessionSecondaire(s) && vues[s].textureHandle
+            && (vues[s].nombreEntrees > 0 || claviers[s].nombreTouches > 0)
+            && !AClicCarteEnAttente(s)) {
+            ActualiseEntreesFenetre(s);
+            if (apiClavierPrete) ActualiseSouris(s);
+        }
     } __finally {
         QuitteContexteVisuel(avant);
     }

@@ -100,6 +100,7 @@ struct BoutonCarte {
     ImpulsionCarte appui;
     ImpulsionCarte relache;
     Coordonnees3 position;
+    Coordonnees3 positionRelache;
     bool enfonce;
 
     void Presse(int trame, Coordonnees3 positionAppui) {
@@ -107,12 +108,18 @@ struct BoutonCarte {
         appui = {trame, -1};
         relache = {};
         position = positionAppui;
+        positionRelache = positionAppui;
     }
 
     void Relache(int trame) {
+        Relache(trame, position);
+    }
+
+    void Relache(int trame, Coordonnees3 posRelache) {
         if (!enfonce) return;
         enfonce = false;
         relache = {trame, -1};
+        positionRelache = posRelache;
     }
 
     bool Maintenu(int trame) const {
@@ -126,6 +133,14 @@ struct BoutonCarte {
             return false;
         }
         return relache.Lire(trame);
+    }
+
+    bool EnAttenteLecture(int trame) const {
+        const bool appuiEnAttente = appui.trameReception >= 0 && appui.trameLecture < 0
+            && appui.Disponible(trame);
+        const bool relacheEnAttente = relache.trameReception >= 0 && relache.trameLecture < 0
+            && relache.Disponible(trame);
+        return appuiEnAttente || relacheEnAttente;
     }
 };
 

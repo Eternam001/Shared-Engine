@@ -87,6 +87,7 @@ struct VueSecondaire {
     bool positionUnityConnue;
     std::array<EvenementFenetre, 32> entrees;
     size_t nombreEntrees;
+    std::uint64_t prochaineSequenceEntree;
     std::array<EvenementClavierUi, 64> entreesClavierUi;
     size_t nombreEntreesClavierUi;
     bool champTexteActif;

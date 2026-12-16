@@ -3,6 +3,7 @@
 #include "presentation/view_state.h"
 #include "sessions/ui_state.h"
 #include "world/map_state.h"
+#include "world/world_state.h"
 #include "test_check.h"
 #include "input_desktop.h"
 
@@ -175,8 +176,53 @@ ContexteVisuelAnterieur EntreContexteVisuel(int, OrigineBascule) { CHECK(false);
 void QuitteContexteVisuel(const ContexteVisuelAnterieur&) { CHECK(false); }
 } // namespace shared_engine
 
+void MotionDoesNotCoalesceAcrossKeyboardEvent() {
+    auto& view = vues[slot];
+    auto& kb = claviers[slot];
+    view = {};
+    kb = {};
+    MemoriseEntree(slot, move);
+    CHECK(view.nombreEntrees == 1 && view.entrees[0].sequence == 1);
+    kb.touches[0] = {94, true, ++view.prochaineSequenceEntree};
+    kb.nombreTouches = 1;
+    MemoriseEntree(slot, {Entree::Deplace, {20, 21}, -1, 0, 0, 0});
+    CHECK(view.nombreEntrees == 2);
+    CHECK(view.entrees[0].sequence == 1 && kb.touches[0].sequence == 2 && view.entrees[1].sequence == 3);
+    kb = {};
+}
+
+void MapButtonPendingBarrierAndReleasePosition() {
+    BoutonCarte btn{};
+    btn.Presse(10, {100.0f, 200.0f, 0.0f});
+    btn.Relache(10, {104.0f, 205.0f, 0.0f});
+    // Before InteractiveCellManager polls on frame 10: press and release are both unread.
+    CHECK(btn.EnAttenteLecture(10));
+    // InteractiveCellManager reads press on frame 10, LitRelache defers release to frame 11.
+    CHECK(btn.appui.Lire(10));
+    CHECK(!btn.LitRelache(10));
+    // Still waiting for frame 11's release.
+    CHECK(btn.EnAttenteLecture(10));
+    CHECK(btn.EnAttenteLecture(11));
+    CHECK(btn.relache.Disponible(11));
+    CHECK(btn.positionRelache.x == 104.0f && btn.positionRelache.y == 205.0f);
+    // InteractiveCellManager reads deferred release on frame 11.
+    CHECK(btn.LitRelache(11));
+    // Immediately after LitSourisGrille on frame 11: barrier clears so F1 can fire.
+    CHECK(!btn.EnAttenteLecture(11));
+
+    // If the grid is not polled (modal UI), unread impulses auto-expire on frame +2.
+    BoutonCarte modalBtn{};
+    modalBtn.Presse(20, {10.0f, 20.0f, 0.0f});
+    modalBtn.Relache(20, {10.0f, 20.0f, 0.0f});
+    CHECK(modalBtn.EnAttenteLecture(20));
+    CHECK(modalBtn.EnAttenteLecture(21));
+    CHECK(!modalBtn.EnAttenteLecture(22));
+}
+
 int main() {
     MotionPreservesButtonTransitions();
+    MotionDoesNotCoalesceAcrossKeyboardEvent();
+    MapButtonPendingBarrierAndReleasePosition();
     OverflowCancelsOnlyTheAffectedView();
     PanelLossDefersReentrantEventsToTheNextDrain();
     VerifyDesktopInput();

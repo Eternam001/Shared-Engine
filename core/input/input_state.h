@@ -81,7 +81,7 @@ struct ApiClavier {
     bool (*focusTexteActif)(const void*);
 };
 
-struct ToucheFenetre { std::uint8_t touche; bool appui; };
+struct ToucheFenetre { std::uint8_t touche; bool appui; std::uint64_t sequence{}; };
 struct ClavierSecondaire {
     void* lecteurA;
     void* lecteurB;
@@ -149,6 +149,8 @@ void FixePeripheriquesCourants(PeripheriquesCourants peripheriques);
 bool ApparieClavier(int s);
 void AppliqueEtatClavier(int s, void* clavier, EvenementClavierUnity& evenement);
 void ActualiseClavier(int s);
+bool AClicCarteEnAttente(int s);
+void ActualiseEntreesFenetre(int s);
 void SynchroniseFocusClavierPartage();
 void LibereClavier(int s, bool gardeLecteurs = false);
 

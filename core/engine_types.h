@@ -18,6 +18,7 @@ struct EvenementFenetre {
     int nombreClics;
     int modificateurs;
     Coordonnees2 molette{};
+    std::uint64_t sequence{};
 };
 
 struct EvenementClavierUi {

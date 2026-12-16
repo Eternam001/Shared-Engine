@@ -15,22 +15,27 @@ namespace shared_engine {
 void MemoriseEntree(int s, const EvenementFenetre& entree) {
     if (!EstSessionSecondaire(s)) return;
     auto& v = vues[s];
-    // Coalesce motion so it cannot delay a button transition.
-    if (entree.type == Entree::Deplace && v.nombreEntrees
+    EvenementFenetre copie = entree;
+    copie.sequence = ++v.prochaineSequenceEntree;
+    // Coalesce motion so it cannot delay a button transition, without reordering across a key event.
+    const bool toucheIntercalee = claviers[s].nombreTouches > 0
+        && v.nombreEntrees > 0
+        && claviers[s].touches[claviers[s].nombreTouches - 1].sequence > v.entrees[v.nombreEntrees - 1].sequence;
+    if (copie.type == Entree::Deplace && v.nombreEntrees && !toucheIntercalee
         && v.entrees[v.nombreEntrees - 1].type == Entree::Deplace) {
-        v.entrees[v.nombreEntrees - 1] = entree;
+        v.entrees[v.nombreEntrees - 1] = copie;
         return;
     }
     if (v.nombreEntrees == v.entrees.size()) {
         v.nombreEntrees = 1;
-        v.entrees[0] = {Entree::Annule, v.dernierePositionWin32, -1, 0, 0, 0};
+        v.entrees[0] = {Entree::Annule, v.dernierePositionWin32, -1, 0, 0, 0, {}, copie.sequence};
         v.boutonsWin32 = 0;
         if (GetCapture() == v.window) {
             ReleaseCapture();
         }
         return;
     }
-    v.entrees[v.nombreEntrees++] = entree;
+    v.entrees[v.nombreEntrees++] = copie;
 }
 
 
