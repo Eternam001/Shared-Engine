@@ -1396,13 +1396,11 @@ void Tick(void* compositor) {
             PerfAjouteSection(SectionPerf::PreFrame, tPreFrame);
             PresentViewFrame(viewFrame);
             if (prochainNettoyageAssetsFermetureMs != 0 && GetTickCount64() >= prochainNettoyageAssetsFermetureMs) {
-                PurgeDictionnairesVisualElementDetachesSiPlanifie(0, true);
                 PurgeCacheSpritesPvSiPlanifie(0, true);
             }
             PurgeAssetsInutilisesSiPlanifie();
             TrimMemoireApresFermetureSiPlanifie();
             PurgeAssetsInutilisesPeriodiqueSiPlanifie();
-            PurgeDictionnairesVisualElementDetachesSiPlanifie();
             PurgeCacheSpritesPvSiPlanifie();
         }
         if (EstSessionSecondaire(sComp) && vues[sComp].textureHandle) {

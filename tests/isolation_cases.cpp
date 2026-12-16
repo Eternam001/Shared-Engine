@@ -143,6 +143,93 @@ void CheckStaticCollections() {
     CHECK(svcMain == &cSvc[0] && svcMini == &cSvc[1]);
     LibereStatiquesGeneriques();
     CHECK(retained.empty() && svcMain == &hostSvc[0] && svcMini == &hostSvc[1]);
+
+    // TradeUiHub dynamic detection: isolate only static initonly List<AuctionHouseItemsList>
+    // regardless of field order, ignoring List<TradeUi> and static literal constants.
+    struct FakeField {
+        int flags;
+        void* type;
+    };
+    struct FakeClass {
+        const char* name;
+        std::vector<FakeField*> fields;
+        FakeField* itemsField = nullptr;
+        void* elemClass = nullptr;
+    };
+    static FakeClass clsTradeUi{"TradeUi", {}};
+    static FakeClass clsAuctionItemsList{"AuctionHouseItemsList", {}};
+    static FakeClass clsTradeUiArr{"TradeUi[]", {}, nullptr, &clsTradeUi};
+    static FakeClass clsAuctionArr{"AuctionHouseItemsList[]", {}, nullptr, &clsAuctionItemsList};
+    static FakeField fTradeItems{0x0001, &clsTradeUiArr};
+    static FakeField fAuctionItems{0x0001, &clsAuctionArr};
+    static FakeClass clsListTradeUi{"List`1", {}, &fTradeItems};
+    static FakeClass clsListAuction{"List`1", {}, &fAuctionItems};
+    static FakeField fChew{0x0010 | 0x0020, &clsListTradeUi};
+    static FakeField fChex{0x0010 | 0x0040, &clsListAuction}; // static literal must be ignored
+    static FakeField fChey{0x0010 | 0x0020, &clsListAuction};
+    static FakeClass clsHubForward{"gmk", {&fChew, &fChex, &fChey}};
+    static FakeClass clsHubReversed{"gmk", {&fChey, &fChex, &fChew}};
+    static FakeClass clsHubWithoutCards{"gmk", {&fChew, &fChex}};
+
+    const auto prevNextField = apiEtatOptions.champSuivant;
+    const auto prevFieldFlags = apiEtatOptions.drapeauxChamp;
+    const auto prevFieldType = apiEtatOptions.typeChamp;
+    const auto prevClassName = api.classGetName;
+    const auto prevGetField = api.classGetFieldFromName;
+    apiEtatOptions.champSuivant = [](void* cls, void** cursor) -> void* {
+        auto& fields = static_cast<FakeClass*>(cls)->fields;
+        const size_t idx = reinterpret_cast<size_t>(*cursor);
+        if (idx >= fields.size()) return nullptr;
+        *cursor = reinterpret_cast<void*>(idx + 1);
+        return fields[idx];
+    };
+    apiEtatOptions.drapeauxChamp = [](const void* field) { return static_cast<const FakeField*>(field)->flags; };
+    apiEtatOptions.typeChamp = [](const void* field) -> const void* { return static_cast<const FakeField*>(field)->type; };
+    api.classGetName = [](void* cls) { return static_cast<FakeClass*>(cls)->name; };
+    api.classGetFieldFromName = [](void* cls, const char* name) -> void* {
+        return std::string_view(name) == "_items" ? static_cast<FakeClass*>(cls)->itemsField : nullptr;
+    };
+    const auto getElem = [](void* cls) -> void* { return static_cast<FakeClass*>(cls)->elemClass; };
+
+    CHECK(FindTradeHubAuctionListField(&clsHubForward, &clsAuctionItemsList, getElem) == &fChey);
+    CHECK(FindTradeHubAuctionListField(&clsHubReversed, &clsAuctionItemsList, getElem) == &fChey);
+    CHECK(FindTradeHubAuctionListField(&clsHubWithoutCards, &clsAuctionItemsList, getElem) == nullptr);
+    CHECK(FindTradeHubAuctionListField(nullptr, &clsAuctionItemsList, getElem) == nullptr);
+    CHECK(FindTradeHubAuctionListField(&clsHubForward, &clsAuctionItemsList, nullptr) == nullptr);
+
+    apiEtatOptions.champSuivant = prevNextField;
+    apiEtatOptions.drapeauxChamp = prevFieldFlags;
+    apiEtatOptions.typeChamp = prevFieldType;
+    api.classGetName = prevClassName;
+    api.classGetFieldFromName = prevGetField;
+
+    // Collection constructor failure on a non-ActionBar collection (such as TradeUiHub's
+    // List<AuctionHouseItemsList>) must abort PrepareStatiquesGeneriques cleanly rather than
+    // exposing a null list to the secondary session.
+    Collection hostCards{{421}};
+    void* cards = &hostCards;
+    apiStatiquesGeneriques.refs = {{&cards, &cards, true, false}};
+    failConstruction = 1;
+    CHECK(!PrepareStatiquesGeneriques(1));
+    CHECK(!statiquesGeneriquesRefs[1] && cards == &hostCards && retained.size() == 1);
+    failConstruction = 0;
+    CHECK(PrepareStatiquesGeneriques(1));
+    ChangeStatiquesGeneriques(1);
+    auto* cardsB = static_cast<Collection*>(cards);
+    CHECK(cardsB && cardsB != &hostCards && cardsB->rows.empty());
+    cardsB->rows.push_back(6625);
+    CHECK(PrepareStatiquesGeneriques(2));
+    ChangeStatiquesGeneriques(2);
+    auto* cardsC = static_cast<Collection*>(cards);
+    CHECK(cardsC && cardsC != &hostCards && cardsC != cardsB && cardsC->rows.empty());
+    LibereStatiquesGeneriques(1);
+    CHECK(PrepareStatiquesGeneriques(1));
+    ChangeStatiquesGeneriques(1);
+    CHECK(cards != cardsB && cards != &hostCards && static_cast<Collection*>(cards)->rows.empty());
+    ChangeStatiquesGeneriques(0);
+    CHECK(cards == &hostCards && hostCards.rows == std::vector<int>{421});
+    LibereStatiquesGeneriques();
+    CHECK(retained.empty() && cards == &hostCards);
 }
 
 void CheckFactoryLifetime() {
@@ -233,16 +320,36 @@ void CheckPanelEviction() {
     };
     CHECK(PurgeDictionnairesVisualElementPanneau(&child) == 1);
     CHECK(a.entries[1].hash < 0 && b.entries[2].hash == 6);
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(1) == 0);
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(60'001) == 0);
-    transient.panel = &host;
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(120'001) == 0);
-    transient.panel = nullptr;
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(180'001) == 0);
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(360'001) == 2);
-    CHECK(a.entries[2].hash < 0 && b.entries[1].hash < 0 && b.entries[0].hash == 4);
-    CHECK(PurgeDictionnairesVisualElementDetachesSiPlanifie(360'002, true) == 1);
-    CHECK(b.entries[0].hash < 0 && a.entries[0].hash == 1);
+    // Detached VisualElements (panel == nullptr) belong to pooled ListViews / cached UIHub
+    // windows on surviving sessions and must stay tracked when another session closes so
+    // UIUtils.Clear can remove the previous item's manipulator on rebind.
+    CHECK(a.entries[0].hash == 1 && a.entries[2].hash == 3);
+    CHECK(b.entries[0].hash == 4 && b.entries[1].hash == 5);
+    CHECK(PurgeDictionnairesVisualElementPanneau(&child) == 0);
+    CHECK(PurgeDictionnairesVisualElementPanneau(nullptr) == 0);
+    CHECK(a.entries[2].hash == 3 && b.entries[0].hash == 4 && b.entries[1].hash == 5);
+
+    // Rebinding a detached pooled auction house row (previously Bilboquet) to Ortie must still find
+    // its tracking entry in UIUtils after another session closed, replace the old manipulator,
+    // and dispatch only Ortie on click.
+    int clickedItemId = 0;
+    std::vector<int> rowManipulators{6625};
+    auto rebindRow = [&](Element* row, int newItemId) {
+        bool tracked = false;
+        for (const auto& entry : a.entries) {
+            if (entry.hash >= 0 && entry.key == row) {
+                tracked = true;
+                break;
+            }
+        }
+        if (tracked) rowManipulators.clear();
+        rowManipulators.push_back(newItemId);
+    };
+    orphan.panel = &host;
+    rebindRow(&orphan, 421);
+    CHECK(rowManipulators.size() == 1);
+    clickedItemId = rowManipulators.front(); // Clickable.ProcessDownEvent stops after first handler.
+    CHECK(clickedItemId == 421);
 }
 
 } // namespace shared_engine

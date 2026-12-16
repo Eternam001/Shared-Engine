@@ -296,8 +296,6 @@ std::array<char, 48> FormateLabelChamp(const char* classeNom, const char* champN
     return label;
 }
 
-DetachedKeyRetentionTracker suiviVisualElementsDetaches;
-std::uint64_t prochainBalayagePvDetachesMs = 0;
 UnusedAssetRetentionTracker suiviSpritesPvInutilises;
 std::uint64_t prochainBalayageSpritesPvMs = 0;
 
@@ -463,6 +461,25 @@ bool LibereHandleAddressables(void* ressource) {
 
 } // namespace
 
+void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList, void* (*getElementClass)(void*)) {
+    if (!clsTradeHub || !clsAuctionItemsList || !getElementClass) return nullptr;
+    constexpr int kFieldStatic = 0x0010;
+    constexpr int kFieldLiteral = 0x0040;
+    void* cursor = nullptr;
+    while (void* field = apiEtatOptions.champSuivant(clsTradeHub, &cursor)) {
+        const int flags = apiEtatOptions.drapeauxChamp(field);
+        if (!(flags & kFieldStatic) || (flags & kFieldLiteral)) continue;
+        const void* fieldType = apiEtatOptions.typeChamp(field);
+        void* clsField = fieldType ? vueApi.classFromType(fieldType) : nullptr;
+        if (!clsField || !EstCollectionConstructible(clsField)) continue;
+        void* itemsField = api.classGetFieldFromName(clsField, "_items");
+        void* clsArr = itemsField ? vueApi.classFromType(apiEtatOptions.typeChamp(itemsField)) : nullptr;
+        void* clsElem = clsArr ? getElementClass(clsArr) : nullptr;
+        if (clsElem == clsAuctionItemsList) return field;
+    }
+    return nullptr;
+}
+
 bool LieApiStatiquesGeneriques(HMODULE jeu) {
     auto& etat = apiStatiquesGeneriques;
     etat.classes.clear();
@@ -522,7 +539,8 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
     void* (*elementClasse)(void*) = nullptr;
     std::int32_t (*tailleElemTableau)(const void*) = nullptr;
     size_t (*offsetChamp)(void*) = nullptr;
-    const bool infosDictOk = Resolve(jeu, "il2cpp_class_get_element_class", elementClasse)
+    const bool hasElementClass = Resolve(jeu, "il2cpp_class_get_element_class", elementClasse);
+    const bool infosDictOk = hasElementClass
         && Resolve(jeu, "il2cpp_class_array_element_size", tailleElemTableau)
         && Resolve(jeu, "il2cpp_field_get_offset", offsetChamp);
     void* classeVisualElement = FindClass("UnityEngine.UIElements", "VisualElement");
@@ -593,6 +611,38 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
         _snprintf_s(msg, sizeof(msg), _TRUNCATE, "statboost_static=%s derived=%s",
                     valid ? "ok" : "missing", derivedName);
         if (valid) LogVerbose(msg);
+        else Log(msg);
+    }
+
+    // TradeUiHub (Ui_ViewHubClass) declares two static initonly list references:
+    // a List<TradeUi> populated once in .cctor and only read afterwards, and a
+    // List<AuctionHouseItemsList> whose contents are mutated as auction house buy cards
+    // open and close. Isolate only List<AuctionHouseItemsList> so multi-account
+    // auction cards do not collide while keeping List<TradeUi> shared across sessions.
+    {
+        void* clsTradeHub = FindClass("", symbols::Ui_ViewHubClass);
+        void* clsAuctionItemsList = FindClass("Core.UILogic.TradeCenter.Buy", "AuctionHouseItemsList");
+        void* field = hasElementClass
+            ? FindTradeHubAuctionListField(clsTradeHub, clsAuctionItemsList, elementClasse)
+            : nullptr;
+        bool isolated = false;
+        if (field) {
+            const void* fieldType = apiEtatOptions.typeChamp(field);
+            void* clsField = fieldType ? vueApi.classFromType(fieldType) : nullptr;
+            if (clsField) {
+                etat.classes.push_back(clsTradeHub);
+                ChampRefStatique entry{field, clsField, true};
+                ResoutCompteursCollection(clsField, entry.champCount, entry.champFreeCount);
+                if (entry.champCount) {
+                    entry.label = FormateLabelChamp(symbols::Ui_ViewHubClass, nomChamp ? nomChamp(field) : nullptr);
+                }
+                etat.refs.push_back(entry);
+                isolated = true;
+            }
+        }
+        char msg[128]{};
+        _snprintf_s(msg, sizeof(msg), _TRUNCATE, "trade_hub_auction_list=%s", isolated ? "ok" : "missing");
+        if (isolated) LogVerbose(msg);
         else Log(msg);
     }
 
@@ -791,8 +841,6 @@ void LibereStatiquesGeneriques(int s) {
             v.valeurs = {};
         }
         statiquesGeneriquesActif = 0;
-        suiviVisualElementsDetaches.Reset();
-        prochainBalayagePvDetachesMs = 0;
         suiviSpritesPvInutilises.Reset();
         prochainBalayageSpritesPvMs = 0;
         return;
@@ -810,6 +858,11 @@ void LibereStatiquesGeneriques(int s) {
     }
 }
 
+// Only evict keys attached to a session panel being permanently destroyed. Detached
+// VisualElements (panel == nullptr) can belong to live ListView recycling pools (such as
+// AuctionHouseBuy rows) or cached UIHub windows; removing them from UIUtils/ItemDetails
+// tracking dictionaries without unregistering their Unity manipulators leaves stale
+// Clickable handlers ahead of rebound ones (hijacking clicks via StopImmediatePropagation).
 std::uint32_t PurgeDictionnairesVisualElementPanneau(void* panneauFerme) {
     if (!panneauFerme || !apiStatiquesGeneriquesPrete || !apiInterfacePrete
         || !apiInterface.panneauVisuel || !apiMondePrete || !pointeurApiPret
@@ -840,79 +893,6 @@ std::uint32_t PurgeDictionnairesVisualElementPanneau(void* panneauFerme) {
             pointeurApi.appelle(d.methodeRemove, dict, args, &exception);
             if (!exception) ++totalRetires;
         }
-    }
-    return totalRetires;
-}
-
-std::uint32_t PurgeDictionnairesVisualElementDetachesSiPlanifie(std::uint64_t maintenantMs, bool immediat) {
-    constexpr std::uint64_t INTERVALLE_BALAYAGE_MS = 60'000;
-    constexpr std::uint64_t DELAI_GRACE_DETACHE_MS = 300'000;
-    constexpr std::size_t MAX_EVICTIONS_PAR_PASSE = 256;
-    constexpr std::size_t MAX_EVICTIONS_IMMEDIAT = 2048;
-    if (GetCurrentThreadId() != mainThread || !apiStatiquesGeneriquesPrete || !apiInterfacePrete
-        || !apiInterface.panneauVisuel || !apiMondePrete || !pointeurApiPret
-        || apiStatiquesGeneriques.dictsVisualElementPv.empty()) {
-        return 0;
-    }
-    const std::uint64_t maintenant = maintenantMs ? maintenantMs : GetTickCount64();
-    if (!immediat) {
-        if (prochainBalayagePvDetachesMs == 0) {
-            prochainBalayagePvDetachesMs = maintenant + INTERVALLE_BALAYAGE_MS;
-            return 0;
-        }
-        if (maintenant < prochainBalayagePvDetachesMs) return 0;
-    }
-    prochainBalayagePvDetachesMs = maintenant + INTERVALLE_BALAYAGE_MS;
-
-    const auto& dicts = apiStatiquesGeneriques.dictsVisualElementPv;
-    std::vector<void*> dictHandles(dicts.size(), nullptr);
-    std::vector<std::vector<void*>> detachesParDict(dicts.size());
-    std::vector<void*> tousDetaches;
-    for (std::size_t i = 0; i < dicts.size(); ++i) {
-        const auto& d = dicts[i];
-        void* dict = nullptr;
-        pointeurApi.litStatique(d.champ, &dict);
-        if (!dict) continue;
-        dictHandles[i] = dict;
-        void* entries = nullptr;
-        int count = 0;
-        api.fieldGetValue(dict, d.champEntries, &entries);
-        api.fieldGetValue(dict, d.champCount, &count);
-        if (!entries || count <= 0) continue;
-        const auto cap = apiMonde.tailleTableau(entries);
-        const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-        const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-        const DictKeyLayout layout{static_cast<std::size_t>(d.tailleEntree), d.offsetHash, d.offsetKey};
-        CollectDictKeysMatching(base, n, layout, detachesParDict[i], [&](void* key) {
-            return apiInterface.panneauVisuel(key, nullptr) == nullptr;
-        });
-        tousDetaches.insert(tousDetaches.end(), detachesParDict[i].begin(), detachesParDict[i].end());
-    }
-
-    std::vector<void*> aRetirer;
-    suiviVisualElementsDetaches.ObserveAndSelectExpired(
-        tousDetaches, maintenant, immediat ? 0ULL : DELAI_GRACE_DETACHE_MS,
-        immediat ? MAX_EVICTIONS_IMMEDIAT : MAX_EVICTIONS_PAR_PASSE, aRetirer);
-    if (aRetirer.empty()) return 0;
-
-    std::uint32_t totalRetires = 0;
-    for (std::size_t i = 0; i < dicts.size(); ++i) {
-        if (!dictHandles[i] || detachesParDict[i].empty()) continue;
-        const auto& d = dicts[i];
-        for (void* key : detachesParDict[i]) {
-            if (!std::binary_search(aRetirer.begin(), aRetirer.end(), key)) continue;
-            void* args[1] = {key};
-            void* exception = nullptr;
-            pointeurApi.appelle(d.methodeRemove, dictHandles[i], args, &exception);
-            if (!exception) ++totalRetires;
-        }
-    }
-    if (totalRetires > 0) {
-        char msg[128]{};
-        _snprintf_s(msg, sizeof(msg), _TRUNCATE,
-                    "ui_cache=detached_purged removed=%u keys=%zu tracked=%zu",
-                    totalRetires, aRetirer.size(), suiviVisualElementsDetaches.TrackedCount());
-        LogVerbose(msg);
     }
     return totalRetires;
 }
@@ -1200,11 +1180,18 @@ bool PrepareStatiquesGeneriques(int s) {
         void* objet = ctor ? pointeurApi.alloueObjet(entree.classeType) : nullptr;
         void* exception = nullptr;
         if (objet) pointeurApi.appelle(ctor, objet, nullptr, &exception);
-        if (objet && !exception) {
-            apiCompositionVue.ecritElement(tableauS, &refsS[i], objet);
-            ++nbConstructeurs;
+        if (!objet || exception) {
+            LibereStatiquesGeneriques(s);
+            char errMsg[128]{};
+            _snprintf_s(errMsg, sizeof(errMsg), _TRUNCATE,
+                        "statics=collection_init_failed session=%c field=%s",
+                        LettreSession(s), entree.label[0] ? entree.label.data() : "?");
+            Log(errMsg);
+            return false;
         }
-        if (entree.seedActionBarLines && (!objet || exception || !SeedActionBarLines(entree.classeType, objet))) {
+        apiCompositionVue.ecritElement(tableauS, &refsS[i], objet);
+        ++nbConstructeurs;
+        if (entree.seedActionBarLines && !SeedActionBarLines(entree.classeType, objet)) {
             LibereStatiquesGeneriques(s);
             static bool reported = false;
             if (!reported) {

@@ -220,11 +220,11 @@ ContexteVisuelAnterieur EntreContexteVisuel(int demande, OrigineBascule origine 
 void QuitteContexteVisuel(const ContexteVisuelAnterieur& avant);
 
 bool LieApiStatiquesGeneriques(HMODULE jeu);
+void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList, void* (*getElementClass)(void*));
 bool PrepareStatiquesGeneriques(int s);
 void ChangeStatiquesGeneriques(int compte);
 void LibereStatiquesGeneriques(int s = -1);
 std::uint32_t PurgeDictionnairesVisualElementPanneau(void* panneauFerme);
-std::uint32_t PurgeDictionnairesVisualElementDetachesSiPlanifie(std::uint64_t maintenantMs = 0, bool immediat = false);
 std::uint32_t PurgeCacheSpritesPvSiPlanifie(std::uint64_t maintenantMs = 0, bool immediat = false);
 
 void AppelAutomatePopupQuantite(void* automate, bool positionnement, const void* original, const void* methode);
