@@ -93,6 +93,10 @@ bool EnregistreSessionSecondaire(int s, void* compositeur, void* documentA, void
         return false;
     }
     sessionsSecondaires[s] = nouvelle;
+    // Clear any loaded-option flags left by a previous session in this slot before
+    // publishing the new bus, so CachedDataService.SubscribeToChangesAfterLoad defers
+    // callbacks until this session loads its own options.
+    ReinitialiseOptionsSession(s);
     InterlockedExchangePointer(&opt->bus, bus);
     sessionsPubliees[s].store(&sessionsSecondaires[s], std::memory_order_release);
     char msg[80]{};
@@ -983,6 +987,7 @@ void ArreteAmorcage(int s) {
     if (optionsSecondaires) {
         InterlockedExchangePointer(&optionsSecondaires[s - 1].bus, nullptr);
         InterlockedExchangePointer(&optionsSecondaires[s - 1].parentVues, nullptr);
+        ReinitialiseOptionsSession(s);
     }
     // Pinned UI roots and layers keep the entire closed scene reachable.
     if (referenceParentVues[s]) {

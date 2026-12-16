@@ -72,6 +72,7 @@ int SessionDeConteneurOptions(void* conteneur);
 void SauvegardeOptionsSessionFermee(int s);
 
 void SynchroniseTemoinsOptions(int cible);
+void ReinitialiseOptionsSession(int s);
 
 std::uintptr_t AppelChargeConteneursOptions(void* cache, int portee, const void* original, const void* methode);
 void AppelSauvegardeOptions(void* cache, bool createBackup, const void* original, const void* methode);

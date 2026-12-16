@@ -160,6 +160,17 @@ void CheckOptions() {
     CHECK((flags == decltype(flags){0, 0, 1}));
     SynchroniseTemoinsOptions(0);
     CHECK(flags == host && writes == 6);
+
+    // Closing or reusing a secondary slot must clear its loaded-option flags and restore host flags
+    // so a later session reusing the slot does not fire SubscribeToChangesAfterLoad early.
+    options[last - 1].chargees[0] = 1;
+    options[last - 1].chargees[1] = 1;
+    options[last - 1].chargees[2] = 1;
+    SynchroniseTemoinsOptions(last);
+    CHECK((flags == decltype(flags){1, 1, 1}) && temoinsOptionsActifs == last);
+    ReinitialiseOptionsSession(last);
+    CHECK(options[last - 1].chargees[0] == 0 && options[last - 1].chargees[1] == 0 && options[last - 1].chargees[2] == 0);
+    CHECK(temoinsOptionsActifs == 0 && flags == host);
 }
 
 void CheckMapState() {

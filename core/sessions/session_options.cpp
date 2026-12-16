@@ -150,6 +150,14 @@ void SynchroniseTemoinsOptions(int cible) {
     temoinsOptionsActifs = cible;
 }
 
+void ReinitialiseOptionsSession(int s) {
+    if (!EstSessionSecondaire(s) || !optionsSecondaires) return;
+    std::memset(optionsSecondaires[s - 1].chargees, 0, sizeof(optionsSecondaires[s - 1].chargees));
+    if (temoinsOptionsActifs == s) {
+        SynchroniseTemoinsOptions(0);
+    }
+}
+
 
 namespace {
 
