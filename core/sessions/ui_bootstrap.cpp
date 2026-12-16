@@ -932,6 +932,10 @@ void ArreteAmorcage(int s) {
             vueApi.detruitObjet(objet, nullptr);
         }
     }
+    if (amorce.viewportHandle) {
+        vueApi.release(amorce.viewportHandle);
+        amorce.viewportHandle = nullptr;
+    }
     if (eowSecondaires[s]) {
         vueApi.release(eowSecondaires[s]);
         eowSecondaires[s] = nullptr;
@@ -1203,6 +1207,15 @@ std::uintptr_t AppelInterface(AppelSession appel, void* argument, void* propriet
             for (int s = 1; s < MAX_SESSIONS; ++s) {
                 const auto* session = sessionsPubliees[s].load(std::memory_order_acquire);
                 if (session && bus == session->bus) {
+                    if (appel == AppelSession::DocumentInfobulles && apiInterface.viewportCameraField
+                        && apiInterface.viewportApplyRect && apiInterface.viewportLayoutBars) {
+                        // This callback runs before the controller assigns its camera and creates the masks.
+                        // Defer all layout work until the view update on the Unity thread.
+                        auto& handle = amorcages[s].viewportHandle;
+                        if (handle) vueApi.release(handle);
+                        handle = vueApi.keepWeak(proprietaire, false);
+                        vues[s].viewportPending = handle != nullptr;
+                    }
                     if (appel != AppelSession::RacineCalques) return reinterpret_cast<std::uintptr_t>(session->documentB);
                     if (!racineCalquesBObservee) {
                         racineCalquesBObservee = true;

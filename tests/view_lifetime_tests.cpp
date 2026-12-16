@@ -28,6 +28,7 @@ void CheckWindowEvents();
 void CheckDisplayChanges();
 void CheckDpiInput();
 void CheckResizeBurst();
+void CheckWorldViewport();
 void CheckStaticCollections();
 void CheckFactoryLifetime();
 void CheckPanelEviction();
@@ -482,6 +483,7 @@ int main(int argc, char** argv) {
     else if (scenario == "displays") CheckDisplayChanges();
     else if (scenario == "dpi") CheckDpiInput();
     else if (scenario == "resize_burst") CheckResizeBurst();
+    else if (scenario == "viewport") CheckWorldViewport();
     else if (scenario == "collections") CheckStaticCollections();
     else if (scenario == "factories") CheckFactoryLifetime();
     else if (scenario == "eviction") CheckPanelEviction();

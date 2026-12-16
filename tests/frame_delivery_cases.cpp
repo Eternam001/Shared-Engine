@@ -5,6 +5,7 @@
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
 #include "world/map_state.h"
+#include "world/world_state.h"
 #include "display_fixture.h"
 #include "presentation/renderers/gdi_presenter.h"
 #include "test_check.h"
@@ -291,6 +292,7 @@ void CheckFrameDelivery() {
 
 void CheckResizeRecovery() {
     const auto frame = SetupFrame();
+    view.bitmap.bmiHeader.biHeight = height; // D3D12 bottom-up DIB
     SetPresenterStatus(false, 12);
     amorcages[slot].texture = &original;
     vueApi.typeAppareilGraphique = [](const void*) { return DIRECT3D12; };
@@ -318,6 +320,7 @@ void CheckResizeRecovery() {
     allowRetention = true;
     resize();
     CHECK(!replacement.destroyed && replacement.w == 800 && replacement.h == 450);
+    CHECK(view.bitmap.bmiHeader.biHeight == 450);
     CHECK(view.bytes == 800 * 450 * 4 && view.textureHandle == &replacement);
     CHECK(cameraTarget == &replacement && panelTarget == &replacement && amorcages[slot].texture == &replacement);
     CHECK(view.textureRemplaceeHandle == &original && !original.destroyed && !releasedOld);
@@ -356,6 +359,171 @@ HWND MakeWarpWindow() {
     return MakeWindow();
 }
 
+static void CheckResizedMapInput() {
+    static int frustum, conversions;
+    auto& world = mondes[slot];
+    world.cree = world.affiche = true;
+    apiMonde.trame = [] { return 12; };
+    apiMonde.racinePanneau = [](void*, const void*) -> void* { return &canvas; };
+    apiMonde.limitesElement = [](void* item, const void*) {
+        return item == &canvas ? RectangleUnity{0, 0, 1920, 1040} : RectangleUnity{0, 0, 100, 100};
+    };
+    apiMonde.capturePointeur = [](void*, int, const void*) -> void* { return nullptr; };
+    apiMonde.choisitElement = [](void*, Coordonnees2 p, int, const void*) -> void* {
+        return p.x < 100 && p.y < 100 ? &secondary : &canvas;
+    };
+    apiMonde.parentVisuel = [](void*, const void*) -> void* { return &canvas; };
+    apiMonde.modeSelection = [](void*, const void*) { return 0; };
+    for (const int i : {0, 2}) OrienteEntreeCarte(slot, &canvas, {50, 50}, view.entrees[i]);
+    CHECK(world.pointeurSurInterface && !world.boutons[0].enfonce && !world.molette.y);
+    for (const int i : {0, 2}) OrienteEntreeCarte(slot, &canvas, view.entrees[i].position, view.entrees[i]);
+    CHECK(!world.pointeurSurInterface && world.boutons[0].enfonce && world.molette.y == WHEEL_DELTA);
+    CHECK(!mondes[2].boutons[0].enfonce && !mondes[2].molette.y);
+
+    // Exercise the real map path through to the Unity boundary. No second viewport transform.
+    apiCartePrete = apiInstancesVuesPrete = true;
+    fbeSecondaires[slot] = &frustum;
+    const auto previousRead = api.fieldGetValue;
+    api.fieldGetValue = [](void* obj, void*, void* result) {
+        CHECK(obj == &frustum);
+        *static_cast<void**>(result) = nullptr;
+    };
+    apiInstancesVues.planProche = [](void*, const void*) { return 0.3f; };
+    apiCarte.ecranVersMonde = [](void* obj, Coordonnees3 p, const void*) {
+        CHECK(obj == &camera && p.x == 1440 && p.y == 779 && p.z == 0.3f);
+        ++conversions;
+        return Coordonnees3{};
+    };
+    ActualiseFrustum(slot);
+    CHECK(conversions == 1);
+    api.fieldGetValue = previousRead;
+    apiCartePrete = apiInstancesVuesPrete = false;
+    fbeSecondaires[slot] = nullptr;
+    world.cree = world.affiche = false;
+}
+
+void CheckWorldViewport() {
+    const auto frame = SetupFrame(WS_OVERLAPPEDWINDOW);
+    display.window = view.window;
+    SetPresenterStatus(false, 1);
+    original = {958, 1000, false};
+    view.bitmap.bmiHeader.biWidth = original.w;
+    view.bitmap.bmiHeader.biHeight = -original.h;
+    view.bytes = original.w * original.h * 4;
+    auto& owner = amorcages[slot];
+    owner.cameraB = &camera;
+    owner.panneauB = &secondary;
+    owner.texture = &original;
+    static int controller, bus, otherBus, otherCamera, cameraField, rect, bars;
+    static void* boundCamera = &camera;
+    static void* boundBus = &bus;
+    static int rectCalls{}, barCalls{};
+    static bool failRect{};
+    auto& session = sessionsSecondaires[slot];
+    session.bus = &bus;
+    session.documentB = &canvas;
+    sessionsPubliees[slot].store(&session);
+    // The other view keeps its narrow target, even when it held the previous context.
+    vues[2].bitmap.bmiHeader.biWidth = 958;
+    vues[2].bitmap.bmiHeader.biHeight = -1000;
+    sessionVisuelle = 2;
+    apiInterfacePrete = true;
+    apiInterface.services[ApiInterface::viewportIndex] = {&controller, &bus};
+    static RectangleUnity viewport{};
+    apiInterface.viewportRect = [](void* obj, const void*) {
+        CHECK(obj == &camera);
+        return viewport;
+    };
+    apiInterface.viewportCameraField = &cameraField;
+    apiInterface.viewportApplyRect = &rect;
+    apiInterface.viewportLayoutBars = &bars;
+    api.objectGetClass = [](void* obj) -> void* {
+        return obj == &controller || obj == &camera ? obj : &primary;
+    };
+    api.fieldGetValue = [](void* obj, void* field, void* result) {
+        CHECK(obj == &controller && (field == &bus || field == &cameraField));
+        *static_cast<void**>(result) = field == &bus ? boundBus : boundCamera;
+    };
+    vueApi.keepWeak = vueApi.keep = [](void* obj, bool) { return obj; };
+    vueApi.cameraTexture = [](void*, const void*) { return cameraTarget; };
+    vueApi.largeurCamera = [](void*, const void*) { return static_cast<Texture*>(cameraTarget)->w; };
+    vueApi.hauteurCamera = [](void*, const void*) { return static_cast<Texture*>(cameraTarget)->h; };
+    pointeurApi.alloueObjet = [](const void*) -> void* { return &replacement; };
+    vueApi.construitTexture = [](void* obj, int w, int h, int, const void*) {
+        *static_cast<Texture*>(obj) = {w, h, false};
+    };
+    vueApi.creeTexture = [](void*, const void*) { return true; };
+    pointeurApi.appelle = [](const void* method, void* obj, void**, void** exception) -> void* {
+        CHECK(obj == &controller && sessionVisuelle == slot);
+        const auto w = AppelAvecSession(nullptr, 0, nullptr, AppelSession::LargeurEcranDeSession, nullptr, nullptr);
+        const auto h = AppelAvecSession(nullptr, 0, nullptr, AppelSession::HauteurEcranDeSession, nullptr, nullptr);
+        CHECK(cameraTarget == panelTarget);
+        if (cameraTarget == &original) {
+            CHECK(w == 958 && h == 1000);
+        } else {
+            CHECK(cameraTarget == &replacement && w == 1920 && h == 1040);
+        }
+        if (method == &rect) {
+            ++rectCalls;
+            if (failRect) *exception = &rect;
+            else {
+                // Stand in for the client's 4:3 lower bound in these two cases.
+                const float fraction = (std::min)(1.0f, 0.75f * static_cast<float>(w) / static_cast<float>(h));
+                viewport = {0, (1 - fraction) * 0.5f, 1, fraction};
+            }
+        } else {
+            CHECK(method == &bars && rectCalls == 1);
+            ++barCalls;
+        }
+        return nullptr;
+    };
+    CHECK(AppelInterface(AppelSession::DocumentInfobulles, nullptr, &controller, nullptr, nullptr)
+          == reinterpret_cast<std::uintptr_t>(&canvas));
+    CHECK(owner.viewportHandle == &controller && !rectCalls);
+    ActualiseVue(slot, frame);
+    CHECK(rectCalls == 1 && barCalls == 1 && viewport.hauteur > 0.718f && viewport.hauteur < 0.719f);
+    TermineRenduVue(slot);
+    CHECK(barCalls == 2 && sessionVisuelle == 2);
+    rectCalls = barCalls = renderCount = 0;
+    display.resize({0, 0, 1920, 1040}, SIZE_MAXIMIZED);
+    display.now += 349;
+    ActualiseVue(slot, frame);
+    CHECK(!rectCalls && !barCalls);
+    ++display.now;
+    ActualiseVue(slot, frame);
+    CHECK(rectCalls == 1 && barCalls == 1 && sessionVisuelle == 2);
+    CHECK(viewport.x == 0 && viewport.y == 0 && viewport.largeur == 1 && viewport.hauteur == 1);
+    CHECK(view.bitmap.bmiHeader.biHeight == -1040 && HauteurVue(slot) == 1040);
+    CHECK(ZoneRenduSession(2).largeur == 958 && ZoneRenduSession(2).hauteur == 1000);
+    TermineRenduVue(slot);
+    ActualiseVue(slot, frame);
+    CHECK(renderCount == 1 && rectCalls == 1 && barCalls == 2 && sessionVisuelle == 2);
+    view.donneesPointeurHandle = &view;
+    SendMessageW(view.window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(1440, 260));
+    SendMessageW(view.window, WM_LBUTTONUP, 0, MAKELPARAM(1440, 260));
+    SendMessageW(view.window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(1440, 260));
+    CHECK(view.nombreEntrees == 3 && view.entrees[2].type == Entree::Molette);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(view.entrees[i].position.x == 1440 && view.entrees[i].position.y == 260);
+    }
+    CheckResizedMapInput();
+    boundCamera = &otherCamera;
+    view.viewportPending = true;
+    ActualiseVue(slot, frame);
+    boundCamera = &camera;
+    boundBus = &otherBus;
+    view.viewportPending = true;
+    ActualiseVue(slot, frame);
+    CHECK(rectCalls == 1 && barCalls == 2);
+    boundBus = &bus;
+    failRect = true;
+    view.viewportPending = true;
+    ActualiseVue(slot, frame);
+    CHECK(rectCalls == 2 && barCalls == 2 && !view.viewportAfterLayout && sessionVisuelle == 2);
+    LibereVue(slot, false);
+    display = {};
+}
+
 void CheckResizeBurst() {
     const auto frame = SetupFrame(WS_OVERLAPPEDWINDOW);
     display.window = view.window;
@@ -392,6 +560,7 @@ void CheckResizeBurst() {
         CHECK(cameraTarget == &texture && panelTarget == &texture && view.textureHandle == &texture);
         CHECK(amorcages[slot].texture == &texture && view.bytes == static_cast<size_t>(w) * h * 4);
         CHECK(view.bitmap.bmiHeader.biWidth == w && HauteurVue(slot) == h);
+        CHECK(view.bitmap.bmiHeader.biHeight == -h);
     };
     auto clickCenter = [](float x, float y) {
         const auto& r = display.frame;

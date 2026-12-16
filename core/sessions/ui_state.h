@@ -20,6 +20,12 @@ struct ProprietaireInterface {
 
 struct ApiInterface {
     std::array<ProprietaireInterface, 4> services;
+    static constexpr auto viewportIndex = static_cast<unsigned>(AppelSession::DocumentInfobulles)
+                                        - static_cast<unsigned>(AppelSession::RacineCalques);
+    void* viewportCameraField;
+    const void* viewportApplyRect;
+    const void* viewportLayoutBars;
+    RectangleUnity (*viewportRect)(void*, const void*);
     void* classeCalque;
     void* champOrdre;
     void* champNom;

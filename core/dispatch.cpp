@@ -746,6 +746,8 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
                 MaintientSceneCamera(rendusSessions[sTrouvee], cameraS);
                 apiMonde.affecteMasqueCamera(cameraS, masqueS, nullptr);
                 apiAmorcage.ecritReference(proprietaire, apiCarte.champCameraEow, cameraS);
+                // CopyFrom can replace the viewport even when the target size is unchanged.
+                vues[sTrouvee].viewportPending = true;
                 if (void* objPrefab = apiMonde.objetComposant(argument, nullptr); vueApi.isAlive(objPrefab, nullptr)) {
                     apiAmorcage.activeObjet(objPrefab, false, nullptr);
                     vueApi.detruitObjet(objPrefab, nullptr);

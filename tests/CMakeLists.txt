@@ -222,7 +222,7 @@ if(WIN32 AND MSVC)
         add_shared_test(view_lifetime view_lifetime_tests.cpp offline_host.cpp ${core_sources} ARGS publication)
         # Both users of the inline placement helpers must see the same Win32 declarations.
         set_property(SOURCE ../core/presentation/win32_view.cpp ../core/presentation/window_reveal.cpp
-            ../core/input/window_pointer.cpp APPEND PROPERTY COMPILE_OPTIONS
+            ../core/input/window_pointer.cpp ../core/input/input_devices.cpp APPEND PROPERTY COMPILE_OPTIONS
             "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,view_lifetime>:/FI${CMAKE_CURRENT_SOURCE_DIR}/display_fixture.h>")
         # Compile private helpers and their cases in the same translation unit without exporting test hooks.
         set_target_properties(view_lifetime PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
@@ -235,7 +235,7 @@ if(WIN32 AND MSVC)
         set_source_files_properties(../core/presentation/renderers/d3d12_presenter.cpp
             presenter_cases.cpp warp_frame_cases.cpp PROPERTIES UNITY_GROUP presenter)
         foreach(scenario IN ITEMS focus cleanup options map ownership camera shaders input pointer dispatch runtime
-                                  creation delivery resize events displays dpi resize_burst collections factories eviction sprites
+                                  creation delivery resize events displays dpi resize_burst viewport collections factories eviction sprites
                                   metadata animator worker release presenter warp warp_resize)
             add_test(NAME view_${scenario} COMMAND view_lifetime ${scenario})
             set_tests_properties(view_${scenario} PROPERTIES TIMEOUT 20)

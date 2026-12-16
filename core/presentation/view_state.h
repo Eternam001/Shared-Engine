@@ -114,6 +114,8 @@ struct VueSecondaire {
     std::uint32_t cibleLargeurClient;
     std::uint32_t cibleHauteurClient;
     ULONGLONG dernierResizeClientMs;
+    bool viewportPending;
+    bool viewportAfterLayout;
     void* textureRemplaceeHandle;
     ULONGLONG libereTextureRemplaceeMs;
     bool journaliseEchecD3D12;

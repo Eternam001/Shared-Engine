@@ -258,6 +258,17 @@ bool LieApiInterface(HMODULE jeu) {
         if (!service.champBus) return false;
     }
     if (offsetChamp(apiInterface.services[0].champBus) != 0x18) return false;
+#ifdef SHARED_ENGINE_HAS_VIEWPORT_LAYOUT
+    // The existing document owner also manages the world viewport and its four UI masks.
+    void* viewport = apiInterface.services[ApiInterface::viewportIndex].classe;
+    BindMethod(vueApi.cameraClass, "get_rect", 0, apiInterface.viewportRect);
+    apiInterface.viewportCameraField = api.classGetFieldFromName(viewport, symbols::Ui_ViewportCameraField);
+    apiInterface.viewportApplyRect = vueApi.method(viewport, symbols::Ui_ViewportApplyRectMethod, 0);
+    apiInterface.viewportLayoutBars = vueApi.method(viewport, symbols::Ui_ViewportLayoutBarsMethod, 0);
+    if (!apiInterface.viewportCameraField || !apiInterface.viewportApplyRect || !apiInterface.viewportLayoutBars) {
+        Log("view=viewport_bindings_missing");
+    }
+#endif
     void* classeVues = FindClass("", symbols::Ui_ViewHubBaseClass);
     void* busVues = classeVues ? api.classGetFieldFromName(classeVues, symbols::Ui_ViewHubBusField) : nullptr;
     if (!busVues || offsetChamp(busVues) != 0x18) return false;

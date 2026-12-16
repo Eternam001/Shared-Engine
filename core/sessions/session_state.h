@@ -122,6 +122,7 @@ struct AmorcageSecondaire {
     void* documentB;
     void* cameraB;
     void* panneauB;
+    void* viewportHandle;
     void* texture;
     void* progression;
     void* referenceErreur;

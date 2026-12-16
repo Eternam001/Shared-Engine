@@ -584,6 +584,58 @@ bool OuvreVue(int s, void* compositeur, void* cameraA, void* panneauA, void* cam
 }
 
 
+// A secondary WM_SIZE never resizes the Unity player. Replay only the two
+// synchronous steps of CheckCameraRatio, with Screen bound to this view's RT.
+static bool RefreshWorldViewport(int s, void* camera, void* panel, void* texture, bool layoutOnly) {
+    const auto& owner = amorcages[s];
+    const auto* session = sessionsPubliees[s].load(std::memory_order_acquire);
+    if (!session || !session->bus || !owner.viewportHandle || !apiInterfacePrete || !pointeurApi.appelle
+        || !camera || camera != owner.cameraB || !panel || panel != owner.panneauB || texture != owner.texture
+        || !vueApi.isAlive(camera, nullptr) || !vueApi.isAlive(panel, nullptr)
+        || vueApi.cameraTexture(camera, nullptr) != texture || vueApi.panelTexture(panel, nullptr) != texture) return false;
+
+    void* controller = vueApi.target(owner.viewportHandle);
+    const auto& service = apiInterface.services[ApiInterface::viewportIndex];
+    if (!controller || api.objectGetClass(controller) != service.classe) return false;
+    void* bus = nullptr;
+    void* boundCamera = nullptr;
+    api.fieldGetValue(controller, service.champBus, &bus);
+    api.fieldGetValue(controller, apiInterface.viewportCameraField, &boundCamera);
+    if (bus != session->bus || boundCamera != camera) {
+        LogTargetFailure(s, "viewport_owner_mismatch", {static_cast<unsigned>(vues[s].bitmap.bmiHeader.biWidth),
+                                                        static_cast<unsigned>(HauteurVue(s))});
+        return false;
+    }
+
+    const auto readRect = apiInterface.viewportRect;
+    const auto before = readRect && !layoutOnly ? readRect(camera, nullptr) : RectangleUnity{};
+    void* exception = nullptr;
+    const auto previous = EntreContexteVisuel(s);
+    __try {
+        if (!layoutOnly) pointeurApi.appelle(apiInterface.viewportApplyRect, controller, nullptr, &exception);
+        if (!exception) pointeurApi.appelle(apiInterface.viewportLayoutBars, controller, nullptr, &exception);
+    } __finally {
+        QuitteContexteVisuel(previous);
+    }
+    if (!layoutOnly || exception) {
+        char change[100] = "unavailable";
+        if (readRect && !layoutOnly) {
+            const auto after = readRect(camera, nullptr);
+            _snprintf_s(change, sizeof(change), _TRUNCATE, "%.3f,%.3f,%.3f,%.3f->%.3f,%.3f,%.3f,%.3f",
+                        before.x, before.y, before.largeur, before.hauteur,
+                        after.x, after.y, after.largeur, after.hauteur);
+        }
+        char message[240]{};
+        _snprintf_s(message, sizeof(message), _TRUNCATE,
+                    "view=viewport session=%c target=%ldx%ld pixels=%dx%d rect=%s status=%s",
+                    LettreSession(s), vues[s].bitmap.bmiHeader.biWidth, HauteurVue(s),
+                    vueApi.largeurCamera(camera, nullptr), vueApi.hauteurCamera(camera, nullptr), change,
+                    exception ? "exception" : "ok");
+        Log(message);
+    }
+    return !exception;
+}
+
 void TermineRenduVue(int s) {
     if (!EstSessionSecondaire(s)) return;
     auto& v = vues[s];
@@ -598,6 +650,11 @@ void TermineRenduVue(int s) {
     }
     GardeSectionPerf gardePanneauB(SectionPerf::RenduPanneauB);
     vueApi.rendPanneau(panneau, true, nullptr);
+    // resolvedStyle may still describe the previous target until the panel has rendered.
+    if (v.viewportAfterLayout) {
+        v.viewportAfterLayout = false;
+        RefreshWorldViewport(s, vueApi.target(v.cameraHandle), vueApi.target(v.panneauHandle), texture, true);
+    }
     if (CarteSecondaireVisible(s) && !v.journaliseInterfaceEnCarte) {
         v.journaliseInterfaceEnCarte = true;
         LogVerbose("ui=panel_composed_after_map");
@@ -720,8 +777,10 @@ void ActualiseVue(int s, const ViewFrame& frame) {
                         v.textureHandle = nouveauHandle;
                         texture = nouvelleTexture;
                         v.bitmap.bmiHeader.biWidth = static_cast<LONG>(nouvelleTaille.width);
-                        v.bitmap.bmiHeader.biHeight = static_cast<LONG>(nouvelleTaille.height);
+                        const LONG height = static_cast<LONG>(nouvelleTaille.height);
+                        v.bitmap.bmiHeader.biHeight = v.bitmap.bmiHeader.biHeight < 0 ? -height : height;
                         v.bytes = static_cast<size_t>(nouvelleTaille.width) * nouvelleTaille.height * 4;
+                        v.viewportPending = true;
                         char msg[96]{};
                         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                                     "view=texture_resized session=%c size=%ux%u",
@@ -741,6 +800,10 @@ void ActualiseVue(int s, const ViewFrame& frame) {
     }
     if (vueApi.isAlive(reglages, nullptr) && vueApi.panelTexture(reglages, nullptr) != texture) {
         vueApi.ciblePanneau(reglages, texture, nullptr);
+    }
+    if (v.viewportPending) {
+        v.viewportPending = false;
+        v.viewportAfterLayout = RefreshWorldViewport(s, camera, reglages, texture, false);
     }
 
     auto presentation = EtatPresentationGpu(s);
