@@ -87,12 +87,36 @@ void CheckAnimatorWorker() {
     CHECK(DemarreWorkersElastiques(&token, 1, 4));
     MaintientPoolAnimator2D(100);
     CHECK(WaitForSingleObject(finished, 5000) == WAIT_OBJECT_0);
-    ArreteWorkersElastiques();
+    CHECK(ArreteWorkersElastiques());
     CHECK(attached == 1 && detached == 1 && !eventArretWorkers && !nbWorkersElastiques);
     CHECK(completed == wake - sleep && version == completed && exits == completed);
     CHECK(head == completed && size == sleep && items[head].target == &animator);
     CHECK(!workersElastiques[0].thread && !workersElastiques[0].eventWake);
     CHECK(CloseHandle(finished));
+
+    // Verify a slow worker keeps its thread/event handles alive until exit and blocks pool reuse.
+    static HANDLE entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    static HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(entered && release);
+    for (int i = 0; i < wake; ++i) items[i] = {&animator, &animation, i, 0};
+    head = 0;
+    size = wake;
+    pool.calculeBuffer = [](void*, int, void*, const void*) {
+        SetEvent(entered);
+        WaitForSingleObject(release, 5000);
+    };
+    CHECK(DemarreWorkersElastiques(&token, 1, 4));
+    MaintientPoolAnimator2D(200);
+    CHECK(WaitForSingleObject(entered, 5000) == WAIT_OBJECT_0);
+    CHECK(!ArreteWorkersElastiques(30));
+    CHECK(arretWorkersEnCours && eventArretWorkers && nbWorkersElastiques == 1);
+    CHECK(workersElastiques[0].thread && workersElastiques[0].eventWake);
+    CHECK(!DemarreWorkersElastiques(&token, 1, 4, 0));
+    CHECK(SetEvent(release));
+    CHECK(ArreteWorkersElastiques(5000));
+    CHECK(attached == 2 && detached == 2 && !arretWorkersEnCours && !eventArretWorkers && !nbWorkersElastiques);
+    CHECK(!workersElastiques[0].thread && !workersElastiques[0].eventWake);
+    CHECK(CloseHandle(entered) && CloseHandle(release));
 }
 
 } // namespace shared_engine

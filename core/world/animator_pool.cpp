@@ -105,6 +105,8 @@ struct WorkerElastiqueAnimator {
     int seuilSommeil;
     HANDLE thread;
     HANDLE eventWake;
+    HANDLE eventArret;
+    void* ctsInitial;
     std::atomic<bool> actif{false};
 };
 
@@ -116,6 +118,8 @@ bool pacingJournalise = false;
 void* dernierCtsAnimator = nullptr;
 std::uint64_t dernierControleDemarrageMs = 0;
 unsigned nbWorkersElastiques = 0;
+bool arretWorkersEnCours = false;
+bool arretWorkersRetardeJournalise = false;
 HANDLE eventArretWorkers = nullptr;
 std::array<WorkerElastiqueAnimator, MaxOverrideAnimatorWorkers> workersElastiques{};
 
@@ -251,8 +255,9 @@ DWORD WINAPI BoucleWorkerElastiqueAnimator(LPVOID param) {
     void* il2cppThread = apiPoolAnimator.threadAttach(domain);
     if (!il2cppThread) return 0;
 
-    void* const ctsInitial = dernierCtsAnimator;
-    HANDLE waits[2]{eventArretWorkers, worker->eventWake};
+    void* const ctsInitial = worker->ctsInitial;
+    HANDLE const eventArret = worker->eventArret;
+    HANDLE waits[2]{eventArret, worker->eventWake};
     for (;;) {
         const DWORD r = WaitForMultipleObjects(2, waits, FALSE, 2000);
         if (r == WAIT_OBJECT_0 || r == WAIT_FAILED) break;
@@ -261,6 +266,7 @@ DWORD WINAPI BoucleWorkerElastiqueAnimator(LPVOID param) {
 
         worker->actif.store(true, std::memory_order_release);
         for (;;) {
+            if (WaitForSingleObject(eventArret, 0) == WAIT_OBJECT_0) break;
             if (!CtsActif(ctsInitial)) break;
             void* queue = nullptr;
             apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champFile, &queue);
@@ -284,12 +290,30 @@ DWORD WINAPI BoucleWorkerElastiqueAnimator(LPVOID param) {
     return 0;
 }
 
-void ArreteWorkersElastiques() {
+bool ArreteWorkersElastiques(DWORD timeoutTotalMs = 2000) {
+    if (nbWorkersElastiques == 0 && !eventArretWorkers) {
+        arretWorkersEnCours = false;
+        arretWorkersRetardeJournalise = false;
+        return true;
+    }
+    arretWorkersEnCours = true;
     if (eventArretWorkers) SetEvent(eventArretWorkers);
+
+    const ULONGLONG debutMs = timeoutTotalMs > 0 ? GetTickCount64() : 0;
+    unsigned vivants = 0;
     for (unsigned i = 0; i < nbWorkersElastiques; ++i) {
         auto& w = workersElastiques[i];
         if (w.thread) {
-            WaitForSingleObject(w.thread, 2000);
+            DWORD attente = 0;
+            if (timeoutTotalMs > 0) {
+                const ULONGLONG ecoule = GetTickCount64() - debutMs;
+                attente = ecoule < timeoutTotalMs ? static_cast<DWORD>(timeoutTotalMs - ecoule) : 0;
+            }
+            if (WaitForSingleObject(w.thread, attente) != WAIT_OBJECT_0) {
+                // Keep thread, wake event and stop event alive until this worker exits.
+                ++vivants;
+                continue;
+            }
             CloseHandle(w.thread);
             w.thread = nullptr;
         }
@@ -297,17 +321,31 @@ void ArreteWorkersElastiques() {
             CloseHandle(w.eventWake);
             w.eventWake = nullptr;
         }
+        w.eventArret = nullptr;
+        w.ctsInitial = nullptr;
         w.actif.store(false, std::memory_order_release);
+    }
+    if (vivants > 0) {
+        if (!arretWorkersRetardeJournalise) {
+            arretWorkersRetardeJournalise = true;
+            Log("animator2d_pool=shutdown_pending");
+        }
+        return false;
     }
     if (eventArretWorkers) {
         CloseHandle(eventArretWorkers);
         eventArretWorkers = nullptr;
     }
     nbWorkersElastiques = 0;
+    arretWorkersEnCours = false;
+    arretWorkersRetardeJournalise = false;
+    return true;
 }
 
-bool DemarreWorkersElastiques(void* cts, unsigned maxExtra, unsigned coeurs) {
-    ArreteWorkersElastiques();
+bool DemarreWorkersElastiques(void* cts, unsigned maxExtra, unsigned coeurs, DWORD timeoutArretMs = 2000) {
+    if (!ArreteWorkersElastiques(timeoutArretMs)) {
+        return false;
+    }
     dernierCtsAnimator = cts;
     if (maxExtra == 0) return true;
 
@@ -319,20 +357,28 @@ bool DemarreWorkersElastiques(void* cts, unsigned maxExtra, unsigned coeurs) {
         auto& w = workersElastiques[i];
         w.index = i;
         w.seuilSommeil = AnimatorWorkerSleepThreshold(i);
+        w.eventArret = eventArretWorkers;
+        w.ctsInitial = cts;
         w.actif.store(false, std::memory_order_release);
         w.eventWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!w.eventWake) break;
+        if (!w.eventWake) {
+            w.eventArret = nullptr;
+            w.ctsInitial = nullptr;
+            break;
+        }
         w.thread = CreateThread(nullptr, 0, &BoucleWorkerElastiqueAnimator, &w, 0, nullptr);
         if (!w.thread) {
             CloseHandle(w.eventWake);
             w.eventWake = nullptr;
+            w.eventArret = nullptr;
+            w.ctsInitial = nullptr;
             break;
         }
         ++demarres;
     }
     nbWorkersElastiques = demarres;
     if (demarres == 0) {
-        ArreteWorkersElastiques();
+        ArreteWorkersElastiques(0);
         return false;
     }
     char msg[128]{};
@@ -831,6 +877,11 @@ void MaintientPoolAnimator2D(std::uint64_t maintenantMs) {
         return;
     }
 
+    if (arretWorkersEnCours) {
+        // Non-blocking poll on the Unity thread: keep handles alive until every worker exits.
+        if (!ArreteWorkersElastiques(0)) return;
+    }
+
     // Once active, the pool samples only the queue size to decide which workers to wake.
     if (dernierCtsAnimator && nbWorkersElastiques > 0) {
         void* queue = nullptr;
@@ -862,13 +913,13 @@ void MaintientPoolAnimator2D(std::uint64_t maintenantMs) {
     apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champThread, &threadPrincipal);
     apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champCts, &cts);
     if (!threadPrincipal || !cts) return;
-    if (cts == dernierCtsAnimator) return;
+    if (cts == dernierCtsAnimator && nbWorkersElastiques > 0) return;
     if (!apiPoolAnimator.threadVivant(threadPrincipal, nullptr)) return;
     if (apiPoolAnimator.ctsAnnule(cts, nullptr)) return;
 
     const unsigned coeurs = NombreCoeursLogiques();
     const unsigned maxExtra = ComputeExtraAnimatorWorkers(coeurs, LitSurchargeWorkersAnimator());
-    DemarreWorkersElastiques(cts, maxExtra, coeurs);
+    DemarreWorkersElastiques(cts, maxExtra, coeurs, 0);
 }
 
 #endif // DOFUS_SHARED_ENGINE
