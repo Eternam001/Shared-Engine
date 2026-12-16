@@ -297,7 +297,10 @@ void CheckResizeRecovery() {
     SetPresenterStatus(false, 12);
     amorcages[slot].texture = &original;
     vueApi.typeAppareilGraphique = [](const void*) { return DIRECT3D12; };
+    static int allocAttempts{};
+    allocAttempts = 0;
     pointeurApi.alloueObjet = [](const void*) -> void* {
+        ++allocAttempts;
         replacement = {};
         return &replacement;
     };
@@ -308,19 +311,34 @@ void CheckResizeRecovery() {
     };
     vueApi.creeTexture = [](void*, const void*) { return allowCreation; };
     vueApi.keep = [](void* obj, bool) { return allowRetention ? obj : nullptr; };
-    const auto resize = [&frame] {
-        SendMessageW(view.window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(800, 450));
-        view.dernierResizeClientMs = GetTickCount64() - 500;
-        ActualiseVue(slot, frame);
-    };
-    resize();
-    CHECK(replacement.destroyed && cameraTarget == &original && view.textureHandle == &original);
+
+    // Verify retry deadline respects 150ms backoff without unsigned wrap for both creation and keep failures.
+    display.window = view.window;
+    display.now = 10'000;
+    SendMessageW(view.window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(800, 450));
+    display.now += 350;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 1 && replacement.destroyed && view.textureResizeRetries == 1
+          && view.prochainResizeEssaiMs == 10'500 && view.dernierResizeClientMs == 0);
+    display.now += 16;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 1);
+    display.now = 10'499;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 1);
     allowCreation = true;
-    resize();
-    CHECK(replacement.destroyed && panelTarget == &original && !view.textureRemplaceeHandle);
+    display.now = 10'500;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 2 && replacement.destroyed && view.textureResizeRetries == 2
+          && view.prochainResizeEssaiMs == 10'650 && panelTarget == &original && !view.textureRemplaceeHandle);
+    display.now = 10'649;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 2);
     allowRetention = true;
-    resize();
-    CHECK(!replacement.destroyed && replacement.w == 800 && replacement.h == 450);
+    display.now = 10'650;
+    ActualiseVue(slot, frame);
+    CHECK(allocAttempts == 3 && !replacement.destroyed && replacement.w == 800 && replacement.h == 450
+          && view.textureResizeRetries == 0 && view.prochainResizeEssaiMs == 0);
     CHECK(view.bitmap.bmiHeader.biHeight == 450);
     CHECK(view.bytes == 800 * 450 * 4 && view.textureHandle == &replacement);
     CHECK(cameraTarget == &replacement && panelTarget == &replacement && amorcages[slot].texture == &replacement);
@@ -329,6 +347,7 @@ void CheckResizeRecovery() {
     view.libereTextureRemplaceeMs = 0;
     ActualiseVue(slot, frame);
     CHECK(original.destroyed && releasedOld == 1 && !view.textureRemplaceeHandle);
+    display = {};
 
     SetPresenterStatus(true, 12);
     ActualiseVue(slot, frame);
@@ -473,7 +492,7 @@ void CheckWorldViewport() {
                 viewport = {0, (1 - fraction) * 0.5f, 1, fraction};
             }
         } else {
-            CHECK(method == &bars && rectCalls == 1);
+            CHECK(method == &bars && rectCalls >= 1);
             ++barCalls;
         }
         return nullptr;
@@ -510,17 +529,38 @@ void CheckWorldViewport() {
     CheckResizedMapInput();
     boundCamera = &otherCamera;
     view.viewportPending = true;
-    ActualiseVue(slot, frame);
+    view.viewportRetries = 0;
+    // Sustain >15 refusals to verify slow backoff keeps the pending refresh armed indefinitely.
+    for (int i = 0; i < 20; ++i) {
+        ActualiseVue(slot, frame);
+    }
+    CHECK(view.viewportPending && rectCalls == 1 && barCalls == 2);
     boundCamera = &camera;
+    for (int i = 0; i < 20 && view.viewportPending; ++i) {
+        ActualiseVue(slot, frame);
+    }
+    CHECK(!view.viewportPending && view.viewportAfterLayout && rectCalls == 2 && barCalls == 3);
+    boundCamera = &otherCamera;
+    for (int i = 0; i < 20; ++i) {
+        TermineRenduVue(slot);
+    }
+    CHECK(view.viewportAfterLayout && barCalls == 3);
+    // A new WM_SIZE resets fast retries so the next frame retries immediately.
+    SendMessageW(view.window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(1920, 1040));
+    CHECK(view.viewportLayoutRetries == 0);
+    boundCamera = &camera;
+    TermineRenduVue(slot);
+    CHECK(!view.viewportAfterLayout && barCalls == 4);
     boundBus = &otherBus;
     view.viewportPending = true;
+    view.viewportRetries = 0;
     ActualiseVue(slot, frame);
-    CHECK(rectCalls == 1 && barCalls == 2);
+    CHECK(view.viewportPending && rectCalls == 2 && barCalls == 4);
     boundBus = &bus;
     failRect = true;
-    view.viewportPending = true;
     ActualiseVue(slot, frame);
-    CHECK(rectCalls == 2 && barCalls == 2 && !view.viewportAfterLayout && sessionVisuelle == 2);
+    CHECK(rectCalls == 3 && barCalls == 4 && !view.viewportAfterLayout && sessionVisuelle == 2);
+    view.viewportPending = false;
     CHECK(view.renderTarget.borrowedBeforeResize == &original && !view.textureRemplaceeHandle);
     LibereVue(slot, false);
     CHECK(!original.destroyed && replacement.destroyed && releasedOld == 1);

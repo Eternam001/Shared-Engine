@@ -76,6 +76,20 @@ void FermePresentateurGpu(int s) {
     FermePresentateurD3D11(s);
 }
 
+constexpr unsigned VIEWPORT_FAST_RETRY_LIMIT = 15u;
+constexpr unsigned VIEWPORT_SLOW_RETRY_INTERVAL = 15u;
+
+bool ShouldAttemptViewportRetry(unsigned retries) noexcept {
+    if (retries < VIEWPORT_FAST_RETRY_LIMIT) return true;
+    return ((retries - VIEWPORT_FAST_RETRY_LIMIT) % VIEWPORT_SLOW_RETRY_INTERVAL)
+        == (VIEWPORT_SLOW_RETRY_INTERVAL - 1u);
+}
+
+unsigned AdvanceViewportRetry(unsigned retries) noexcept {
+    constexpr unsigned wrapThreshold = VIEWPORT_FAST_RETRY_LIMIT + VIEWPORT_SLOW_RETRY_INTERVAL * 1024u;
+    return (retries >= wrapThreshold) ? (VIEWPORT_FAST_RETRY_LIMIT + 1u) : (retries + 1u);
+}
+
 void FermeFenetreVue(int s, HWND window) {
     if (!window) return;
     // Release the swap chain before destroying its HWND; DXGI/UMD drivers can
@@ -241,6 +255,10 @@ LRESULT CALLBACK VueWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 v.cibleLargeurClient = largeur;
                 v.cibleHauteurClient = hauteur;
                 v.dernierResizeClientMs = GetTickCount64();
+                v.prochainResizeEssaiMs = 0;
+                v.textureResizeRetries = 0;
+                v.viewportRetries = 0;
+                v.viewportLayoutRetries = 0;
             }
         }
         return 0;
@@ -667,8 +685,21 @@ void TermineRenduVue(int s) {
     }
     // resolvedStyle may still describe the previous target until the panel has rendered.
     if (v.viewportAfterLayout) {
-        v.viewportAfterLayout = false;
-        RefreshWorldViewport(s, vueApi.target(v.cameraHandle), vueApi.target(v.panneauHandle), texture, true);
+        if (ShouldAttemptViewportRetry(v.viewportLayoutRetries)) {
+            if (RefreshWorldViewport(s, vueApi.target(v.cameraHandle), vueApi.target(v.panneauHandle), texture, true)) {
+                v.viewportAfterLayout = false;
+                v.viewportLayoutRetries = 0;
+            } else {
+                v.viewportLayoutRetries = AdvanceViewportRetry(v.viewportLayoutRetries);
+                if (v.viewportLayoutRetries == VIEWPORT_FAST_RETRY_LIMIT) {
+                    char msg[96]{};
+                    _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=viewport_layout_retry_backoff session=%c", LettreSession(s));
+                    LogVerbose(msg);
+                }
+            }
+        } else {
+            v.viewportLayoutRetries = AdvanceViewportRetry(v.viewportLayoutRetries);
+        }
     }
     if (CarteSecondaireVisible(s) && !v.journaliseInterfaceEnCarte) {
         v.journaliseInterfaceEnCarte = true;
@@ -768,9 +799,14 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         v.textureRemplaceeHandle = nullptr;
         v.libereTextureRemplaceeMs = 0;
     }
+    const bool debounceResizePret = v.dernierResizeClientMs != 0
+        && (maintenantMs - v.dernierResizeClientMs) >= 350ULL;
+    const bool retryResizePret = v.prochainResizeEssaiMs != 0
+        && maintenantMs >= v.prochainResizeEssaiMs;
     if (v.hasFrame && EstPresentateurGpuActif(s) && !D3D12DeviceLost() && !v.textureRemplaceeHandle && !IsIconic(v.window)
-        && v.dernierResizeClientMs != 0 && (maintenantMs - v.dernierResizeClientMs) >= 350ULL) {
+        && (debounceResizePret || retryResizePret)) {
         v.dernierResizeClientMs = 0;
+        v.prochainResizeEssaiMs = 0;
         if (v.cibleLargeurClient >= 320 && v.cibleHauteurClient >= 200) {
             const auto nouvelleTaille = FitViewRenderExtent(
                 static_cast<int>(v.cibleLargeurClient), static_cast<int>(v.cibleHauteurClient));
@@ -804,19 +840,31 @@ void ActualiseVue(int s, const ViewFrame& frame) {
                         v.bitmap.bmiHeader.biHeight = v.bitmap.bmiHeader.biHeight < 0 ? -height : height;
                         v.bytes = static_cast<size_t>(nouvelleTaille.width) * nouvelleTaille.height * 4;
                         v.viewportPending = true;
+                        v.viewportRetries = 0;
+                        v.viewportLayoutRetries = 0;
+                        v.textureResizeRetries = 0;
+                        v.prochainResizeEssaiMs = 0;
                         char msg[96]{};
                         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                                     "view=texture_resized session=%c size=%ux%u",
                                     LettreSession(s), nouvelleTaille.width, nouvelleTaille.height);
                         LogVerbose(msg);
-                    } else if (vueApi.isAlive(nouvelleTexture, nullptr)) {
-                        vueApi.detruitObjet(nouvelleTexture, nullptr);
+                    } else {
+                        if (vueApi.isAlive(nouvelleTexture, nullptr)) {
+                            vueApi.detruitObjet(nouvelleTexture, nullptr);
+                        }
+                        if (++v.textureResizeRetries < 3u) {
+                            v.prochainResizeEssaiMs = maintenantMs + 150ULL;
+                        }
                     }
                 } else {
                     if (nouvelleTexture && vueApi.isAlive(nouvelleTexture, nullptr)) {
                         vueApi.detruitObjet(nouvelleTexture, nullptr);
                     }
                     LogTargetFailure(s, "texture_resize_failed", nouvelleTaille);
+                    if (++v.textureResizeRetries < 3u) {
+                        v.prochainResizeEssaiMs = maintenantMs + 150ULL;
+                    }
                 }
             }
         }
@@ -825,8 +873,23 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         vueApi.ciblePanneau(reglages, texture, nullptr);
     }
     if (v.viewportPending) {
-        v.viewportPending = false;
-        v.viewportAfterLayout = RefreshWorldViewport(s, camera, reglages, texture, false);
+        if (ShouldAttemptViewportRetry(v.viewportRetries)) {
+            if (RefreshWorldViewport(s, camera, reglages, texture, false)) {
+                v.viewportPending = false;
+                v.viewportRetries = 0;
+                v.viewportAfterLayout = true;
+                v.viewportLayoutRetries = 0;
+            } else {
+                v.viewportRetries = AdvanceViewportRetry(v.viewportRetries);
+                if (v.viewportRetries == VIEWPORT_FAST_RETRY_LIMIT) {
+                    char msg[96]{};
+                    _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=viewport_retry_backoff session=%c", LettreSession(s));
+                    LogVerbose(msg);
+                }
+            }
+        } else {
+            v.viewportRetries = AdvanceViewportRetry(v.viewportRetries);
+        }
     }
 
     auto presentation = EtatPresentationGpu(s);
