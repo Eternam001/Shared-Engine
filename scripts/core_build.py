@@ -43,6 +43,7 @@ CORE_SOURCES = tuple(CORE_DIR / source for source in (
     "sessions/session_view_callbacks.cpp",
     "world/assets_purge.cpp",
     "world/animator_pool.cpp",
+    "world/skin_deferral.cpp",
     "world/memory_diagnostics.cpp",
     "audio/audio_fmod.cpp",
     "audio/audio_playback.cpp",

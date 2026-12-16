@@ -14,6 +14,7 @@
 #include "world/map_state.h"
 #include "world/world_state.h"
 #include "world/animator_pool.h"
+#include "world/skin_deferral.h"
 #include <client_symbols_generated.h>
 #include <cstdio>
 #include <cstring>
@@ -350,6 +351,15 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
         return 0;
     case AppelSession::AutomateEtapePortageCombat:
         AppelAutomateEtapePortageCombat(argument, original, methode);
+        return 0;
+    case AppelSession::AppliqueSkinsAnime:
+        AppelAppliqueSkinsAnime(argument, original, methode);
+        return 0;
+    case AppelSession::AutomateApplySkinList:
+        AppelAutomateApplySkinList(argument, original, methode);
+        return 0;
+    case AppelSession::AjouteSkinAnimator2D:
+        AppelAjouteSkinAnimator2D(argument, reinterpret_cast<void*>(suivant), original, methode);
         return 0;
     case AppelSession::PrepareInfobulleManipulateur:
         AppelPrepareInfobulleManipulateur(argument, original, methode);
@@ -1043,6 +1053,7 @@ void Start(HMODULE game, OptionsSecondaires* options) {
     apiSourisPrete = apiClavierPrete && LieApiSouris(game);
     apiAudioPrete = apiFabriqueEntitesPrete && LieApiAudio(game);
     const bool animatorPoolPrete = LieApiPoolAnimator2D(game);
+    const bool skinsDifferesPrets = LieApiSkinsDifferes(game);
     const bool contextesLus = apiAmorcagePrete && ChargeContextesComptes();
     apiComptesPrete = apiMondePrete && LieApiComptes(game) && contextesLus;
     {
@@ -1054,7 +1065,7 @@ void Start(HMODULE game, OptionsSecondaires* options) {
             {"view_composition", apiCompositionVuePrete}, {"entities", apiFabriqueEntitesPrete},
             {"statics", apiStatiquesGeneriquesPrete}, {"deferred_pop", reprisePopulationPrete},
             {"keyboard", apiClavierPrete}, {"mouse", apiSourisPrete}, {"audio", apiAudioPrete},
-            {"animator2d", animatorPoolPrete}, {"accounts", apiComptesPrete},
+            {"animator2d", animatorPoolPrete}, {"skin_deferral", skinsDifferesPrets}, {"accounts", apiComptesPrete},
         };
         char missing[256]{};
         std::size_t pos = 0;
@@ -1355,8 +1366,12 @@ void Tick(void* compositor) {
                 MaintientCadencePremierPlan(
                     viewFrame.focusedSession, viewFrame.hasFirstFrame, viewFrame.presentation.visibleCount > 0);
                 std::uint32_t masqueSessionsAnimees = 0;
+                std::uint32_t masqueSessionsVisibles = 0;
                 for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
                     const std::size_t idx = static_cast<std::size_t>(s - PREMIERE_SESSION_SECONDAIRE);
+                    if (viewFrame.presentation.visible.test(idx)) {
+                        masqueSessionsVisibles |= (1u << s);
+                    }
                     // Covered taskbar previews do not need Animator2D loops to advance or flood workers.
                     if (viewFrame.presentation.render.test(idx) && viewFrame.presentation.visible.test(idx)) {
                         masqueSessionsAnimees |= (1u << s);
@@ -1365,6 +1380,7 @@ void Tick(void* compositor) {
                 __try {
                     MaintientPoolAnimator2D();
                     CadenceAnimators2D(masqueSessionsAnimees);
+                    ActualiseSkinsDifferes(masqueSessionsVisibles, viewFrame.focusedSession);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                 }
                 DraineFilesReseauDifferees();

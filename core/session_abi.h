@@ -89,7 +89,8 @@ enum class AppelSession : unsigned {
     AfficheMinimapCarteUi, AfficheBanniereMinimap, AutomateColorPicker,
     AutomateSpellListUpdate,
     AutomateEtapePortageCombat, AutomateModeCreatureExt18,
-    AutomateZoomCreatureExq, AutomateZoneDeplacementCombat
+    AutomateZoomCreatureExq, AutomateZoneDeplacementCombat,
+    AppliqueSkinsAnime, AutomateApplySkinList, AjouteSkinAnimator2D
 };
 
 std::uintptr_t AppelOriginal(AppelSession appel, void* argument, std::uintptr_t suivant,

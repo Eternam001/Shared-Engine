@@ -13,6 +13,7 @@
 #include "sessions/ui_state.h"
 #include "world/map_state.h"
 #include "world/world_state.h"
+#include "world/skin_deferral.h"
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
@@ -294,6 +295,7 @@ int SessionDuPanneau(void* panneau) {
 
 void LibereVue(int s, bool distribueAnnulation) {
     if (!EstSessionSecondaire(s)) return;
+    LibereSkinsDifferes(s);
     gpu_trace::Mark(gpu_trace::viewMask, s, false);
     auto& v = vues[s];
     if (v.window) {

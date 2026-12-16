@@ -32,6 +32,7 @@ void CheckWorldViewport();
 void CheckStaticCollections();
 void CheckFactoryLifetime();
 void CheckPanelEviction();
+void CheckSkinDeferral();
 
 namespace {
 
@@ -487,5 +488,6 @@ int main(int argc, char** argv) {
     else if (scenario == "collections") CheckStaticCollections();
     else if (scenario == "factories") CheckFactoryLifetime();
     else if (scenario == "eviction") CheckPanelEviction();
+    else if (scenario == "skin") CheckSkinDeferral();
     else CHECK(false);
 }

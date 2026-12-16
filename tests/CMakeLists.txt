@@ -34,6 +34,7 @@ add_shared_test(log_storage log_storage_tests.cpp)
 add_shared_test(d3d12_completion d3d12_completion_tests.cpp)
 add_shared_test(session_cleanup_policy session_cleanup_policy_tests.cpp)
 add_shared_test(animator_pool animator_pool_tests.cpp)
+add_shared_test(skin_deferral skin_deferral_tests.cpp)
 add_shared_test(stall_sampler stall_sampler_tests.cpp)
 
 find_package(Threads REQUIRED)
@@ -180,7 +181,7 @@ if(WIN32 AND MSVC)
         runtime/file_check runtime/journal runtime/runtime_state runtime/native_exception session_abi windows_api
         sessions/layer_state sessions/options_state sessions/session_cleanup_policy sessions/session_state sessions/ui_state sessions/view_bindings
         presentation/render_target presentation/view_composition presentation/view_target world/map_state world/world_state
-        world/scene_layers world/urp_camera_fields)
+        world/scene_layers world/skin_deferral world/urp_camera_fields)
     set(header_probes)
     foreach(header IN LISTS domain_headers)
         set(probe "${CMAKE_CURRENT_BINARY_DIR}/header-probes/${header}_probe.cpp")
@@ -197,7 +198,7 @@ if(WIN32 AND MSVC)
         ../core/presentation/renderers/d3d12_presenter.cpp
         ../core/input/ui_event_bindings.cpp
         ../core/input/input_devices.cpp ../core/sessions/session_network.cpp
-        ../core/world/animator_pool.cpp)
+        ../core/world/animator_pool.cpp ../core/world/skin_deferral.cpp)
     target_compile_features(domain_header_contracts PRIVATE cxx_std_17)
     target_compile_options(domain_header_contracts PRIVATE /W4 /WX /utf-8)
     target_compile_definitions(domain_header_contracts PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
@@ -229,16 +230,17 @@ if(WIN32 AND MSVC)
         # Compile private helpers and their cases in the same translation unit without exporting test hooks.
         set_target_properties(view_lifetime PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
         target_sources(view_lifetime PRIVATE frame_delivery_cases.cpp isolation_cases.cpp sprite_cache_cases.cpp heap_cases.cpp
-            metadata_cases.cpp queue_cases.cpp presenter_cases.cpp warp_frame_cases.cpp release_cases.cpp)
+            metadata_cases.cpp queue_cases.cpp presenter_cases.cpp warp_frame_cases.cpp release_cases.cpp skin_cases.cpp)
         set_source_files_properties(../core/input/ui_event_bindings.cpp ../core/presentation/view_api.cpp
             metadata_cases.cpp PROPERTIES UNITY_GROUP metadata)
         set_source_files_properties(../core/world/animator_pool.cpp queue_cases.cpp PROPERTIES UNITY_GROUP animator)
+        set_source_files_properties(../core/world/skin_deferral.cpp skin_cases.cpp PROPERTIES UNITY_GROUP skin)
         set_source_files_properties(../core/sessions/session_network.cpp release_cases.cpp PROPERTIES UNITY_GROUP release)
         set_source_files_properties(../core/presentation/renderers/d3d12_presenter.cpp
             presenter_cases.cpp warp_frame_cases.cpp PROPERTIES UNITY_GROUP presenter)
         foreach(scenario IN ITEMS focus cleanup options map ownership camera shaders input pointer dispatch runtime
                                   creation delivery resize events displays dpi resize_burst viewport collections factories eviction sprites
-                                  metadata animator worker release presenter warp warp_resize)
+                                  metadata animator worker release presenter warp warp_resize skin)
             add_test(NAME view_${scenario} COMMAND view_lifetime ${scenario})
             set_tests_properties(view_${scenario} PROPERTIES TIMEOUT 20)
         endforeach()

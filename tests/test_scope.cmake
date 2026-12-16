@@ -3,7 +3,7 @@ get_property(registered DIRECTORY PROPERTY TESTS)
 # The JUnit comparison alone cannot detect a test accidentally dropped by CMake.
 set(portable_native audio_policy host_idle host_pool scene_sweep frame_presentation window_occlusion window_geometry
     presentation_endurance frame_sample performance_metrics presentation_extent
-    view_target log_storage d3d12_completion session_cleanup_policy animator_pool stall_sampler)
+    view_target log_storage d3d12_completion session_cleanup_policy animator_pool skin_deferral stall_sampler)
 set(required ${portable_native})
 if(Python3_Interpreter_FOUND)
     list(APPEND required artifact_publish core_build_identity dependencies manifest_integrity)
