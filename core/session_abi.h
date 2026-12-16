@@ -87,7 +87,9 @@ enum class AppelSession : unsigned {
     AjouteElementCarteUi, RafraichitMarqueursCarteUi,
     IgnoreReordonnancementCacheLru, NotifieChangementPeripheriqueEntree,
     AfficheMinimapCarteUi, AfficheBanniereMinimap, AutomateColorPicker,
-    AutomateSpellListUpdate
+    AutomateSpellListUpdate,
+    AutomateEtapePortageCombat, AutomateModeCreatureExt18,
+    AutomateZoomCreatureExq, AutomateZoneDeplacementCombat
 };
 
 std::uintptr_t AppelOriginal(AppelSession appel, void* argument, std::uintptr_t suivant,

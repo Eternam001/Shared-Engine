@@ -339,11 +339,17 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
     case AppelSession::CreeConteneurIconeEntite:
         return AppelCreeConteneurIconeEntite(argument, original, methode);
     case AppelSession::AutomateModeCreatureExt:
+    case AppelSession::AutomateModeCreatureExt18:
+    case AppelSession::AutomateZoomCreatureExq:
     case AppelSession::AutomateCacheCombatFxw10:
     case AppelSession::AutomateCacheCombatFxw18:
     case AppelSession::AutomateInfobulleCombatFyu:
     case AppelSession::AutomateSpellListUpdate:
+    case AppelSession::AutomateZoneDeplacementCombat:
         AppelAutomateServiceBus(argument, appel, original, methode);
+        return 0;
+    case AppelSession::AutomateEtapePortageCombat:
+        AppelAutomateEtapePortageCombat(argument, original, methode);
         return 0;
     case AppelSession::PrepareInfobulleManipulateur:
         AppelPrepareInfobulleManipulateur(argument, original, methode);

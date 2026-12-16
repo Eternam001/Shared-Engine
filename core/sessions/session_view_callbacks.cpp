@@ -635,8 +635,17 @@ void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* ori
         && viewBindings.initialized && automate) {
         size_t offset = 0x10;
         void* champBus = nullptr;
+        void** cacheChampBus = nullptr;
         switch (appel) {
         case AppelSession::AutomateModeCreatureExt:
+            offset = 0x10;
+            champBus = viewBindings.champBusExt;
+            break;
+        case AppelSession::AutomateModeCreatureExt18:
+            offset = 0x18;
+            champBus = viewBindings.champBusExt;
+            break;
+        case AppelSession::AutomateZoomCreatureExq:
             offset = 0x10;
             champBus = viewBindings.champBusExt;
             break;
@@ -655,14 +664,29 @@ void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* ori
         case AppelSession::AutomateSpellListUpdate:
             offset = 0x10;
             champBus = viewBindings.champBusSpellList;
+            cacheChampBus = &viewBindings.champBusSpellList;
+            break;
+        case AppelSession::AutomateZoneDeplacementCombat:
+            offset = 0x10;
+            champBus = viewBindings.champBusZoneDeplacement;
+            cacheChampBus = &viewBindings.champBusZoneDeplacement;
             break;
         default:
             break;
         }
         void* service = nullptr;
         std::memcpy(&service, static_cast<const char*>(automate) + offset, sizeof(service));
-        if (!champBus && appel == AppelSession::AutomateSpellListUpdate && service
-            && viewBindings.classeBus && apiEtatOptionsPrete) {
+        if (appel == AppelSession::AutomateZoomCreatureExq) {
+            // exq.<RefreshAfterZoom>d__13 stores exq at +0x10, and exq stores the creature mode service at +0x10.
+            void* serviceCreature = nullptr;
+            if (service) {
+                std::memcpy(&serviceCreature, static_cast<const char*>(service) + 0x10, sizeof(serviceCreature));
+            }
+            service = (serviceCreature && viewBindings.classeExt
+                       && api.objectGetClass(serviceCreature) == viewBindings.classeExt)
+                ? serviceCreature : nullptr;
+        }
+        if (!champBus && cacheChampBus && service && viewBindings.classeBus && apiEtatOptionsPrete) {
             for (void* c = api.objectGetClass(service); c && !champBus; c = api.classGetParent(c)) {
                 void* iter = nullptr;
                 while (void* f = apiEtatOptions.champSuivant(c, &iter)) {
@@ -670,7 +694,7 @@ void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* ori
                     const void* t = apiEtatOptions.typeChamp(f);
                     if (t && vueApi.classFromType(t) == viewBindings.classeBus) {
                         champBus = f;
-                        viewBindings.champBusSpellList = f;
+                        *cacheChampBus = f;
                         break;
                     }
                 }
@@ -686,10 +710,56 @@ void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* ori
                     LogVerbose("spells=update_next_frame_isolated");
                 }
             }
+            if (appel == AppelSession::AutomateZoneDeplacementCombat && EstSessionSecondaire(s)) {
+                static bool zoneDeplacementBObserve = false;
+                if (!zoneDeplacementBObserve) {
+                    zoneDeplacementBObserve = true;
+                    LogVerbose("combat=movement_area_refresh_isolated");
+                }
+            }
         }
     }
     const auto avant = EntreContexteVisuel(session);
     __try {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+    } __finally {
+        QuitteContexteVisuel(avant);
+    }
+}
+
+
+void AppelAutomateEtapePortageCombat(void* automate, const void* original, const void* methode) {
+    // Carry/Throw combat steps await UniTask.WaitUntil then resume outside session context.
+    // Both state machines store their display class at +0x18 with carrier/carried AnimatedEntity at +0x10/+0x18.
+    int session = SESSION_INDETERMINEE;
+    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif()
+        && apiMondePrete && apiFabriqueEntitesPrete && automate) {
+        void* contexte = nullptr;
+        std::memcpy(&contexte, static_cast<const char*>(automate) + 0x18, sizeof(contexte));
+        if (contexte) {
+            for (const size_t offsetEntite : {static_cast<size_t>(0x10), static_cast<size_t>(0x18)}) {
+                void* entite = nullptr;
+                std::memcpy(&entite, static_cast<const char*>(contexte) + offsetEntite, sizeof(entite));
+                void* objet = ObjetDeLEntite(entite);
+                if (vueApi.isAlive(objet, nullptr)) {
+                    const int s = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
+                    if (EstSessionValide(s)) {
+                        session = s;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    const auto avant = EntreContexteVisuel(session, OrigineBascule::Combat);
+    __try {
+        if (EstSessionSecondaire(session)) {
+            static bool portageCombatBObserve = false;
+            if (!portageCombatBObserve) {
+                portageCombatBObserve = true;
+                LogVerbose("combat=carry_step_isolated");
+            }
+        }
         reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
     } __finally {
         QuitteContexteVisuel(avant);

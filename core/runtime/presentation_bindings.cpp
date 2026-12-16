@@ -177,6 +177,7 @@ bool LieApiAudio(HMODULE jeu) {
 
     // Creature mode and combat tooltips
     if (void* clsExt = FindClass("", symbols::Fight_CreatureModeServiceClass)) {
+        viewBindings.classeExt = clsExt;
         viewBindings.champBusExt = trouveChampBus(clsExt, classeBus);
     }
     if (void* clsFxw = FindClass("", symbols::Fight_TooltipBannerServiceClass)) {

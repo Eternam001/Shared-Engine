@@ -239,6 +239,7 @@ void AppelAutomateVue(void* automate, AppelSession appel, const void* original, 
 void AppelInfobulleBanniereTimer(void* builder, const void* original, const void* methode);
 
 void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* original, const void* methode);
+void AppelAutomateEtapePortageCombat(void* automate, const void* original, const void* methode);
 void AppelAutomateAttenteJetonRelogin(void* automate, const void* original, const void* methode);
 void AppelConstructeurEcranAuthBdc(void* evenement, bool autoConnect, bool showLoginUi,
                                    const void* original, const void* methode);
