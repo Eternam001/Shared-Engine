@@ -95,7 +95,7 @@ void FermeFenetreVue(int s, HWND window) {
     // Release the swap chain before destroying its HWND; DXGI/UMD drivers can
     // fault if Present or Release runs against a destroyed window handle.
     FermePresentateurGpu(s);
-    if (DiffereDestructionFenetreD3D12(s, window)) {
+    if (DiffereDestructionFenetreD3D12(s, window) || DiffereDestructionFenetreD3D11(s, window)) {
         ShowWindow(window, SW_HIDE);
         auto& v = vues[s];
         if (v.window == window) {

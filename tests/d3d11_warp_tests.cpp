@@ -13,12 +13,20 @@ namespace {
 
 std::vector<std::string> logs;
 void* currentNativePtr = nullptr;
+bool deferPluginEvents = false;
+void* deferredCallback = nullptr;
+int deferredEventId = 0;
 
 void* FakeGetNativeTexturePtr(void* nativeObj) {
     return nativeObj ? currentNativePtr : nullptr;
 }
 
 void FakeIssuePluginEvent(void* callback, int eventId) {
+    if (deferPluginEvents) {
+        deferredCallback = callback;
+        deferredEventId = eventId;
+        return;
+    }
     reinterpret_cast<void(__stdcall*)(int)>(callback)(eventId);
 }
 
@@ -167,6 +175,54 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     const auto status2 = EtatPresentationD3D11(1);
     CHECK(status2.active && !status2.failed && status2.imagesPresented == 2);
     checkUav(0);
+
+    // 2a. Verify source texture replacement advances generation so stale in-flight events are rejected.
+    deferPluginEvents = true;
+    deferredCallback = nullptr;
+    deferredEventId = 0;
+    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(deferredCallback != nullptr && deferredEventId != 0);
+    void* const oldSourceCallback = deferredCallback;
+    const int oldSourceEventId = deferredEventId;
+
+    deferredCallback = nullptr;
+    deferredEventId = 0;
+    currentNativePtr = sourceSrv.Get();
+    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(deferredCallback != nullptr && deferredEventId != 0 && deferredEventId != oldSourceEventId);
+    void* const newSourceCallback = deferredCallback;
+    const int newSourceEventId = deferredEventId;
+    deferPluginEvents = false;
+
+    reinterpret_cast<void(__stdcall*)(int)>(oldSourceCallback)(oldSourceEventId);
+    CHECK(EtatPresentationD3D11(1).imagesPresented == 2);
+    // Allow WARP's flip-model waitable latency object to signal before presenting the new source.
+    for (int attempt = 0; attempt < 20 && EtatPresentationD3D11(1).imagesPresented == 2; ++attempt) {
+        if (attempt > 0) Sleep(10);
+        reinterpret_cast<void(__stdcall*)(int)>(newSourceCallback)(newSourceEventId);
+    }
+    CHECK(EtatPresentationD3D11(1).imagesPresented == 3);
+
+    // 2b. Verify stale generation events queued before close/recreate are rejected cleanly.
+    deferPluginEvents = true;
+    deferredCallback = nullptr;
+    deferredEventId = 0;
+    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(deferredCallback != nullptr && deferredEventId != 0);
+    void* const staleCallback = deferredCallback;
+    const int staleEventId = deferredEventId;
+    deferPluginEvents = false;
+
+    FermePresentateurD3D11(1);
+    CHECK(!EstPresentateurD3D11Actif(1));
+    CHECK(EtatPresentationD3D11(1).imagesPresented == 0);
+
+    currentNativePtr = sourceSrv.Get();
+    CHECK(InitialisePresentateurD3D11(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
+    reinterpret_cast<void(__stdcall*)(int)>(staleCallback)(staleEventId);
+    CHECK(EtatPresentationD3D11(1).imagesPresented == 0);
+    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(EtatPresentationD3D11(1).imagesPresented == 1);
 
     FermePresentateurD3D11(1);
     CHECK(!EstPresentateurD3D11Actif(1));

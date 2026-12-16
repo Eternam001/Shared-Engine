@@ -17,6 +17,7 @@ namespace {
 
 constexpr UINT NB_BUFFERS_D3D11_FLIP = 3;
 constexpr UINT NB_BUFFERS_D3D11_LEGACY = 2;
+static_assert(MAX_SESSIONS <= 16);
 
 struct PresentateurD3D11 {
     ID3D11Device* device;
@@ -43,12 +44,28 @@ struct PresentateurD3D11 {
     bool autoriseTearing;
     bool autoriseDoNotWait;
     bool sourceEstSrgb;
+    std::atomic<unsigned> generation{1};
     std::atomic<bool> actif{false};
     std::atomic<bool> enEchec{false};
+    std::atomic<bool> presentEnCours{false};
+    std::atomic<bool> releasePending{false};
     std::atomic<ID3D11Texture2D*> ressourceSource{nullptr};
     SharedPresentationExtent tailleCible;
     std::atomic<std::uint64_t> imagesPresentees{0};
+    HWND fenetreDifferee;
 };
+
+struct D3D11PresentSubmission {
+    IDXGISwapChain1* swapChain = nullptr;
+    UINT drapeauxBase = 0;
+    bool utiliseDoNotWait = false;
+    std::uint64_t renderTicks = 0;
+};
+
+void AdvanceGenerationD3D11(PresentateurD3D11& d) noexcept {
+    const unsigned cur = d.generation.load(std::memory_order_relaxed);
+    d.generation.store(cur == 0x07ffffffu ? 1u : cur + 1u, std::memory_order_release);
+}
 
 std::array<SRWLOCK, MAX_SESSIONS> verrousPresentateurD3D11 = [] {
     std::array<SRWLOCK, MAX_SESSIONS> locks{};
@@ -247,8 +264,16 @@ bool CreeRtvBackBufferD3D11(PresentateurD3D11& d) {
     return SUCCEEDED(hr) && d.backBufferRtv != nullptr;
 }
 
-void LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d) {
+bool LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d, HWND* fenetreADetruire = nullptr) {
     d.actif.store(false, std::memory_order_release);
+    d.enEchec.store(false, std::memory_order_release);
+    AdvanceGenerationD3D11(d);
+    if (d.presentEnCours.load(std::memory_order_acquire)) {
+        // Keep the swap chain and HWND alive until Present returns on the render thread.
+        d.releasePending.store(true, std::memory_order_release);
+        return false;
+    }
+    d.releasePending.store(false, std::memory_order_release);
     if (ID3D11Texture2D* src = d.ressourceSource.exchange(nullptr, std::memory_order_acq_rel)) {
         src->Release();
     }
@@ -280,8 +305,12 @@ void LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d) {
     d.autoriseDoNotWait = false;
     d.sourceEstSrgb = false;
     d.tailleCible.Store(0, 0);
-    d.enEchec.store(false, std::memory_order_release);
     d.imagesPresentees.store(0, std::memory_order_release);
+    if (fenetreADetruire) {
+        *fenetreADetruire = d.fenetreDifferee;
+    }
+    d.fenetreDifferee = nullptr;
+    return true;
 }
 
 // Preserves the exact D3D11 immediate-context slots touched by our fullscreen blit
@@ -397,29 +426,43 @@ struct ScopedD3D11ContextState {
     ScopedD3D11ContextState& operator=(const ScopedD3D11ContextState&) = delete;
 };
 
-void AssigneRessourceSourceD3D11(int s, ID3D11Texture2D* ownedTexture) {
-    auto& source = presentateursD3D11[s].ressourceSource;
-    if (source.load(std::memory_order_acquire) == ownedTexture) {
-        ownedTexture->Release();
-        return;
-    }
+bool AssigneRessourceSourceD3D11(int s, ID3D11Texture2D* ownedTexture, unsigned& generationOut) {
     AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    auto* precedente = EstPresentateurD3D11Actif(s)
-        ? source.exchange(ownedTexture, std::memory_order_acq_rel)
-        : ownedTexture;
+    auto& d = presentateursD3D11[s];
+    if (!EstPresentateurD3D11Actif(s)) {
+        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+        ownedTexture->Release();
+        return false;
+    }
+    ID3D11Texture2D* precedente = nullptr;
+    if (d.ressourceSource.load(std::memory_order_acquire) == ownedTexture) {
+        precedente = ownedTexture;
+    } else {
+        precedente = d.ressourceSource.exchange(ownedTexture, std::memory_order_acq_rel);
+        // Advance generation on source replacement so any GL.IssuePluginEvent still in flight
+        // for the previous texture is rejected by CallbackPresentationD3D11.
+        if (precedente != nullptr) {
+            AdvanceGenerationD3D11(d);
+        }
+    }
+    generationOut = d.generation.load(std::memory_order_acquire);
     ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
     if (precedente) precedente->Release();
+    return true;
 }
 
-void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
+D3D11PresentSubmission PresentImageD3D11Locked(int s, unsigned expectedGen, std::uint64_t renderStart) {
+    D3D11PresentSubmission submission{};
     auto& d = presentateursD3D11[s];
     if (!d.actif.load(std::memory_order_acquire) || d.enEchec.load(std::memory_order_acquire)
+        || d.generation.load(std::memory_order_acquire) != expectedGen
+        || d.presentEnCours.load(std::memory_order_acquire)
         || !d.swapChain || !d.device || !d.context) {
-        return;
+        return submission;
     }
     ID3D11Texture2D* src = d.ressourceSource.load(std::memory_order_acquire);
     const auto [cibleW, cibleH] = d.tailleCible.Load();
-    if (!src || cibleW == 0 || cibleH == 0) return;
+    if (!src || cibleW == 0 || cibleH == 0) return submission;
 
     if (d.objetLatence) {
         if (WaitForSingleObject(d.objetLatence, 0) != WAIT_OBJECT_0) {
@@ -429,7 +472,7 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
             }
             if (maintenant - d.debutAttenteLatence < 200) {
                 PerfEnregistreSkipD3D12();
-                return;
+                return submission;
             }
             d.debutAttenteLatence = 0;
         } else {
@@ -449,7 +492,7 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
             if (FAILED(hrResize) || !CreeRtvBackBufferD3D11(d)) {
                 LogErreurD3D11(s, "resize", hrResize);
                 d.enEchec.store(true, std::memory_order_release);
-                return;
+                return submission;
             }
             d.largeurSwap = cibleW;
             d.hauteurSwap = cibleH;
@@ -457,7 +500,7 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
 
         if (!d.backBufferRtv) {
             d.enEchec.store(true, std::memory_order_release);
-            return;
+            return submission;
         }
 
         if (src != d.derniereSource || !d.sourceSrv) {
@@ -472,7 +515,7 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
             if (FAILED(hrSrv) || !newSrv) {
                 LogErreurD3D11(s, "srv", hrSrv);
                 d.enEchec.store(true, std::memory_order_release);
-                return;
+                return submission;
             }
             src->AddRef();
             RelacheCom(d.derniereSource);
@@ -530,48 +573,76 @@ void PresentImageD3D11Locked(int s, std::uint64_t renderStart) {
         d.context->Draw(3, 0);
     }
 
-    const auto renderTicks = PerfHorloge() - renderStart;
-    const UINT drapeauxBase = d.autoriseTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    const bool utiliseDoNotWait = d.autoriseDoNotWait;
-    const UINT drapeauxPresent = drapeauxBase | (utiliseDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
-    const std::uint64_t tPres0 = PerfHorloge();
-    HRESULT hrPresent = d.swapChain->Present(0, drapeauxPresent);
-    if (hrPresent == DXGI_ERROR_INVALID_CALL && utiliseDoNotWait) {
-        d.autoriseDoNotWait = false;
-        hrPresent = d.swapChain->Present(0, drapeauxBase);
-    }
-    const auto presentTicks = PerfHorloge() - tPres0;
-    if (hrPresent == DXGI_STATUS_OCCLUDED || hrPresent == DXGI_ERROR_WAS_STILL_DRAWING) {
-        PerfEnregistreSkipD3D12();
-    } else if (SUCCEEDED(hrPresent)) {
-        d.imagesPresentees.fetch_add(1, std::memory_order_release);
-        PerfEnregistreRenderThreadD3D12(renderTicks, presentTicks);
-    } else {
-        LogErreurD3D11(s, "present", hrPresent);
-        d.enEchec.store(true, std::memory_order_release);
+    submission.renderTicks = PerfHorloge() - renderStart;
+    submission.drapeauxBase = d.autoriseTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    submission.utiliseDoNotWait = d.autoriseDoNotWait;
+    submission.swapChain = d.swapChain;
+    submission.swapChain->AddRef();
+    d.presentEnCours.store(true, std::memory_order_release);
+    return submission;
+}
+
+void ExecutePresentD3D11Unlocked(int s, unsigned expectedGen, const D3D11PresentSubmission& sub) {
+    auto& d = presentateursD3D11[s];
+    const UINT drapeauxPresent = sub.drapeauxBase | (sub.utiliseDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
+    bool disableDoNotWait = false;
+    HRESULT hrPresent = E_FAIL;
+    std::uint64_t presentTicks = 0;
+    __try {
+        const std::uint64_t tPres0 = PerfHorloge();
+        hrPresent = sub.swapChain->Present(0, drapeauxPresent);
+        if (hrPresent == DXGI_ERROR_INVALID_CALL && sub.utiliseDoNotWait) {
+            disableDoNotWait = true;
+            hrPresent = sub.swapChain->Present(0, sub.drapeauxBase);
+        }
+        presentTicks = PerfHorloge() - tPres0;
+    } __finally {
+        sub.swapChain->Release();
+        if (d.generation.load(std::memory_order_acquire) == expectedGen) {
+            if (disableDoNotWait) d.autoriseDoNotWait = false;
+            if (hrPresent == DXGI_STATUS_OCCLUDED || hrPresent == DXGI_ERROR_WAS_STILL_DRAWING) {
+                PerfEnregistreSkipD3D12();
+            } else if (SUCCEEDED(hrPresent)) {
+                d.imagesPresentees.fetch_add(1, std::memory_order_release);
+                PerfEnregistreRenderThreadD3D12(sub.renderTicks, presentTicks);
+            } else {
+                LogErreurD3D11(s, "present", hrPresent);
+                d.enEchec.store(true, std::memory_order_release);
+            }
+        }
+        d.presentEnCours.store(false, std::memory_order_release);
     }
 }
 
-void PresenteImageD3D11(int s) {
+void PresenteImageD3D11(int s, unsigned expectedGen) {
     if (!EstSessionSecondaire(s)) return;
     const auto renderStart = PerfHorloge();
     if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D11[s])) {
         PerfEnregistreSkipD3D12();
         return;
     }
+    D3D11PresentSubmission submission{};
     __try {
-        PresentImageD3D11Locked(s, renderStart);
+        submission = PresentImageD3D11Locked(s, expectedGen, renderStart);
     } __finally {
         ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+    }
+    // DXGI Present may send messages to the HWND thread; never hold the presenter lock across it.
+    if (submission.swapChain) {
+        ExecutePresentD3D11Unlocked(s, expectedGen, submission);
     }
 }
 
 void __stdcall CallbackPresentationD3D11(int eventId) {
-    if (!EstSessionSecondaire(eventId)) return;
+    const int s = eventId & 0xF;
+    const unsigned gen = static_cast<unsigned>(eventId) >> 4;
+    if (!EstSessionSecondaire(s) || gen == 0) return;
     __try {
-        PresenteImageD3D11(eventId);
+        PresenteImageD3D11(s, gen);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        presentateursD3D11[eventId].enEchec.store(true, std::memory_order_release);
+        if (presentateursD3D11[s].generation.load(std::memory_order_acquire) == gen) {
+            presentateursD3D11[s].enEchec.store(true, std::memory_order_release);
+        }
     }
 }
 
@@ -598,9 +669,37 @@ D3D11PresentationStatus EtatPresentationD3D11(int s) {
 
 void FermePresentateurD3D11(int s) {
     if (!EstSessionSecondaire(s)) return;
+    HWND aDetruire = nullptr;
     AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    LibereRessourcesD3D11SousVerrou(presentateursD3D11[s]);
+    LibereRessourcesD3D11SousVerrou(presentateursD3D11[s], &aDetruire);
     ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+}
+
+bool DiffereDestructionFenetreD3D11(int s, HWND window) {
+    if (!EstSessionSecondaire(s) || !window) return false;
+    AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
+    auto& d = presentateursD3D11[s];
+    const bool enAttente = d.releasePending.load(std::memory_order_acquire);
+    if (enAttente) {
+        d.fenetreDifferee = window;
+    }
+    ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+    return enAttente;
+}
+
+void ReleaseCompletedD3D11Presenters() {
+    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
+        auto& pending = presentateursD3D11[s].releasePending;
+        if (!pending.load(std::memory_order_acquire)) continue;
+        if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D11[s])) continue;
+        HWND aDetruire = nullptr;
+        if (pending.load(std::memory_order_relaxed)) {
+            LibereRessourcesD3D11SousVerrou(presentateursD3D11[s], &aDetruire);
+        }
+        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+        if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+    }
 }
 
 bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int largeurSrc, int hauteurSrc,
@@ -653,7 +752,15 @@ bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int la
 
     AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
     auto& d = presentateursD3D11[s];
-    LibereRessourcesD3D11SousVerrou(d);
+    HWND aDetruire = nullptr;
+    if (!LibereRessourcesD3D11SousVerrou(d, &aDetruire)) {
+        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+        RelacheCom(factory2);
+        ctx->Release();
+        dev->Release();
+        ressource->Release();
+        return echec("d3d11_closing");
+    }
     d.device = dev;
     d.context = ctx;
 
@@ -770,6 +877,7 @@ bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int la
         LibereRessourcesD3D11SousVerrou(d);
     }
     ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
     if (ressource) ressource->Release();
     RelacheCom(factory2);
 
@@ -788,8 +896,10 @@ bool ProgrammePresentationD3D11(int s, void* textureUnity) {
     if (!EstPresentateurD3D11Actif(s) || !vueApi.evenementPluginGlIcall) return false;
     auto* texture = PointeurTextureNatifD3D11(textureUnity);
     if (!texture) return false;
-    AssigneRessourceSourceD3D11(s, texture);
-    vueApi.evenementPluginGlIcall(reinterpret_cast<void*>(&CallbackPresentationD3D11), s);
+    unsigned gen = 0;
+    if (!AssigneRessourceSourceD3D11(s, texture, gen)) return false;
+    const int eventId = static_cast<int>((gen << 4) | static_cast<unsigned>(s));
+    vueApi.evenementPluginGlIcall(reinterpret_cast<void*>(&CallbackPresentationD3D11), eventId);
     return true;
 }
 

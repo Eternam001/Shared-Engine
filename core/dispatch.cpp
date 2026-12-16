@@ -5,6 +5,7 @@
 #include "audio/audio_bindings.h"
 #include "audio/audio_fmod.h"
 #include "presentation/view_state.h"
+#include "presentation/renderers/d3d11_presenter.h"
 #include "presentation/render_target.h"
 #include "presentation/win32_view.h"
 #include "sessions/session_state.h"
@@ -1361,6 +1362,7 @@ void Tick(void* compositor) {
             PrechargeUiSettingsPopUpQueueSiPret();
             DraineAffichagesMinimapCarteUi();
             DraineRafraichissementsCarteUi();
+            ReleaseCompletedD3D11Presenters();
             const auto viewFrame = PrepareViewFrame(compteurTramesRendu);
             if (viewFrame.hasViews) {
                 MaintientCadencePremierPlan(
