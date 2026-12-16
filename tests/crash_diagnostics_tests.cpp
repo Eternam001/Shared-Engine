@@ -1,9 +1,11 @@
 #include "runtime/log_files.h"
+#include "presentation/renderers/d3d12_diagnostics.h"
 #include "standalone/diagnostics/crash_report.h"
 #include "standalone/diagnostics/log_archive.h"
 #include "standalone/diagnostics/session_diagnostics.h"
 #include "test_check.h"
 #include <dbghelp.h>
+#include <dxgi.h>
 #include <setupapi.h>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +28,12 @@ std::string ReadFileContents(const fs::path& path) {
 }
 
 int RaiseFixtureCrash() {
+    using namespace shared_engine;
+    for (unsigned i = 0; i < 40; ++i) gpu_trace::Event(1, "resize", S_OK, S_OK, i, 800);
+    gpu_trace::Mark(gpu_trace::activeMask, 1, true);
+    gpu_trace::Event(1, "present", DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG);
+    // A writer that faults inside its critical section must not hang the report.
+    AcquireSRWLockExclusive(&gpu_trace::frames[1].lock);
     __try {
         RaiseException(0xe0412030, 0, 0, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -104,6 +112,10 @@ std::wstring VerifyCrashReport(const fs::path& directory) {
     CHECK(report.find("crash_unhandled code=0xe0412031 thread=") != std::string::npos);
     CHECK(report.find("crash_frame frame=0 ") != std::string::npos);
     CHECK(report.find("crash_frame frame=1 ") != std::string::npos);
+    CHECK(report.find("presenters_mask=0x2") != std::string::npos);
+    CHECK(report.find("op=present hr=0x887a0005 reason=0x887a0006") != std::string::npos);
+    CHECK(report.find("gpu_event seq=0 ") == std::string::npos);
+    CHECK(report.find("gpu_event seq=9 ") < report.find("gpu_event seq=40 "));
     CHECK(report.find("crash_minidump=written utc=") != std::string::npos);
     CHECK(report.find("e0412030") == std::string::npos);
 

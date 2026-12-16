@@ -9,6 +9,18 @@ HWND MakeWarpWindow();
 namespace {
 using Microsoft::WRL::ComPtr;
 
+struct MismatchedQueue final : ID3D12DebugCommandQueue {
+    unsigned checks = 0;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    BOOL STDMETHODCALLTYPE AssertResourceState(ID3D12Resource* resource, UINT subresource, UINT state) override {
+        CHECK(resource && subresource == 0 && state == D3D12_RESOURCE_STATE_RENDER_TARGET);
+        ++checks;
+        return FALSE;
+    }
+};
+
 // Model DXGI waiting for the window thread while it closes another view on
 // the same command queue. The deadline only prevents a deadlocked test run.
 struct WaitingSwapChain {
@@ -68,6 +80,9 @@ void CreateWarpSurface(PresentateurD3D12& d) {
     ComPtr<IDXGIAdapter> adapter;
     CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
     CHECK(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))));
+    CHECK(SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&d.adapter))));
+    SampleBudget(d.adapter);
+    CHECK(std::strstr(gpu_trace::memory.line, "budget_mib="));
     CHECK(SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d.device))));
     D3D12_COMMAND_QUEUE_DESC queue{};
     CHECK(SUCCEEDED(d.device->CreateCommandQueue(&queue, IID_PPV_ARGS(&d.fileCommandes))));
@@ -172,19 +187,49 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     };
     auto& d = presentateursD3D12[1];
     CreateWarpSurface(d);
+    d.session = 1;
     auto texture = CreateSurfaceResource(d.device, false);
+    auto invalid = texture->GetDesc();
+    CHECK(ValidSource(d, texture.Get(), invalid));
+    invalid.SampleDesc.Count = 4;
+    CHECK(!ValidSourceDescription(invalid));
+    invalid = texture->GetDesc();
+    invalid.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+    CHECK(!ValidSourceDescription(invalid));
+    invalid = texture->GetDesc();
+    invalid.DepthOrArraySize = 2;
+    CHECK(!ValidSourceDescription(invalid));
     auto handle = d.rtvHeap->GetCPUDescriptorHandleForHeapStart();
     handle.ptr += NB_BUFFERS_D3D12 * d.pasRtv;
     d.device->CreateRenderTargetView(texture.Get(), nullptr, handle);
     const float color[]{1, 0, 1, 1};
     d.listeCommandes->ClearRenderTargetView(handle, color, 0, nullptr);
     SubmitAndWait(d);
-    AssigneRessourceSourceD3D12(1, texture.Get());
+    const int token = AssigneRessourceSourceD3D12(1, texture.Get());
+    CHECK(token > 0);
+    InvalidateD3D12Source(1);
+    const int current = AssigneRessourceSourceD3D12(1, texture.Get());
+    CHECK(current > 0 && current != token);
+    CallbackPresentationD3D12(token);
+    CHECK(!d.presentEnCours && !d.completion.LastSignal());
+    MismatchedQueue mismatch;
+    d.debugQueue = &mismatch;
+    CallbackPresentationD3D12(current);
+    CHECK(mismatch.checks == 1 && d.enEchec && !d.derniereSource && !d.completion.NeedsSignal());
+    d.debugQueue = nullptr;
+    d.enEchec = false;
+    // Neither stale events nor a missing completion signal may touch the SRV or resize.
+    d.completion.BeginSubmission();
+    resize(42, 42);
+    CallbackPresentationD3D12(current);
+    CHECK(!d.derniereSource && d.largeurSwap == 64 && d.completion.NeedsSignal());
+    d.completion = {}; // No work was submitted by this synthetic failure.
+    resize(64, 64);
     texture.Reset();
 
     // Exercise the synchronous fallback before a presentation worker exists.
     if (!resizeBeforeDraw) {
-        PresenteImageD3D12(1);
+        CallbackPresentationD3D12(current);
         CHECK(!d.presentEnCours && !d.enEchec && d.completion.LastSignal() == 1);
         WaitForFence(d.fence, 1);
     }
@@ -192,11 +237,13 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     // Read the back buffer before DXGI takes ownership. The worker starts only after the copy.
     d.eventPresent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     d.eventPresentFini = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    ArmRemovalEvent(d);
+    CHECK(d.removalEvent);
     d.threadPresent = CreateThread(nullptr, 0, ThreadPresentD3D12, &d, CREATE_SUSPENDED, nullptr);
     CHECK(d.eventPresent && d.eventPresentFini && d.threadPresent);
     if (resizeBeforeDraw) {
         resize(0, 21);
-        PresenteImageD3D12(1);
+        CallbackPresentationD3D12(current);
         CHECK(!d.presentEnCours && !d.enEchec && !d.completion.LastSignal());
 
         // Hold the queue behind a real fence so the resize cannot race the software GPU.
@@ -205,28 +252,28 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
         CHECK(SUCCEEDED(d.fileCommandes->Wait(gate.Get(), 1)));
         CHECK(d.completion.Signal(*d.fileCommandes, *d.fence));
         resize(48, 32);
-        PresenteImageD3D12(1);
+        CallbackPresentationD3D12(current);
         CHECK(!d.presentEnCours && !d.enEchec && d.largeurSwap == 64 && d.hauteurSwap == 64);
         resize(63, 21);
         CHECK(SUCCEEDED(gate->Signal(1)));
         WaitForFence(d.fence, 1);
     }
     const UINT64 firstFrame = d.completion.LastSignal() + 1;
-    PresenteImageD3D12(1);
+    CallbackPresentationD3D12(current);
     CHECK(d.presentEnCours && d.largeurSource == 16 && d.hauteurSource == 8);
     const UINT expectedWidth = resizeBeforeDraw ? 63 : 64;
     const UINT expectedHeight = resizeBeforeDraw ? 21 : 64;
     CHECK(d.largeurSwap == expectedWidth && d.hauteurSwap == expectedHeight);
     VerifyLetterbox(d, resizeBeforeDraw ? RECT{10, 0, 52, 21} : RECT{0, 16, 64, 48});
     resize(32, 48);
-    PresenteImageD3D12(1);
+    CallbackPresentationD3D12(current);
     CHECK(d.largeurSwap == expectedWidth && d.hauteurSwap == expectedHeight);
     CHECK(ResumeThread(d.threadPresent) == 1);
     CHECK(WaitForSingleObject(d.eventPresentFini, 5000) == WAIT_OBJECT_0);
     CHECK(!d.presentEnCours && !d.enEchec && d.completion.LastSignal() == firstFrame);
     WaitForFence(d.fence, firstFrame);
 
-    PresenteImageD3D12(1);
+    CallbackPresentationD3D12(current);
     CHECK(WaitForSingleObject(d.eventPresentFini, 5000) == WAIT_OBJECT_0);
     CHECK(!d.enEchec && d.completion.LastSignal() == firstFrame + 1);
     WaitForFence(d.fence, firstFrame + 1);
@@ -234,6 +281,22 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
         CHECK(buffer->GetDesc().Width == 32 && buffer->GetDesc().Height == 48);
     }
     CHECK(SUCCEEDED(d.device->GetDeviceRemovedReason()));
+    ComPtr<ID3D12Fence> retirementGate;
+    CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&retirementGate))));
+    CHECK(SUCCEEDED(d.fileCommandes->Wait(retirementGate.Get(), 1)));
+    CHECK(d.completion.Signal(*d.fileCommandes, *d.fence));
+    InvalidateD3D12Source(1);
+    CHECK(!CanRetireD3D12Source(1) && d.derniereSource && !d.ressourceSource.load());
+    auto next = CreateSurfaceResource(d.device, false);
+    const int nextToken = AssigneRessourceSourceD3D12(1, next.Get());
+    CHECK(nextToken && nextToken != current);
+    CallbackPresentationD3D12(nextToken);
+    CHECK(!d.presentEnCours && d.derniereSource != next.Get());
+    CHECK(SUCCEEDED(retirementGate->Signal(1)));
+    WaitForFence(d.fence, d.completion.LastSignal());
+    CHECK(CanRetireD3D12Source(1) && !d.derniereSource);
+    CallbackPresentationD3D12(current);
+    CHECK(!d.derniereSource && !d.presentEnCours);
     auto& other = presentateursD3D12[2];
     ComPtr<ID3D12Fence> gpuGate;
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gpuGate))));
@@ -254,6 +317,12 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     // Retire the other view in two stages: first its Present, then its GPU work.
     FermePresentateurD3D12(2);
     CHECK(other.releasePending && other.fence && other.fileCommandes);
+    static int held{}, previous{}, destroyed{}, released{};
+    vueApi.target = [](void* item) { return item; };
+    vueApi.isAlive = [](void* item, const void*) { return item != nullptr; };
+    vueApi.detruitObjet = [](void* item, const void*) { CHECK(item == &held || item == &previous); ++destroyed; };
+    vueApi.release = [](void* item) { CHECK(item == &held || item == &previous); ++released; };
+    CHECK(DeferD3D12Targets(2, &held, &previous));
     CHECK(SUCCEEDED(other.fileCommandes->Wait(gpuGate.Get(), 1)));
     CHECK(SetEvent(blocked.resumed));
     worker.join();
@@ -262,13 +331,30 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     CHECK(other.completion.LastSignal() == 1);
     ReleaseCompletedPresenters();
     CHECK(other.releasePending && other.fence && other.fileCommandes);
+    CHECK(!destroyed && !released);
     CHECK(SUCCEEDED(gpuGate->Signal(1)));
     WaitForFence(other.fence, 1);
     ReleaseCompletedPresenters();
     CHECK(!other.releasePending && !other.fence && !other.fileCommandes);
-    CHECK(!d.actif && !d.releasePending && !d.threadPresent && !d.swapChain);
+    ReleaseCompletedPresenters();
+    CHECK(destroyed == 2 && released == 2);
+    CHECK(!d.actif && !d.releasePending && !d.threadPresent && !d.swapChain && !d.removalEvent);
     CHECK(!d.ressourceSource.load() && !d.derniereSource && !d.device && !d.fileCommandes);
+    CHECK(!d.adapter);
     CHECK(!IsWindow(window));
+    CHECK(!D3D12DeviceLost());
+    // Simulate the removal notification on an idle worker without resetting a GPU.
+    other.session = 2;
+    other.eventPresent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    other.removalEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    other.threadPresent = CreateThread(nullptr, 0, ThreadPresentD3D12, &other, 0, nullptr);
+    CHECK(other.eventPresent && other.threadPresent && other.removalEvent);
+    CHECK(SetEvent(other.removalEvent));
+    const auto deadline = GetTickCount64() + 3000;
+    while (!other.enEchec.load() && GetTickCount64() < deadline) Sleep(1);
+    CHECK(other.enEchec.load() && D3D12DeviceLost());
+    FermePresentateurD3D12(2);
+    CHECK(!other.threadPresent && !other.eventPresent && !other.removalEvent);
 }
 
 } // namespace shared_engine

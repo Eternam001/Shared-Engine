@@ -19,6 +19,10 @@ void RedimensionnePresentateurD3D12(int s, std::uint32_t width, std::uint32_t he
 bool EstPresentateurD3D12Actif(int s);
 D3D12PresentationStatus EtatPresentationD3D12(int s);
 bool ProgrammePresentationD3D12(int s, void* textureUnity);
+void InvalidateD3D12Source(int s);
+bool CanRetireD3D12Source(int s);
+bool D3D12DeviceLost();
+bool DeferD3D12Targets(int s, void* current, void* replaced);
 void FermePresentateurD3D12(int s);
 bool DiffereDestructionFenetreD3D12(int s, HWND window);
 void ReleaseCompletedPresenters();

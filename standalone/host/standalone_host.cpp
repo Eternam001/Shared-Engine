@@ -3,6 +3,7 @@
 #include "audio/audio_fmod.h"
 #include "background_host.h"
 #include "host_idle_timer.h"
+#include "presentation/renderers/d3d12_diagnostics.h"
 #include "standalone/diagnostics/crash_report.h"
 #include "standalone/diagnostics/sentry_guard.h"
 #include "standalone/diagnostics/session_diagnostics.h"
@@ -111,6 +112,7 @@ wchar_t activeHotAttachMutexName[128] = L"Local\\DofusSharedEngineHotAttachInit"
 } // namespace
 
 void background_host::SelectActiveHostIndex(std::size_t hostIndex) noexcept {
+    gpu_trace::hostIndex.store(static_cast<unsigned>(hostIndex + 1));
     if (hostIndex == 0) {
         _snwprintf_s(activeHotAttachPipeName, std::size(activeHotAttachPipeName), _TRUNCATE,
                      L"%s", BaseHotAttachPipeName);
@@ -258,6 +260,7 @@ void AvanceHoteUnityNeutre() {
     AcquireSRWLockShared(&verrouHotAttach);
     const auto comptes = CollectActiveOrQueuedAccounts();
     ReleaseSRWLockShared(&verrouHotAttach);
+    gpu_trace::activeOrQueued.store(static_cast<unsigned>(comptes.count()), std::memory_order_relaxed);
 
     // Keep windows from the same launch together, including accounts still queued for startup.
     if (AfficheVuesGroupees(comptes)) {

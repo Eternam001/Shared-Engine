@@ -10,11 +10,14 @@ namespace shared_engine {
 class D3D12Completion {
 public:
     void BeginSubmission() noexcept { needsSignal_ = true; }
+    bool NeedsSignal() const noexcept { return needsSignal_; }
+    std::int32_t SignalResult() const noexcept { return signalResult_; }
     std::uint64_t LastSignal() const noexcept { return lastSignal_; }
 
     template<class Queue, class Fence>
     bool Signal(Queue& queue, Fence& fence) noexcept {
-        if (queue.Signal(&fence, lastSignal_ + 1) < 0) return false;
+        signalResult_ = queue.Signal(&fence, lastSignal_ + 1);
+        if (signalResult_ < 0) return false;
         ++lastSignal_;
         needsSignal_ = false;
         return true;
@@ -30,6 +33,7 @@ public:
 
 private:
     std::uint64_t lastSignal_ = 0;
+    std::int32_t signalResult_ = 0;
     bool needsSignal_ = false;
 };
 

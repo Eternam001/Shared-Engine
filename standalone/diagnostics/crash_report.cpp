@@ -1,5 +1,6 @@
 #include "crash_report.h"
 #include "runtime/log_files.h"
+#include "presentation/renderers/d3d12_diagnostics.h"
 #include "session_header.h"
 #include <dbghelp.h>
 #include <atomic>
@@ -127,6 +128,8 @@ DWORD WINAPI WriteReport(void*) noexcept {
     }
     const bool dumped = WriteDump(threadId);
     if (report != INVALID_HANDLE_VALUE) {
+        // The device-removal event may wake a presenter while the dump is being written.
+        gpu_trace::Snapshot([report](const char* line) { WriteLogLine(report, line, false); });
         WriteLogLine(report, dumped ? "crash_minidump=written" : "crash_minidump=unavailable", true);
         FlushFileBuffers(report);
         CloseHandle(report);

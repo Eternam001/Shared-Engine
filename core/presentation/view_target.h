@@ -15,12 +15,13 @@ struct ViewTarget {
     bool attached{};
     bool clearColor{};
     bool depthChanged{};
+    void* borrowedBeforeResize{};
 };
 
 bool RetainPreviousTargets(const VueApi& api, ViewTarget& state, void* cameraTarget, void* panelTarget);
 void AttachViewTarget(const VueApi& api, ViewTarget& state, void* texture, void* camera, void* panel);
 void ReleaseViewTarget(const VueApi& api, ViewTarget& state, void*& textureHandle,
-                       void* cameraHandle, void* panelHandle);
+                       void* cameraHandle, void* panelHandle, void** detachedOwned = nullptr);
 bool ValidateViewTexture(const VueApi& api, int slot, void* texture, int width, int height);
 void LogTargetFailure(int slot, const char* cause, PresentationExtent expected);
 

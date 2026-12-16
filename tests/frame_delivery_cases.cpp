@@ -292,6 +292,7 @@ void CheckFrameDelivery() {
 
 void CheckResizeRecovery() {
     const auto frame = SetupFrame();
+    view.renderTarget.owned = true; // This test checks retirement of a view-created target.
     view.bitmap.bmiHeader.biHeight = height; // D3D12 bottom-up DIB
     SetPresenterStatus(false, 12);
     amorcages[slot].texture = &original;
@@ -520,7 +521,10 @@ void CheckWorldViewport() {
     view.viewportPending = true;
     ActualiseVue(slot, frame);
     CHECK(rectCalls == 2 && barCalls == 2 && !view.viewportAfterLayout && sessionVisuelle == 2);
+    CHECK(view.renderTarget.borrowedBeforeResize == &original && !view.textureRemplaceeHandle);
     LibereVue(slot, false);
+    CHECK(!original.destroyed && replacement.destroyed && releasedOld == 1);
+    CHECK(cameraTarget == &original && panelTarget == &original);
     display = {};
 }
 

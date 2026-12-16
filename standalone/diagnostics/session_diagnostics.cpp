@@ -3,6 +3,8 @@
 #include "log_archive.h"
 #include "runtime/log_files.h"
 #include "session_header.h"
+#include <d3d12.h>
+#include <cstring>
 
 namespace shared_engine::standalone {
 namespace {
@@ -11,6 +13,28 @@ INIT_ONCE started = INIT_ONCE_STATIC_INIT;
 std::wstring logDirectory;
 bool crashReporting = false;
 bool temporaryFallback = false;
+
+// The standalone host opens its journal before Unity creates the device.
+// Opt in per process: forced breadcrumbs have a measurable rendering cost.
+void ConfigureDred(HANDLE log) noexcept {
+    wchar_t value[2]{};
+    if (GetEnvironmentVariableW(L"SHARED_ENGINE_DRED", value, 2) != 1 || value[0] != L'1') return;
+    HMODULE library = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto address = library ? GetProcAddress(library, "D3D12GetDebugInterface") : nullptr;
+    decltype(&D3D12GetDebugInterface) getDebug = nullptr;
+    std::memcpy(&getDebug, &address, sizeof(getDebug));
+    ID3D12DeviceRemovedExtendedDataSettings* settings = nullptr;
+    if (getDebug && SUCCEEDED(getDebug(IID_PPV_ARGS(&settings))) && settings) {
+        settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+        settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+        settings->Release();
+        // Keep the module loaded so the process-wide settings survive until device creation.
+        WriteLogLine(log, "diagnostic_dred=requested", true);
+    } else {
+        if (library) FreeLibrary(library);
+        WriteLogLine(log, "diagnostic_dred=unavailable", true);
+    }
+}
 
 struct LogRequest {
     HMODULE module;
@@ -36,6 +60,7 @@ BOOL CALLBACK InitializeDiagnostics(PINIT_ONCE, PVOID parameter, PVOID*) noexcep
     logDirectory.swap(directory);
     // Collect the header before installing a handler that may need to reuse it.
     WriteDiagnosticHeader(request.file, request.module);
+    ConfigureDred(request.file);
     crashReporting = StartCrashReporting(request.module, logDirectory.c_str());
     ScheduleLogArchives(request.module, logDirectory.c_str(), request.file);
     return TRUE;

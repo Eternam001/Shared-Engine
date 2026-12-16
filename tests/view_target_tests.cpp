@@ -148,6 +148,22 @@ int main() {
     VerifyPartialConstruction();
     VerifySharedAndEmptyTargets();
     const auto graphics = Graphics();
+    {
+        Texture original, replacement;
+        Surface camera{&replacement, false, false}, panel{&replacement, true, true};
+        ViewTarget state{};
+        state.borrowedBeforeResize = graphics.keep(&original, false);
+        state.owned = true;
+        void* handle = graphics.keep(&replacement, false);
+        void* detached = nullptr;
+        ReleaseViewTarget(graphics, state, handle, &camera, &panel, &detached);
+        CHECK(!handle && detached == &replacement && !replacement.destroys && replacement.refs == 1);
+        CHECK(!original.refs && !original.destroys && camera.target == &original && panel.target == &original);
+        CHECK(panel.color && panel.depth && !panel.depthWrites);
+        graphics.detruitObjet(detached, nullptr);
+        graphics.release(detached);
+        CHECK(!replacement.refs && replacement.destroys == 1);
+    }
     Texture texture;
     CHECK(ValidateViewTexture(graphics, 1, &texture, 800, 600));
     CHECK(!ValidateViewTexture(graphics, 1, nullptr, 800, 600));

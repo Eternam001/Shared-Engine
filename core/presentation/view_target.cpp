@@ -32,13 +32,22 @@ void AttachViewTarget(const VueApi& graphics, ViewTarget& state, void* texture, 
 }
 
 void ReleaseViewTarget(const VueApi& graphics, ViewTarget& state, void*& textureHandle,
-                       void* cameraHandle, void* panelHandle) {
+                       void* cameraHandle, void* panelHandle, void** detachedOwned) {
     // Detach first. A failed initialization and a later close can both reach cleanup.
     const auto saved = std::exchange(state, ViewTarget{});
     void* handle = std::exchange(textureHandle, nullptr);
     if (saved.owned && handle) {
         void* texture = graphics.target(handle);
-        if (saved.attached && texture) {
+        if (saved.borrowedBeforeResize && texture) {
+            void* original = graphics.target(saved.borrowedBeforeResize);
+            if (original && !graphics.isAlive(original, nullptr)) original = nullptr;
+            void* camera = graphics.target(cameraHandle);
+            void* panel = graphics.target(panelHandle);
+            if (graphics.isAlive(camera, nullptr) && graphics.cameraTexture(camera, nullptr) == texture)
+                graphics.cibleCamera(camera, original, nullptr);
+            if (graphics.isAlive(panel, nullptr) && graphics.panelTexture(panel, nullptr) == texture)
+                graphics.ciblePanneau(panel, original, nullptr);
+        } else if (saved.attached && texture) {
             void* camera = graphics.target(cameraHandle);
             void* panel = graphics.target(panelHandle);
             if (graphics.isAlive(camera, nullptr) && graphics.cameraTexture(camera, nullptr) == texture) {
@@ -50,9 +59,11 @@ void ReleaseViewTarget(const VueApi& graphics, ViewTarget& state, void*& texture
                 if (saved.depthChanged) graphics.regleEffacementProfondeur(panel, false, nullptr);
             }
         }
-        if (texture && graphics.isAlive(texture, nullptr)) graphics.detruitObjet(texture, nullptr);
+        // Restore the camera immediately, but transfer ownership when GPU retirement is deferred.
+        if (detachedOwned) *detachedOwned = std::exchange(handle, nullptr);
+        else if (texture && graphics.isAlive(texture, nullptr)) graphics.detruitObjet(texture, nullptr);
     }
-    for (void* retained : {handle, saved.previousCamera, saved.previousPanel}) {
+    for (void* retained : {handle, saved.previousCamera, saved.previousPanel, saved.borrowedBeforeResize}) {
         if (retained) graphics.release(retained);
     }
 }

@@ -7,6 +7,7 @@
 #include "view_target.h"
 #include "renderers/d3d11_presenter.h"
 #include "renderers/d3d12_presenter.h"
+#include "renderers/d3d12_diagnostics.h"
 #include "renderers/gdi_presenter.h"
 #include "sessions/session_state.h"
 #include "sessions/ui_state.h"
@@ -293,6 +294,7 @@ int SessionDuPanneau(void* panneau) {
 
 void LibereVue(int s, bool distribueAnnulation) {
     if (!EstSessionSecondaire(s)) return;
+    gpu_trace::Mark(gpu_trace::viewMask, s, false);
     auto& v = vues[s];
     if (v.window) {
         FermeFenetreVue(s, v.window);
@@ -318,14 +320,15 @@ void LibereVue(int s, bool distribueAnnulation) {
         --v.readbackCompte;
         vueApi.attendLecture(&rb, nullptr);
     }
-    ReleaseViewTarget(vueApi, v.renderTarget, v.textureHandle, v.cameraHandle, v.panneauHandle);
-    if (v.textureRemplaceeHandle) {
-        void* ancienneTexture = vueApi.target(v.textureRemplaceeHandle);
-        if (ancienneTexture && vueApi.isAlive(ancienneTexture, nullptr)) {
-            vueApi.detruitObjet(ancienneTexture, nullptr);
+    void* owned = nullptr;
+    ReleaseViewTarget(vueApi, v.renderTarget, v.textureHandle, v.cameraHandle, v.panneauHandle, &owned);
+    if (!DeferD3D12Targets(s, owned, v.textureRemplaceeHandle)) {
+        for (void* handle : {owned, v.textureRemplaceeHandle}) {
+            if (!handle) continue;
+            void* texture = vueApi.target(handle);
+            if (texture && vueApi.isAlive(texture, nullptr)) vueApi.detruitObjet(texture, nullptr);
+            vueApi.release(handle);
         }
-        vueApi.release(v.textureRemplaceeHandle);
-        v.textureRemplaceeHandle = nullptr;
     }
     for (void* handle : {v.donneesPointeurHandle, v.panneauHandle, v.panneauPrincipalHandle,
                          v.compositorHandle, v.cameraHandle}) {
@@ -576,6 +579,7 @@ bool OuvreVue(int s, void* compositeur, void* cameraA, void* panneauA, void* cam
         v.initD3D12Differee = true;
     }
     v.ouverture = GetTickCount64();
+    gpu_trace::Mark(gpu_trace::viewMask, s, true);
     char msg[96]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=attached session=%c resolution=%dx%d gfx=%s",
                 LettreSession(s), width, height, NomBackendGpu(gfxType));
@@ -637,7 +641,7 @@ static bool RefreshWorldViewport(int s, void* camera, void* panel, void* texture
 }
 
 void TermineRenduVue(int s) {
-    if (!EstSessionSecondaire(s)) return;
+    if (!EstSessionSecondaire(s) || D3D12DeviceLost()) return;
     auto& v = vues[s];
     if (v.lectureEnEchec || !v.window || IsIconic(v.window)) return;
     if (!v.doitRendreTrame && v.hasFrame && GetForegroundWindow() != v.window) return;
@@ -650,6 +654,15 @@ void TermineRenduVue(int s) {
     }
     GardeSectionPerf gardePanneauB(SectionPerf::RenduPanneauB);
     vueApi.rendPanneau(panneau, true, nullptr);
+    // The D3D12 copy expects this exact target to have just received the UI pass.
+    // A rebuild can replace the panel's target during composition.
+    if (EstPresentateurD3D12Actif(s)) {
+        void* settings = vueApi.target(v.panneauHandle);
+        if (!settings || !vueApi.isAlive(settings, nullptr) || vueApi.panelTexture(settings, nullptr) != texture) {
+            InvalidateD3D12Source(s);
+            return;
+        }
+    }
     // resolvedStyle may still describe the previous target until the panel has rendered.
     if (v.viewportAfterLayout) {
         v.viewportAfterLayout = false;
@@ -744,7 +757,7 @@ void ActualiseVue(int s, const ViewFrame& frame) {
     }
     void* reglages = vueApi.target(v.panneauHandle);
     const ULONGLONG maintenantMs = GetTickCount64();
-    if (v.textureRemplaceeHandle && maintenantMs >= v.libereTextureRemplaceeMs) {
+    if (v.textureRemplaceeHandle && maintenantMs >= v.libereTextureRemplaceeMs && CanRetireD3D12Source(s)) {
         void* ancienneTexture = vueApi.target(v.textureRemplaceeHandle);
         if (ancienneTexture && vueApi.isAlive(ancienneTexture, nullptr)) {
             vueApi.detruitObjet(ancienneTexture, nullptr);
@@ -753,7 +766,7 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         v.textureRemplaceeHandle = nullptr;
         v.libereTextureRemplaceeMs = 0;
     }
-    if (v.hasFrame && EstPresentateurGpuActif(s) && !v.textureRemplaceeHandle && !IsIconic(v.window)
+    if (v.hasFrame && EstPresentateurGpuActif(s) && !D3D12DeviceLost() && !v.textureRemplaceeHandle && !IsIconic(v.window)
         && v.dernierResizeClientMs != 0 && (maintenantMs - v.dernierResizeClientMs) >= 350ULL) {
         v.dernierResizeClientMs = 0;
         if (v.cibleLargeurClient >= 320 && v.cibleHauteurClient >= 200) {
@@ -765,6 +778,7 @@ void ActualiseVue(int s, const ViewFrame& frame) {
                 void* nouvelleTexture = pointeurApi.alloueObjet(vueApi.classeTextureRendu);
                 if (nouvelleTexture && CreateRenderTarget(nouvelleTexture, nouvelleTaille)) {
                     if (void* nouveauHandle = vueApi.keep(nouvelleTexture, false)) {
+                        InvalidateD3D12Source(s);
                         vueApi.cibleCamera(camera, nouvelleTexture, nullptr);
                         if (vueApi.isAlive(reglages, nullptr)) {
                             vueApi.ciblePanneau(reglages, nouvelleTexture, nullptr);
@@ -772,8 +786,15 @@ void ActualiseVue(int s, const ViewFrame& frame) {
                         if (amorcages[s].texture == texture) {
                             amorcages[s].texture = nouvelleTexture;
                         }
-                        v.textureRemplaceeHandle = v.textureHandle;
-                        v.libereTextureRemplaceeMs = maintenantMs + 500ULL;
+                        if (v.renderTarget.owned) {
+                            v.textureRemplaceeHandle = v.textureHandle;
+                            v.libereTextureRemplaceeMs = maintenantMs + 500ULL;
+                        } else {
+                            // The first target may belong to Unity. Restore it on detach,
+                            // and only destroy the textures this view allocated.
+                            v.renderTarget.borrowedBeforeResize = v.textureHandle;
+                            v.renderTarget.owned = true;
+                        }
                         v.textureHandle = nouveauHandle;
                         texture = nouvelleTexture;
                         v.bitmap.bmiHeader.biWidth = static_cast<LONG>(nouvelleTaille.width);
@@ -813,7 +834,9 @@ void ActualiseVue(int s, const ViewFrame& frame) {
         // The 3.8 client lacks AsyncGPUReadback.Request. A transient GPU presenter failure
         // would leave the view blank without a retry.
         const int gfxType = TypeAppareilGraphiqueActuel();
-        if (EstBackendGpuNatif(gfxType) && v.recuperationsD3D12 < 8) {
+        if (D3D12DeviceLost()) {
+            v.initD3D12Differee = false;
+        } else if (EstBackendGpuNatif(gfxType) && v.recuperationsD3D12 < 8) {
             ++v.recuperationsD3D12;
             v.initD3D12Differee = true;
             v.essaisInitD3D12 = 0;

@@ -172,7 +172,8 @@ if(WIN32 AND MSVC)
     target_compile_definitions(audio_playback PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
 
     set(domain_headers audio/audio_bindings audio/audio_playback engine_types input/input_state presentation/renderers/gdi_presenter
-        presentation/renderers/d3d11_presenter presentation/renderers/d3d12_presenter presentation/renderers/d3d12_completion presentation/window_placement
+        presentation/renderers/d3d11_presenter presentation/renderers/d3d12_presenter presentation/renderers/d3d12_completion
+        presentation/renderers/d3d12_diagnostics presentation/window_placement
         presentation/view_api presentation/view_state presentation/frame_rate_policy
         presentation/window_reveal presentation/window_occlusion presentation/window_visibility
         presentation/renderers/dib_buffers
@@ -187,6 +188,7 @@ if(WIN32 AND MSVC)
         list(APPEND header_probes "${probe}")
     endforeach()
     add_library(domain_header_contracts OBJECT ${header_probes}
+        ../standalone/host/standalone_host.cpp
         ../core/world/entity_population.cpp
         ../core/world/world_entities.cpp
         ../core/sessions/session_options.cpp ../core/sessions/session_view_callbacks.cpp
@@ -199,7 +201,7 @@ if(WIN32 AND MSVC)
     target_compile_features(domain_header_contracts PRIVATE cxx_std_17)
     target_compile_options(domain_header_contracts PRIVATE /W4 /WX /utf-8)
     target_compile_definitions(domain_header_contracts PRIVATE DOFUS_SHARED_ENGINE UNICODE _UNICODE)
-    target_include_directories(domain_header_contracts PRIVATE ../core "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    target_include_directories(domain_header_contracts PRIVATE ../core .. "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 
     set(SHARED_ENGINE_SYMBOLS_DIR "" CACHE PATH "Directory containing the validation build's client_symbols_generated.h")
     if(SHARED_ENGINE_SYMBOLS_DIR)

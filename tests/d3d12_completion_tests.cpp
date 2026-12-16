@@ -12,7 +12,7 @@ struct Queue {
     bool available = true;
     std::uint64_t target = 0;
     int Signal(Fence*, std::uint64_t value) {
-        if (!available) return -1;
+        if (!available) return -73;
         target = value;
         return 0;
     }
@@ -39,11 +39,13 @@ int main() {
     completion.BeginSubmission();
     queue.available = false;
     CHECK(!completion.Signal(queue, fence));
+    CHECK(completion.NeedsSignal() && completion.SignalResult() == -73);
     CHECK(!completion.CanRelease(queue, fence));
     CHECK(completion.LastSignal() == 3);
     queue.available = true;
     CHECK(!completion.CanRelease(queue, fence));
     CHECK(queue.target == 4);
+    CHECK(!completion.NeedsSignal() && completion.SignalResult() == 0);
     fence.completed = 4;
     CHECK(completion.CanRelease(queue, fence));
 
