@@ -630,7 +630,9 @@ std::uintptr_t AppelCreeConteneurIconeEntite(void* parent, const void* original,
 
 void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* original, const void* methode) {
     int session = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif() && viewBindings.initialized && automate) {
+    const bool autoriseSansMonde = appel == AppelSession::AutomateSpellListUpdate;
+    if (GetCurrentThreadId() == mainThread && (MondeSecondaireActif() || autoriseSansMonde)
+        && viewBindings.initialized && automate) {
         size_t offset = 0x10;
         void* champBus = nullptr;
         switch (appel) {
@@ -650,15 +652,39 @@ void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* ori
             offset = 0x10;
             champBus = viewBindings.champBusFyu;
             break;
+        case AppelSession::AutomateSpellListUpdate:
+            offset = 0x10;
+            champBus = viewBindings.champBusSpellList;
+            break;
         default:
             break;
         }
-        if (champBus) {
-            void* service = nullptr;
-            std::memcpy(&service, static_cast<const char*>(automate) + offset, sizeof(service));
-            if (service) {
-                const int s = SessionProprietaireSecondaire(service, champBus);
-                session = EstSessionSecondaire(s) ? s : 0;
+        void* service = nullptr;
+        std::memcpy(&service, static_cast<const char*>(automate) + offset, sizeof(service));
+        if (!champBus && appel == AppelSession::AutomateSpellListUpdate && service
+            && viewBindings.classeBus && apiEtatOptionsPrete) {
+            for (void* c = api.objectGetClass(service); c && !champBus; c = api.classGetParent(c)) {
+                void* iter = nullptr;
+                while (void* f = apiEtatOptions.champSuivant(c, &iter)) {
+                    if ((apiEtatOptions.drapeauxChamp(f) & 0x10) != 0) continue;
+                    const void* t = apiEtatOptions.typeChamp(f);
+                    if (t && vueApi.classFromType(t) == viewBindings.classeBus) {
+                        champBus = f;
+                        viewBindings.champBusSpellList = f;
+                        break;
+                    }
+                }
+            }
+        }
+        if (champBus && service) {
+            const int s = SessionProprietaireSecondaire(service, champBus);
+            session = EstSessionSecondaire(s) ? s : 0;
+            if (appel == AppelSession::AutomateSpellListUpdate && EstSessionSecondaire(s)) {
+                static bool spellListBObserve = false;
+                if (!spellListBObserve) {
+                    spellListBObserve = true;
+                    LogVerbose("spells=update_next_frame_isolated");
+                }
             }
         }
     }

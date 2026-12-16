@@ -27,9 +27,11 @@ struct ViewBindings {
     std::size_t offsetHashDrai;
     std::size_t offsetKeyDrai;
     void (*removeIconEntityEwm)(void*, std::int64_t, const void*);
+    void* classeBus;
     void* champBusExt;
     void* champBusFxw;
     void* champBusFyu;
+    void* champBusSpellList;
     void* champBusAuthPz;
     void* (*manipulateurTarget)(void*, const void*);
 };

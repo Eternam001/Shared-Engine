@@ -342,6 +342,7 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
     case AppelSession::AutomateCacheCombatFxw10:
     case AppelSession::AutomateCacheCombatFxw18:
     case AppelSession::AutomateInfobulleCombatFyu:
+    case AppelSession::AutomateSpellListUpdate:
         AppelAutomateServiceBus(argument, appel, original, methode);
         return 0;
     case AppelSession::PrepareInfobulleManipulateur:

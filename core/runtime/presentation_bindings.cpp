@@ -54,6 +54,7 @@ bool LieApiAudio(HMODULE jeu) {
     void* classeBus = (apiEtatOptionsPrete && apiEtatOptions.bus)
         ? vueApi.classFromType(apiEtatOptions.typeChamp(apiEtatOptions.bus))
         : FindClass("", symbols::Bus_FallbackClass);
+    viewBindings.classeBus = classeBus;
 
     // Audio initialization and playback
     audio.classeAudioManager = FindClass("Ankama.AudioManagement", "AudioManager");
