@@ -43,7 +43,7 @@ void WaitForFence(ID3D12Fence* fence, UINT64 value) {
     CHECK(fence->GetCompletedValue() == value);
 }
 
-void CreateWarpPipeline(PresentateurD3D12& d) {
+void CreateWarpPipeline(D3D12Presenter& d) {
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER table{};
     table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -75,7 +75,7 @@ void CreateWarpPipeline(PresentateurD3D12& d) {
     CHECK(SUCCEEDED(d.device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&d.pso))));
 }
 
-void CreateWarpSurface(PresentateurD3D12& d) {
+void CreateWarpSurface(D3D12Presenter& d) {
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> adapter;
     CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
@@ -85,7 +85,7 @@ void CreateWarpSurface(PresentateurD3D12& d) {
     CHECK(std::strstr(gpu_trace::memory.line, "budget_mib="));
     CHECK(SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d.device))));
     D3D12_COMMAND_QUEUE_DESC queue{};
-    CHECK(SUCCEEDED(d.device->CreateCommandQueue(&queue, IID_PPV_ARGS(&d.fileCommandes))));
+    CHECK(SUCCEEDED(d.device->CreateCommandQueue(&queue, IID_PPV_ARGS(&d.cmdQueue))));
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&d.fence))));
 
     DXGI_SWAP_CHAIN_DESC1 swap{};
@@ -97,25 +97,25 @@ void CreateWarpSurface(PresentateurD3D12& d) {
     swap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     swap.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     ComPtr<IDXGISwapChain1> chain;
-    CHECK(SUCCEEDED(factory->CreateSwapChainForComposition(d.fileCommandes, &swap, nullptr, &chain)));
+    CHECK(SUCCEEDED(factory->CreateSwapChainForComposition(d.cmdQueue, &swap, nullptr, &chain)));
     CHECK(SUCCEEDED(chain->QueryInterface(IID_PPV_ARGS(&d.swapChain))));
-    d.largeurSwap = d.hauteurSwap = 64;
-    d.tailleCible.Store(64, 64);
+    d.swapWidth = d.swapHeight = 64;
+    d.targetExtent.Store(64, 64);
     D3D12_DESCRIPTOR_HEAP_DESC rtv{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NB_BUFFERS_D3D12 + 1,
                                     D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
     D3D12_DESCRIPTOR_HEAP_DESC srv{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
                                     D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     CHECK(SUCCEEDED(d.device->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&d.rtvHeap))));
     CHECK(SUCCEEDED(d.device->CreateDescriptorHeap(&srv, IID_PPV_ARGS(&d.srvHeap))));
-    d.pasRtv = d.device->GetDescriptorHandleIncrementSize(rtv.Type);
-    CHECK(CreeRtvBackBuffersD3D12(1));
+    d.rtvStep = d.device->GetDescriptorHandleIncrementSize(rtv.Type);
+    CHECK(CreateD3D12BackBufferRtvs(1));
     CreateWarpPipeline(d);
-    for (auto& allocator : d.allocateurs) {
+    for (auto& allocator : d.cmdAllocators) {
         CHECK(SUCCEEDED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))));
     }
-    CHECK(SUCCEEDED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.allocateurs[0], nullptr,
-                                                IID_PPV_ARGS(&d.listeCommandes))));
-    d.actif = true;
+    CHECK(SUCCEEDED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.cmdAllocators[0], nullptr,
+                                                IID_PPV_ARGS(&d.commandList))));
+    d.isActiveFlag = true;
 }
 
 ComPtr<ID3D12Resource> CreateSurfaceResource(ID3D12Device* device, bool readback) {
@@ -137,35 +137,35 @@ ComPtr<ID3D12Resource> CreateSurfaceResource(ID3D12Device* device, bool readback
     return result;
 }
 
-void SubmitAndWait(PresentateurD3D12& d) {
-    CHECK(SUCCEEDED(d.listeCommandes->Close()));
-    ID3D12CommandList* batch[]{d.listeCommandes};
-    d.fileCommandes->ExecuteCommandLists(1, batch);
+void SubmitAndWait(D3D12Presenter& d) {
+    CHECK(SUCCEEDED(d.commandList->Close()));
+    ID3D12CommandList* batch[]{d.commandList};
+    d.cmdQueue->ExecuteCommandLists(1, batch);
     ComPtr<ID3D12Fence> done;
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&done))));
-    CHECK(SUCCEEDED(d.fileCommandes->Signal(done.Get(), 1)));
+    CHECK(SUCCEEDED(d.cmdQueue->Signal(done.Get(), 1)));
     WaitForFence(done.Get(), 1);
 }
 
-void VerifyLetterbox(PresentateurD3D12& d, RECT expected) {
-    CHECK(d.largeurSwap <= 64 && d.hauteurSwap <= 64);
-    RECT client{0, 0, static_cast<LONG>(d.largeurSwap), static_cast<LONG>(d.hauteurSwap)};
-    const RECT hitArea = RectangleImage(1, client);
+void VerifyLetterbox(D3D12Presenter& d, RECT expected) {
+    CHECK(d.swapWidth <= 64 && d.swapHeight <= 64);
+    RECT client{0, 0, static_cast<LONG>(d.swapWidth), static_cast<LONG>(d.swapHeight)};
+    const RECT hitArea = ImageRect(1, client);
     CHECK(EqualRect(&hitArea, &expected));
     auto output = CreateSurfaceResource(d.device, true);
     D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
-    src.pResource = d.backBuffers[d.idxPresentEnCours];
+    src.pResource = d.backBuffers[d.activePresentIdx];
     src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst.pResource = output.Get();
     dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, d.largeurSwap, d.hauteurSwap, 1, 256};
-    CHECK(SUCCEEDED(d.listeCommandes->Reset(d.allocateurs[d.idxPresentEnCours], nullptr)));
+    dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, d.swapWidth, d.swapHeight, 1, 256};
+    CHECK(SUCCEEDED(d.commandList->Reset(d.cmdAllocators[d.activePresentIdx], nullptr)));
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Transition = {src.pResource, 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE};
-    d.listeCommandes->ResourceBarrier(1, &barrier);
-    d.listeCommandes->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    d.commandList->ResourceBarrier(1, &barrier);
+    d.commandList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-    d.listeCommandes->ResourceBarrier(1, &barrier);
+    d.commandList->ResourceBarrier(1, &barrier);
     SubmitAndWait(d);
     void* mapped = nullptr;
     CHECK(SUCCEEDED(output->Map(0, nullptr, &mapped)));
@@ -185,7 +185,7 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     auto resize = [window](int w, int h) {
         SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w, h));
     };
-    auto& d = presentateursD3D12[1];
+    auto& d = d3d12Presenters[1];
     CreateWarpSurface(d);
     d.session = 1;
     auto texture = CreateSurfaceResource(d.device, false);
@@ -200,29 +200,29 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     invalid.DepthOrArraySize = 2;
     CHECK(!ValidSourceDescription(invalid));
     auto handle = d.rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    handle.ptr += NB_BUFFERS_D3D12 * d.pasRtv;
+    handle.ptr += NB_BUFFERS_D3D12 * d.rtvStep;
     d.device->CreateRenderTargetView(texture.Get(), nullptr, handle);
     const float color[]{1, 0, 1, 1};
-    d.listeCommandes->ClearRenderTargetView(handle, color, 0, nullptr);
+    d.commandList->ClearRenderTargetView(handle, color, 0, nullptr);
     SubmitAndWait(d);
-    const int token = AssigneRessourceSourceD3D12(1, texture.Get());
+    const int token = AssignD3D12SourceResource(1, texture.Get());
     CHECK(token > 0);
     InvalidateD3D12Source(1);
-    const int current = AssigneRessourceSourceD3D12(1, texture.Get());
+    const int current = AssignD3D12SourceResource(1, texture.Get());
     CHECK(current > 0 && current != token);
     CallbackPresentationD3D12(token);
     CHECK(!d.presentEnCours && !d.completion.LastSignal());
     MismatchedQueue mismatch;
     d.debugQueue = &mismatch;
     CallbackPresentationD3D12(current);
-    CHECK(mismatch.checks == 1 && d.enEchec && !d.derniereSource && !d.completion.NeedsSignal());
+    CHECK(mismatch.checks == 1 && d.failedFlag && !d.lastSource && !d.completion.NeedsSignal());
     d.debugQueue = nullptr;
-    d.enEchec = false;
+    d.failedFlag = false;
     // Neither stale events nor a missing completion signal may touch the SRV or resize.
     d.completion.BeginSubmission();
     resize(42, 42);
     CallbackPresentationD3D12(current);
-    CHECK(!d.derniereSource && d.largeurSwap == 64 && d.completion.NeedsSignal());
+    CHECK(!d.lastSource && d.swapWidth == 64 && d.completion.NeedsSignal());
     d.completion = {}; // No work was submitted by this synthetic failure.
     resize(64, 64);
     texture.Reset();
@@ -230,52 +230,52 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     // Exercise the synchronous fallback before a presentation worker exists.
     if (!resizeBeforeDraw) {
         CallbackPresentationD3D12(current);
-        CHECK(!d.presentEnCours && !d.enEchec && d.completion.LastSignal() == 1);
+        CHECK(!d.presentEnCours && !d.failedFlag && d.completion.LastSignal() == 1);
         WaitForFence(d.fence, 1);
     }
 
     // Read the back buffer before DXGI takes ownership. The worker starts only after the copy.
     d.eventPresent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    d.eventPresentFini = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    d.presentDoneEvent = CreateEventW(nullptr, TRUE, TRUE, nullptr);
     ArmRemovalEvent(d);
     CHECK(d.removalEvent);
     d.threadPresent = CreateThread(nullptr, 0, ThreadPresentD3D12, &d, CREATE_SUSPENDED, nullptr);
-    CHECK(d.eventPresent && d.eventPresentFini && d.threadPresent);
+    CHECK(d.eventPresent && d.presentDoneEvent && d.threadPresent);
     if (resizeBeforeDraw) {
         resize(0, 21);
         CallbackPresentationD3D12(current);
-        CHECK(!d.presentEnCours && !d.enEchec && !d.completion.LastSignal());
+        CHECK(!d.presentEnCours && !d.failedFlag && !d.completion.LastSignal());
 
         // Hold the queue behind a real fence so the resize cannot race the software GPU.
         ComPtr<ID3D12Fence> gate;
         CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate))));
-        CHECK(SUCCEEDED(d.fileCommandes->Wait(gate.Get(), 1)));
-        CHECK(d.completion.Signal(*d.fileCommandes, *d.fence));
+        CHECK(SUCCEEDED(d.cmdQueue->Wait(gate.Get(), 1)));
+        CHECK(d.completion.Signal(*d.cmdQueue, *d.fence));
         resize(48, 32);
         CallbackPresentationD3D12(current);
-        CHECK(!d.presentEnCours && !d.enEchec && d.largeurSwap == 64 && d.hauteurSwap == 64);
+        CHECK(!d.presentEnCours && !d.failedFlag && d.swapWidth == 64 && d.swapHeight == 64);
         resize(63, 21);
         CHECK(SUCCEEDED(gate->Signal(1)));
         WaitForFence(d.fence, 1);
     }
     const UINT64 firstFrame = d.completion.LastSignal() + 1;
     CallbackPresentationD3D12(current);
-    CHECK(d.presentEnCours && d.largeurSource == 16 && d.hauteurSource == 8);
+    CHECK(d.presentEnCours && d.sourceWidth == 16 && d.sourceHeight == 8);
     const UINT expectedWidth = resizeBeforeDraw ? 63 : 64;
     const UINT expectedHeight = resizeBeforeDraw ? 21 : 64;
-    CHECK(d.largeurSwap == expectedWidth && d.hauteurSwap == expectedHeight);
+    CHECK(d.swapWidth == expectedWidth && d.swapHeight == expectedHeight);
     VerifyLetterbox(d, resizeBeforeDraw ? RECT{10, 0, 52, 21} : RECT{0, 16, 64, 48});
     resize(32, 48);
     CallbackPresentationD3D12(current);
-    CHECK(d.largeurSwap == expectedWidth && d.hauteurSwap == expectedHeight);
+    CHECK(d.swapWidth == expectedWidth && d.swapHeight == expectedHeight);
     CHECK(ResumeThread(d.threadPresent) == 1);
-    CHECK(WaitForSingleObject(d.eventPresentFini, 5000) == WAIT_OBJECT_0);
-    CHECK(!d.presentEnCours && !d.enEchec && d.completion.LastSignal() == firstFrame);
+    CHECK(WaitForSingleObject(d.presentDoneEvent, 5000) == WAIT_OBJECT_0);
+    CHECK(!d.presentEnCours && !d.failedFlag && d.completion.LastSignal() == firstFrame);
     WaitForFence(d.fence, firstFrame);
 
     CallbackPresentationD3D12(current);
-    CHECK(WaitForSingleObject(d.eventPresentFini, 5000) == WAIT_OBJECT_0);
-    CHECK(!d.enEchec && d.completion.LastSignal() == firstFrame + 1);
+    CHECK(WaitForSingleObject(d.presentDoneEvent, 5000) == WAIT_OBJECT_0);
+    CHECK(!d.failedFlag && d.completion.LastSignal() == firstFrame + 1);
     WaitForFence(d.fence, firstFrame + 1);
     for (auto* buffer : d.backBuffers) {
         CHECK(buffer->GetDesc().Width == 32 && buffer->GetDesc().Height == 48);
@@ -283,25 +283,25 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     CHECK(SUCCEEDED(d.device->GetDeviceRemovedReason()));
     ComPtr<ID3D12Fence> retirementGate;
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&retirementGate))));
-    CHECK(SUCCEEDED(d.fileCommandes->Wait(retirementGate.Get(), 1)));
-    CHECK(d.completion.Signal(*d.fileCommandes, *d.fence));
+    CHECK(SUCCEEDED(d.cmdQueue->Wait(retirementGate.Get(), 1)));
+    CHECK(d.completion.Signal(*d.cmdQueue, *d.fence));
     InvalidateD3D12Source(1);
-    CHECK(!CanRetireD3D12Source(1) && d.derniereSource && !d.ressourceSource.load());
+    CHECK(!CanRetireD3D12Source(1) && d.lastSource && !d.sourceResource.load());
     auto next = CreateSurfaceResource(d.device, false);
-    const int nextToken = AssigneRessourceSourceD3D12(1, next.Get());
+    const int nextToken = AssignD3D12SourceResource(1, next.Get());
     CHECK(nextToken && nextToken != current);
     CallbackPresentationD3D12(nextToken);
-    CHECK(!d.presentEnCours && d.derniereSource != next.Get());
+    CHECK(!d.presentEnCours && d.lastSource != next.Get());
     CHECK(SUCCEEDED(retirementGate->Signal(1)));
     WaitForFence(d.fence, d.completion.LastSignal());
-    CHECK(CanRetireD3D12Source(1) && !d.derniereSource);
+    CHECK(CanRetireD3D12Source(1) && !d.lastSource);
     CallbackPresentationD3D12(current);
-    CHECK(!d.derniereSource && !d.presentEnCours);
-    auto& other = presentateursD3D12[2];
+    CHECK(!d.lastSource && !d.presentEnCours);
+    auto& other = d3d12Presenters[2];
     ComPtr<ID3D12Fence> gpuGate;
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gpuGate))));
-    other.fileCommandes = d.fileCommandes;
-    other.fileCommandes->AddRef();
+    other.cmdQueue = d.cmdQueue;
+    other.cmdQueue->AddRef();
     CHECK(SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&other.fence))));
     other.completion.BeginSubmission();
     other.presentEnCours = true;
@@ -315,31 +315,31 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     // Closing the window via WM_CLOSE must release its swap chain before DestroyWindow.
     SendMessageW(window, WM_CLOSE, 0, 0);
     // Retire the other view in two stages: first its Present, then its GPU work.
-    FermePresentateurD3D12(2);
-    CHECK(other.releasePending && other.fence && other.fileCommandes);
+    CloseD3D12Presenter(2);
+    CHECK(other.releasePending && other.fence && other.cmdQueue);
     static int held{}, previous{}, destroyed{}, released{};
-    vueApi.target = [](void* item) { return item; };
-    vueApi.isAlive = [](void* item, const void*) { return item != nullptr; };
-    vueApi.detruitObjet = [](void* item, const void*) { CHECK(item == &held || item == &previous); ++destroyed; };
-    vueApi.release = [](void* item) { CHECK(item == &held || item == &previous); ++released; };
+    viewApi.target = [](void* item) { return item; };
+    viewApi.isAlive = [](void* item, const void*) { return item != nullptr; };
+    viewApi.destroyObject = [](void* item, const void*) { CHECK(item == &held || item == &previous); ++destroyed; };
+    viewApi.release = [](void* item) { CHECK(item == &held || item == &previous); ++released; };
     CHECK(DeferD3D12Targets(2, &held, &previous));
-    CHECK(SUCCEEDED(other.fileCommandes->Wait(gpuGate.Get(), 1)));
+    CHECK(SUCCEEDED(other.cmdQueue->Wait(gpuGate.Get(), 1)));
     CHECK(SetEvent(blocked.resumed));
     worker.join();
     CHECK(!blocked.timedOut);
     CHECK(CloseHandle(blocked.entered) && CloseHandle(blocked.resumed));
     CHECK(other.completion.LastSignal() == 1);
     ReleaseCompletedPresenters();
-    CHECK(other.releasePending && other.fence && other.fileCommandes);
+    CHECK(other.releasePending && other.fence && other.cmdQueue);
     CHECK(!destroyed && !released);
     CHECK(SUCCEEDED(gpuGate->Signal(1)));
     WaitForFence(other.fence, 1);
     ReleaseCompletedPresenters();
-    CHECK(!other.releasePending && !other.fence && !other.fileCommandes);
+    CHECK(!other.releasePending && !other.fence && !other.cmdQueue);
     ReleaseCompletedPresenters();
     CHECK(destroyed == 2 && released == 2);
-    CHECK(!d.actif && !d.releasePending && !d.threadPresent && !d.swapChain && !d.removalEvent);
-    CHECK(!d.ressourceSource.load() && !d.derniereSource && !d.device && !d.fileCommandes);
+    CHECK(!d.isActiveFlag && !d.releasePending && !d.threadPresent && !d.swapChain && !d.removalEvent);
+    CHECK(!d.sourceResource.load() && !d.lastSource && !d.device && !d.cmdQueue);
     CHECK(!d.adapter);
     CHECK(!IsWindow(window));
     CHECK(!D3D12DeviceLost());
@@ -351,9 +351,9 @@ void CheckWarpFrame(bool resizeBeforeDraw) {
     CHECK(other.eventPresent && other.threadPresent && other.removalEvent);
     CHECK(SetEvent(other.removalEvent));
     const auto deadline = GetTickCount64() + 3000;
-    while (!other.enEchec.load() && GetTickCount64() < deadline) Sleep(1);
-    CHECK(other.enEchec.load() && D3D12DeviceLost());
-    FermePresentateurD3D12(2);
+    while (!other.failedFlag.load() && GetTickCount64() < deadline) Sleep(1);
+    CHECK(other.failedFlag.load() && D3D12DeviceLost());
+    CloseD3D12Presenter(2);
     CHECK(!other.threadPresent && !other.eventPresent && !other.removalEvent);
 }
 

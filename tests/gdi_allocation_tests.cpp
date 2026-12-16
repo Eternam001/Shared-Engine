@@ -4,16 +4,16 @@
 
 int main() {
     using namespace shared_engine;
-    constexpr int slot = PREMIERE_SESSION_SECONDAIRE;
+    constexpr int slot = FIRST_SECONDARY_SESSION;
     const HANDLE process = GetCurrentProcess();
     const auto baseline = GetGuiResources(process, GR_GDIOBJECTS);
     // An empty BITMAPINFOHEADER exercises failure after the DC is created.
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
-        CHECK(!AssureTamponsDib(slot));
+        CHECK(!EnsureViewDibBuffers(slot));
     }
     CHECK(GetGuiResources(process, GR_GDIOBJECTS) == baseline);
 
-    auto& bitmap = vues[slot].bitmap.bmiHeader;
+    auto& bitmap = views[slot].bitmap.bmiHeader;
     bitmap.biSize = sizeof(bitmap);
     bitmap.biWidth = 2;
     bitmap.biHeight = -2;
@@ -27,20 +27,20 @@ int main() {
             if (++allocations == 2) return nullptr;
             return CreateDIBSection(dc, info, usage, pixels, section, offset);
         };
-        CHECK(!EnsureDibBuffers(vues[slot].tampons, vues[slot].bitmap, failSecond));
+        CHECK(!EnsureDibBuffers(views[slot].dibBuffers, views[slot].bitmap, failSecond));
         CHECK(allocations == 2);
-        for (const auto& buffer : vues[slot].tampons) {
-            CHECK(!buffer.dessin && !buffer.image && !buffer.objetInitial && !buffer.pixels);
+        for (const auto& buffer : views[slot].dibBuffers) {
+            CHECK(!buffer.draw && !buffer.image && !buffer.initialObject && !buffer.pixels);
         }
         CHECK(GetGuiResources(process, GR_GDIOBJECTS) == baseline);
     }
-    CHECK(AssureTamponsDib(slot));
-    for (const auto& buffer : vues[slot].tampons) CHECK(buffer.pixels);
+    CHECK(EnsureViewDibBuffers(slot));
+    for (const auto& buffer : views[slot].dibBuffers) CHECK(buffer.pixels);
     const auto allocated = GetGuiResources(process, GR_GDIOBJECTS);
     CHECK(allocated > baseline);
-    CHECK(AssureTamponsDib(slot));
+    CHECK(EnsureViewDibBuffers(slot));
     CHECK(GetGuiResources(process, GR_GDIOBJECTS) == allocated);
-    LibereTamponsDib(slot);
-    LibereTamponsDib(slot);
+    ReleaseViewDibBuffers(slot);
+    ReleaseViewDibBuffers(slot);
     CHECK(GetGuiResources(process, GR_GDIOBJECTS) == baseline);
 }

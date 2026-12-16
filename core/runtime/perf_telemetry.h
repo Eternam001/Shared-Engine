@@ -8,22 +8,22 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-enum class SectionPerf : std::size_t {
-    BasculeStatiques = 0,
-    BasculeFabrique,
-    BasculeSouris,
-    BasculeTotale,
-    SynchroCouchesB,
-    SynchroPoolA,
-    SelectionCellules,
-    MondePhysique,
+enum class PerfSection : std::size_t {
+    StaticsSwitch = 0,
+    FactorySwitch,
+    MouseSwitch,
+    TotalSwitch,
+    SecondaryLayerSync,
+    HostPoolSync,
+    CellSelection,
+    PhysicsWorld,
     TickB,
-    RenduCameraA,
-    RenduCameraB,
-    RenduPanneauB,
-    CompositeurA,
-    CompositeurB,
-    SynchroEntitesActives,
+    HostCameraRender,
+    SecondaryCameraRender,
+    SecondaryPanelRender,
+    HostCompositor,
+    SecondaryCompositor,
+    ActiveEntitiesSync,
     MapLoad,
     DeferredPopulation,
     UiLoad,
@@ -32,63 +32,63 @@ enum class SectionPerf : std::size_t {
     AssetCleanup,
     PreFrame,
     PresentViews,
-    Nombre
+    Count
 };
 
-enum class OrigineBascule : std::size_t {
-    CycleCompositeur = 0,
-    EvenementLocal,
-    EvenementReseau,
-    AutomateReseau,
-    MiseAJourCarte,
-    RenduCamera,
-    PointeurUi,
-    SelectionCellules,
+enum class SwitchOrigin : std::size_t {
+    CompositorCycle = 0,
+    LocalEvent,
+    NetworkEvent,
+    NetworkStateMachine,
+    UpdateMap,
+    CameraRender,
+    UiPointer,
+    CellSelection,
     Combat,
-    Autres,
-    Nombre
+    Other,
+    Count
 };
 
-enum class OrigineSynchroCouches : std::size_t {
-    SceneActive = 0,
-    RacineCarte,
-    AutomateCarte,
-    InstanceVue,
-    EntiteB,
+enum class LayerSyncOrigin : std::size_t {
+    ActiveScene = 0,
+    MapRoot,
+    MapStateMachine,
+    ViewInstance,
+    SecondaryEntity,
     Timer500ms,
-    Nombre
+    Count
 };
 
-inline std::uint64_t PerfHorloge() {
+inline std::uint64_t PerfClock() {
     LARGE_INTEGER c{};
     QueryPerformanceCounter(&c);
     return static_cast<std::uint64_t>(c.QuadPart);
 }
 
-void PerfInitialise();
-void PerfFerme();
-bool PerfActif() noexcept;
-void PerfDebutTrame(char focusLettre, int nbFenetres, int nbVisibles, int cadenceCible, int vsync);
-void PerfAjouteSection(SectionPerf section, std::uint64_t debutTicks);
-void PerfNoteOperationLente(const char* phase, int session, const char* detail,
-                            std::uint64_t debutTicks, std::uint32_t seuilMs = 15);
-void PerfCompteBascule(OrigineBascule origine);
-void PerfCompteSynchroCouches(OrigineSynchroCouches origine);
-void PerfEnregistreRenderThreadD3D12(std::uint64_t totalTicks, std::uint64_t presentTicks);
-void PerfEnregistreSkipD3D12(bool gpuBusy = false);
+void InitializePerf();
+void ShutdownPerf();
+bool IsPerfEnabled() noexcept;
+void BeginPerfFrame(char focusLetter, int windowCount, int visibleCount, int targetFrameRate, int vsync);
+void AddPerfSection(PerfSection section, std::uint64_t frameStartTicks);
+void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
+                            std::uint64_t frameStartTicks, std::uint32_t thresholdMs = 15);
+void CountPerfSwitch(SwitchOrigin origin);
+void CountPerfLayerSync(LayerSyncOrigin origin);
+void RecordD3D12RenderThreadPerf(std::uint64_t totalTicks, std::uint64_t presentTicks);
+void RecordD3D12SkipPerf(bool gpuBusy = false);
 
-struct GardeSectionPerf {
-    SectionPerf section;
-    std::uint64_t debut;
-    bool actif;
+struct PerfSectionGuard {
+    PerfSection section;
+    std::uint64_t start;
+    bool isActiveFlag;
 
-    explicit GardeSectionPerf(SectionPerf s, bool active = true)
-        : section(s), debut(active ? PerfHorloge() : 0), actif(active) {}
-    ~GardeSectionPerf() {
-        if (actif) PerfAjouteSection(section, debut);
+    explicit PerfSectionGuard(PerfSection s, bool active = true)
+        : section(s), start(active ? PerfClock() : 0), isActiveFlag(active) {}
+    ~PerfSectionGuard() {
+        if (isActiveFlag) AddPerfSection(section, start);
     }
-    GardeSectionPerf(const GardeSectionPerf&) = delete;
-    GardeSectionPerf& operator=(const GardeSectionPerf&) = delete;
+    PerfSectionGuard(const PerfSectionGuard&) = delete;
+    PerfSectionGuard& operator=(const PerfSectionGuard&) = delete;
 };
 
 #endif // DOFUS_SHARED_ENGINE

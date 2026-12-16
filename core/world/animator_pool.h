@@ -125,9 +125,9 @@ inline Animator2DPacingDecision ComputeAnimator2DPacing(const Animator2DPacingIn
 }
 
 #ifdef DOFUS_SHARED_ENGINE
-bool LieApiPoolAnimator2D(void* jeu);
-void MaintientPoolAnimator2D(std::uint64_t maintenantMs = 0);
-void CadenceAnimators2D(std::uint32_t masqueSessionsRendues);
+bool BindAnimator2DPoolApi(void* gameModule);
+void MaintainAnimator2DPool(std::uint64_t nowMs = 0);
+void PaceAnimators2D(std::uint32_t renderedSessionsMask);
 #endif
 
 } // namespace shared_engine

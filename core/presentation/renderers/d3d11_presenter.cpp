@@ -19,7 +19,7 @@ constexpr UINT NB_BUFFERS_D3D11_FLIP = 3;
 constexpr UINT NB_BUFFERS_D3D11_LEGACY = 2;
 static_assert(MAX_SESSIONS <= 16);
 
-struct PresentateurD3D11 {
+struct D3D11Presenter {
     ID3D11Device* device;
     ID3D11DeviceContext* context;
     IDXGISwapChain1* swapChain;
@@ -32,47 +32,47 @@ struct PresentateurD3D11 {
     ID3D11BlendState* blendState;
     ID3D11DepthStencilState* depthStencilState;
     ID3D11ShaderResourceView* sourceSrv;
-    ID3D11Texture2D* derniereSource;
-    HANDLE objetLatence;
-    ULONGLONG debutAttenteLatence;
-    UINT nbBuffers;
-    UINT largeurSwap;
-    UINT hauteurSwap;
-    UINT largeurSource;
-    UINT hauteurSource;
-    UINT drapeauxSwapChain;
-    bool autoriseTearing;
-    bool autoriseDoNotWait;
-    bool sourceEstSrgb;
+    ID3D11Texture2D* lastSource;
+    HANDLE latencyWaitable;
+    ULONGLONG latencyWaitStart;
+    UINT bufferCount;
+    UINT swapWidth;
+    UINT swapHeight;
+    UINT sourceWidth;
+    UINT sourceHeight;
+    UINT swapChainFlags;
+    bool allowTearing;
+    bool allowDoNotWait;
+    bool sourceIsSrgb;
     std::atomic<unsigned> generation{1};
-    std::atomic<bool> actif{false};
-    std::atomic<bool> enEchec{false};
+    std::atomic<bool> isActiveFlag{false};
+    std::atomic<bool> failedFlag{false};
     std::atomic<bool> presentEnCours{false};
     std::atomic<bool> releasePending{false};
-    std::atomic<ID3D11Texture2D*> ressourceSource{nullptr};
-    SharedPresentationExtent tailleCible;
-    std::atomic<std::uint64_t> imagesPresentees{0};
-    HWND fenetreDifferee;
+    std::atomic<ID3D11Texture2D*> sourceResource{nullptr};
+    SharedPresentationExtent targetExtent;
+    std::atomic<std::uint64_t> presentedImageCount{0};
+    HWND deferredWindow;
 };
 
 struct D3D11PresentSubmission {
     IDXGISwapChain1* swapChain = nullptr;
-    UINT drapeauxBase = 0;
-    bool utiliseDoNotWait = false;
+    UINT baseFlags = 0;
+    bool useDoNotWait = false;
     std::uint64_t renderTicks = 0;
 };
 
-void AdvanceGenerationD3D11(PresentateurD3D11& d) noexcept {
+void AdvanceGenerationD3D11(D3D11Presenter& d) noexcept {
     const unsigned cur = d.generation.load(std::memory_order_relaxed);
     d.generation.store(cur == 0x07ffffffu ? 1u : cur + 1u, std::memory_order_release);
 }
 
-std::array<SRWLOCK, MAX_SESSIONS> verrousPresentateurD3D11 = [] {
+std::array<SRWLOCK, MAX_SESSIONS> d3d11PresenterLocks = [] {
     std::array<SRWLOCK, MAX_SESSIONS> locks{};
     for (auto& lock : locks) InitializeSRWLock(&lock);
     return locks;
 }();
-std::array<PresentateurD3D11, MAX_SESSIONS> presentateursD3D11{};
+std::array<D3D11Presenter, MAX_SESSIONS> d3d11Presenters{};
 
 // Fullscreen DXBC shaders (vs_5_0, ps_5_0) copy Unity's bottom-up RenderTexture to the swap chain.
 constexpr std::uint8_t VS_DXBC[] = {
@@ -172,30 +172,30 @@ constexpr std::uint8_t PS_DXBC[] = {
 };
 
 template <typename T>
-void RelacheCom(T*& objet) {
-    if (objet) {
-        objet->Release();
-        objet = nullptr;
+void ReleaseComPtr(T*& objPtr) {
+    if (objPtr) {
+        objPtr->Release();
+        objPtr = nullptr;
     }
 }
 
-bool ResoutIcallsD3D11() {
-    if (vueApi.pointeurTextureNatifIcall && vueApi.evenementPluginGlIcall) return true;
-    if (!vueApi.resolveIcall) return false;
-    void* fnTex = vueApi.resolveIcall("UnityEngine.Texture::GetNativeTexturePtr_Injected");
-    void* fnGl = vueApi.resolveIcall("UnityEngine.GL::GLIssuePluginEvent");
+bool ResolveD3D11Icalls() {
+    if (viewApi.nativeTexturePtrIcall && viewApi.glPluginEventIcall) return true;
+    if (!viewApi.resolveIcall) return false;
+    void* fnTex = viewApi.resolveIcall("UnityEngine.Texture::GetNativeTexturePtr_Injected");
+    void* fnGl = viewApi.resolveIcall("UnityEngine.GL::GLIssuePluginEvent");
     if (!fnTex || !fnGl) return false;
-    std::memcpy(&vueApi.pointeurTextureNatifIcall, &fnTex, sizeof(fnTex));
-    std::memcpy(&vueApi.evenementPluginGlIcall, &fnGl, sizeof(fnGl));
+    std::memcpy(&viewApi.nativeTexturePtrIcall, &fnTex, sizeof(fnTex));
+    std::memcpy(&viewApi.glPluginEventIcall, &fnGl, sizeof(fnGl));
     return true;
 }
 
-ID3D11Texture2D* PointeurTextureNatifD3D11(void* textureUnity) {
-    if (!textureUnity || !vueApi.pointeurTextureNatifIcall) return nullptr;
-    void* natif = PointeurNatifUnity(textureUnity);
-    if (!natif) return nullptr;
+ID3D11Texture2D* GetD3D11NativeTexturePtr(void* textureUnity) {
+    if (!textureUnity || !viewApi.nativeTexturePtrIcall) return nullptr;
+    void* nativePtr = UnityNativePointer(textureUnity);
+    if (!nativePtr) return nullptr;
     __try {
-        void* raw = vueApi.pointeurTextureNatifIcall(natif);
+        void* raw = viewApi.nativeTexturePtrIcall(nativePtr);
         if (!raw) return nullptr;
         auto* unknown = static_cast<IUnknown*>(raw);
         ID3D11Texture2D* texture = nullptr;
@@ -234,18 +234,18 @@ DXGI_FORMAT FormatSrvD3D11(DXGI_FORMAT format) {
     }
 }
 
-bool EstFormatSrgbD3D11(DXGI_FORMAT format) {
+bool IsD3D11SrgbFormat(DXGI_FORMAT format) {
     return format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
-void LogErreurD3D11(int s, const char* stage, HRESULT hr) {
+void LogD3D11Error(int s, const char* stage, HRESULT hr) {
     char msg[128]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=d3d11_error session=%c stage=%s hr=0x%08lx",
-                LettreSession(s), stage ? stage : "unknown", static_cast<unsigned long>(hr));
+                SessionLetter(s), stage ? stage : "unknown", static_cast<unsigned long>(hr));
     Log(msg);
 }
 
-bool CreeRtvBackBufferD3D11(PresentateurD3D11& d) {
+bool CreateD3D11BackBufferRtv(D3D11Presenter& d) {
     ID3D11Texture2D* backBuffer = nullptr;
     if (FAILED(d.swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer)))
         || !backBuffer) {
@@ -257,16 +257,16 @@ bool CreeRtvBackBufferD3D11(PresentateurD3D11& d) {
         srgbDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         srgbDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
         if (FAILED(d.device->CreateRenderTargetView(backBuffer, &srgbDesc, &d.backBufferRtvSrgb))) {
-            RelacheCom(d.backBufferRtvSrgb);
+            ReleaseComPtr(d.backBufferRtvSrgb);
         }
     }
     backBuffer->Release();
     return SUCCEEDED(hr) && d.backBufferRtv != nullptr;
 }
 
-bool LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d, HWND* fenetreADetruire = nullptr) {
-    d.actif.store(false, std::memory_order_release);
-    d.enEchec.store(false, std::memory_order_release);
+bool ReleaseD3D11ResourcesLocked(D3D11Presenter& d, HWND* windowToDestroy = nullptr) {
+    d.isActiveFlag.store(false, std::memory_order_release);
+    d.failedFlag.store(false, std::memory_order_release);
     AdvanceGenerationD3D11(d);
     if (d.presentEnCours.load(std::memory_order_acquire)) {
         // Keep the swap chain and HWND alive until Present returns on the render thread.
@@ -274,42 +274,42 @@ bool LibereRessourcesD3D11SousVerrou(PresentateurD3D11& d, HWND* fenetreADetruir
         return false;
     }
     d.releasePending.store(false, std::memory_order_release);
-    if (ID3D11Texture2D* src = d.ressourceSource.exchange(nullptr, std::memory_order_acq_rel)) {
+    if (ID3D11Texture2D* src = d.sourceResource.exchange(nullptr, std::memory_order_acq_rel)) {
         src->Release();
     }
-    RelacheCom(d.sourceSrv);
-    RelacheCom(d.derniereSource);
-    RelacheCom(d.backBufferRtvSrgb);
-    RelacheCom(d.backBufferRtv);
-    RelacheCom(d.depthStencilState);
-    RelacheCom(d.blendState);
-    RelacheCom(d.rasterizerState);
-    RelacheCom(d.sampler);
-    RelacheCom(d.pixelShader);
-    RelacheCom(d.vertexShader);
-    if (d.objetLatence) {
-        CloseHandle(d.objetLatence);
-        d.objetLatence = nullptr;
+    ReleaseComPtr(d.sourceSrv);
+    ReleaseComPtr(d.lastSource);
+    ReleaseComPtr(d.backBufferRtvSrgb);
+    ReleaseComPtr(d.backBufferRtv);
+    ReleaseComPtr(d.depthStencilState);
+    ReleaseComPtr(d.blendState);
+    ReleaseComPtr(d.rasterizerState);
+    ReleaseComPtr(d.sampler);
+    ReleaseComPtr(d.pixelShader);
+    ReleaseComPtr(d.vertexShader);
+    if (d.latencyWaitable) {
+        CloseHandle(d.latencyWaitable);
+        d.latencyWaitable = nullptr;
     }
-    RelacheCom(d.swapChain);
-    RelacheCom(d.context);
-    RelacheCom(d.device);
-    d.debutAttenteLatence = 0;
-    d.nbBuffers = 0;
-    d.largeurSwap = 0;
-    d.hauteurSwap = 0;
-    d.largeurSource = 0;
-    d.hauteurSource = 0;
-    d.drapeauxSwapChain = 0;
-    d.autoriseTearing = false;
-    d.autoriseDoNotWait = false;
-    d.sourceEstSrgb = false;
-    d.tailleCible.Store(0, 0);
-    d.imagesPresentees.store(0, std::memory_order_release);
-    if (fenetreADetruire) {
-        *fenetreADetruire = d.fenetreDifferee;
+    ReleaseComPtr(d.swapChain);
+    ReleaseComPtr(d.context);
+    ReleaseComPtr(d.device);
+    d.latencyWaitStart = 0;
+    d.bufferCount = 0;
+    d.swapWidth = 0;
+    d.swapHeight = 0;
+    d.sourceWidth = 0;
+    d.sourceHeight = 0;
+    d.swapChainFlags = 0;
+    d.allowTearing = false;
+    d.allowDoNotWait = false;
+    d.sourceIsSrgb = false;
+    d.targetExtent.Store(0, 0);
+    d.presentedImageCount.store(0, std::memory_order_release);
+    if (windowToDestroy) {
+        *windowToDestroy = d.deferredWindow;
     }
-    d.fenetreDifferee = nullptr;
+    d.deferredWindow = nullptr;
     return true;
 }
 
@@ -406,104 +406,104 @@ struct ScopedD3D11ContextState {
         ctx->HSSetShader(hs, nullptr, 0);
         ctx->DSSetShader(ds, nullptr, 0);
 
-        for (auto*& rtv : rtvs) RelacheCom(rtv);
-        for (UINT i = rtvCount; i < uavEnd; ++i) RelacheCom(uavs[i]);
-        RelacheCom(dsv);
-        RelacheCom(rs);
-        RelacheCom(blend);
-        RelacheCom(dss);
-        RelacheCom(inputLayout);
-        RelacheCom(vs);
-        RelacheCom(ps);
-        RelacheCom(gs);
-        RelacheCom(hs);
-        RelacheCom(ds);
-        RelacheCom(psSrv);
-        RelacheCom(psSampler);
+        for (auto*& rtv : rtvs) ReleaseComPtr(rtv);
+        for (UINT i = rtvCount; i < uavEnd; ++i) ReleaseComPtr(uavs[i]);
+        ReleaseComPtr(dsv);
+        ReleaseComPtr(rs);
+        ReleaseComPtr(blend);
+        ReleaseComPtr(dss);
+        ReleaseComPtr(inputLayout);
+        ReleaseComPtr(vs);
+        ReleaseComPtr(ps);
+        ReleaseComPtr(gs);
+        ReleaseComPtr(hs);
+        ReleaseComPtr(ds);
+        ReleaseComPtr(psSrv);
+        ReleaseComPtr(psSampler);
     }
 
     ScopedD3D11ContextState(const ScopedD3D11ContextState&) = delete;
     ScopedD3D11ContextState& operator=(const ScopedD3D11ContextState&) = delete;
 };
 
-bool AssigneRessourceSourceD3D11(int s, ID3D11Texture2D* ownedTexture, unsigned& generationOut) {
-    AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    auto& d = presentateursD3D11[s];
-    if (!EstPresentateurD3D11Actif(s)) {
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+bool AssignD3D11SourceResource(int s, ID3D11Texture2D* ownedTexture, unsigned& generationOut) {
+    AcquireSRWLockExclusive(&d3d11PresenterLocks[s]);
+    auto& d = d3d11Presenters[s];
+    if (!IsD3D11PresenterActive(s)) {
+        ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
         ownedTexture->Release();
         return false;
     }
-    ID3D11Texture2D* precedente = nullptr;
-    if (d.ressourceSource.load(std::memory_order_acquire) == ownedTexture) {
-        precedente = ownedTexture;
+    ID3D11Texture2D* prevObj = nullptr;
+    if (d.sourceResource.load(std::memory_order_acquire) == ownedTexture) {
+        prevObj = ownedTexture;
     } else {
-        precedente = d.ressourceSource.exchange(ownedTexture, std::memory_order_acq_rel);
+        prevObj = d.sourceResource.exchange(ownedTexture, std::memory_order_acq_rel);
         // Advance generation on source replacement so any GL.IssuePluginEvent still in flight
         // for the previous texture is rejected by CallbackPresentationD3D11.
-        if (precedente != nullptr) {
+        if (prevObj != nullptr) {
             AdvanceGenerationD3D11(d);
         }
     }
     generationOut = d.generation.load(std::memory_order_acquire);
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    if (precedente) precedente->Release();
+    ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+    if (prevObj) prevObj->Release();
     return true;
 }
 
 D3D11PresentSubmission PresentImageD3D11Locked(int s, unsigned expectedGen, std::uint64_t renderStart) {
     D3D11PresentSubmission submission{};
-    auto& d = presentateursD3D11[s];
-    if (!d.actif.load(std::memory_order_acquire) || d.enEchec.load(std::memory_order_acquire)
+    auto& d = d3d11Presenters[s];
+    if (!d.isActiveFlag.load(std::memory_order_acquire) || d.failedFlag.load(std::memory_order_acquire)
         || d.generation.load(std::memory_order_acquire) != expectedGen
         || d.presentEnCours.load(std::memory_order_acquire)
         || !d.swapChain || !d.device || !d.context) {
         return submission;
     }
-    ID3D11Texture2D* src = d.ressourceSource.load(std::memory_order_acquire);
-    const auto [cibleW, cibleH] = d.tailleCible.Load();
-    if (!src || cibleW == 0 || cibleH == 0) return submission;
+    ID3D11Texture2D* src = d.sourceResource.load(std::memory_order_acquire);
+    const auto [targetW, targetH] = d.targetExtent.Load();
+    if (!src || targetW == 0 || targetH == 0) return submission;
 
-    if (d.objetLatence) {
-        if (WaitForSingleObject(d.objetLatence, 0) != WAIT_OBJECT_0) {
-            const ULONGLONG maintenant = GetTickCount64();
-            if (!d.debutAttenteLatence) {
-                d.debutAttenteLatence = maintenant;
+    if (d.latencyWaitable) {
+        if (WaitForSingleObject(d.latencyWaitable, 0) != WAIT_OBJECT_0) {
+            const ULONGLONG nowTick = GetTickCount64();
+            if (!d.latencyWaitStart) {
+                d.latencyWaitStart = nowTick;
             }
-            if (maintenant - d.debutAttenteLatence < 200) {
-                PerfEnregistreSkipD3D12();
+            if (nowTick - d.latencyWaitStart < 200) {
+                RecordD3D12SkipPerf();
                 return submission;
             }
-            d.debutAttenteLatence = 0;
+            d.latencyWaitStart = 0;
         } else {
-            d.debutAttenteLatence = 0;
+            d.latencyWaitStart = 0;
         }
     }
 
     {
         ScopedD3D11ContextState saved(d.context, d.device->GetFeatureLevel());
 
-        if (cibleW != d.largeurSwap || cibleH != d.hauteurSwap) {
+        if (targetW != d.swapWidth || targetH != d.swapHeight) {
             d.context->OMSetRenderTargets(0, nullptr, nullptr);
-            RelacheCom(d.backBufferRtvSrgb);
-            RelacheCom(d.backBufferRtv);
+            ReleaseComPtr(d.backBufferRtvSrgb);
+            ReleaseComPtr(d.backBufferRtv);
             const HRESULT hrResize = d.swapChain->ResizeBuffers(
-                d.nbBuffers, cibleW, cibleH, DXGI_FORMAT_R8G8B8A8_UNORM, d.drapeauxSwapChain);
-            if (FAILED(hrResize) || !CreeRtvBackBufferD3D11(d)) {
-                LogErreurD3D11(s, "resize", hrResize);
-                d.enEchec.store(true, std::memory_order_release);
+                d.bufferCount, targetW, targetH, DXGI_FORMAT_R8G8B8A8_UNORM, d.swapChainFlags);
+            if (FAILED(hrResize) || !CreateD3D11BackBufferRtv(d)) {
+                LogD3D11Error(s, "resize", hrResize);
+                d.failedFlag.store(true, std::memory_order_release);
                 return submission;
             }
-            d.largeurSwap = cibleW;
-            d.hauteurSwap = cibleH;
+            d.swapWidth = targetW;
+            d.swapHeight = targetH;
         }
 
         if (!d.backBufferRtv) {
-            d.enEchec.store(true, std::memory_order_release);
+            d.failedFlag.store(true, std::memory_order_release);
             return submission;
         }
 
-        if (src != d.derniereSource || !d.sourceSrv) {
+        if (src != d.lastSource || !d.sourceSrv) {
             D3D11_TEXTURE2D_DESC desc{};
             src->GetDesc(&desc);
             D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
@@ -513,48 +513,48 @@ D3D11PresentSubmission PresentImageD3D11Locked(int s, unsigned expectedGen, std:
             ID3D11ShaderResourceView* newSrv = nullptr;
             const HRESULT hrSrv = d.device->CreateShaderResourceView(src, &srvDesc, &newSrv);
             if (FAILED(hrSrv) || !newSrv) {
-                LogErreurD3D11(s, "srv", hrSrv);
-                d.enEchec.store(true, std::memory_order_release);
+                LogD3D11Error(s, "srv", hrSrv);
+                d.failedFlag.store(true, std::memory_order_release);
                 return submission;
             }
             src->AddRef();
-            RelacheCom(d.derniereSource);
-            RelacheCom(d.sourceSrv);
-            d.derniereSource = src;
+            ReleaseComPtr(d.lastSource);
+            ReleaseComPtr(d.sourceSrv);
+            d.lastSource = src;
             d.sourceSrv = newSrv;
-            d.sourceEstSrgb = EstFormatSrgbD3D11(srvDesc.Format);
-            d.largeurSource = desc.Width;
-            d.hauteurSource = desc.Height;
+            d.sourceIsSrgb = IsD3D11SrgbFormat(srvDesc.Format);
+            d.sourceWidth = desc.Width;
+            d.sourceHeight = desc.Height;
         }
 
         // Bind our back buffer first to unbind Unity's RenderTexture RTV before sampling it.
-        ID3D11RenderTargetView* targetRtv = (d.sourceEstSrgb && d.backBufferRtvSrgb)
+        ID3D11RenderTargetView* targetRtv = (d.sourceIsSrgb && d.backBufferRtvSrgb)
             ? d.backBufferRtvSrgb : d.backBufferRtv;
         d.context->OMSetRenderTargets(1, &targetRtv, nullptr);
 
         // Match RectangleImage letterboxing to keep hit testing aligned.
-        const UINT srcW = d.largeurSource > 0 ? d.largeurSource : d.largeurSwap;
-        const UINT srcH = d.hauteurSource > 0 ? d.hauteurSource : d.hauteurSwap;
-        LONG imgH = static_cast<LONG>(d.hauteurSwap);
+        const UINT srcW = d.sourceWidth > 0 ? d.sourceWidth : d.swapWidth;
+        const UINT srcH = d.sourceHeight > 0 ? d.sourceHeight : d.swapHeight;
+        LONG imgH = static_cast<LONG>(d.swapHeight);
         LONG imgW = MulDiv(imgH, static_cast<int>(srcW), static_cast<int>(srcH));
-        if (imgW > static_cast<LONG>(d.largeurSwap)) {
-            imgW = static_cast<LONG>(d.largeurSwap);
+        if (imgW > static_cast<LONG>(d.swapWidth)) {
+            imgW = static_cast<LONG>(d.swapWidth);
             imgH = MulDiv(imgW, static_cast<int>(srcH), static_cast<int>(srcW));
         }
         if (imgW <= 0) imgW = 1;
         if (imgH <= 0) imgH = 1;
-        const LONG gauche = (static_cast<LONG>(d.largeurSwap) - imgW) / 2;
-        const LONG haut = (static_cast<LONG>(d.hauteurSwap) - imgH) / 2;
-        if (gauche > 0 || haut > 0 || imgW != static_cast<LONG>(d.largeurSwap)
-            || imgH != static_cast<LONG>(d.hauteurSwap)) {
-            constexpr float noir[4]{0.0f, 0.0f, 0.0f, 1.0f};
-            d.context->ClearRenderTargetView(targetRtv, noir);
+        const LONG dstLeft = (static_cast<LONG>(d.swapWidth) - imgW) / 2;
+        const LONG dstTop = (static_cast<LONG>(d.swapHeight) - imgH) / 2;
+        if (dstLeft > 0 || dstTop > 0 || imgW != static_cast<LONG>(d.swapWidth)
+            || imgH != static_cast<LONG>(d.swapHeight)) {
+            constexpr float blackColor[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            d.context->ClearRenderTargetView(targetRtv, blackColor);
         }
 
         const D3D11_VIEWPORT vp{
-            static_cast<FLOAT>(gauche), static_cast<FLOAT>(haut),
+            static_cast<FLOAT>(dstLeft), static_cast<FLOAT>(dstTop),
             static_cast<FLOAT>(imgW), static_cast<FLOAT>(imgH), 0.0f, 1.0f};
-        const D3D11_RECT scissor{gauche, haut, gauche + imgW, haut + imgH};
+        const D3D11_RECT scissor{dstLeft, dstTop, dstLeft + imgW, dstTop + imgH};
         constexpr FLOAT blendFactor[4]{0.0f, 0.0f, 0.0f, 0.0f};
         d.context->RSSetViewports(1, &vp);
         d.context->RSSetScissorRects(1, &scissor);
@@ -573,9 +573,9 @@ D3D11PresentSubmission PresentImageD3D11Locked(int s, unsigned expectedGen, std:
         d.context->Draw(3, 0);
     }
 
-    submission.renderTicks = PerfHorloge() - renderStart;
-    submission.drapeauxBase = d.autoriseTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    submission.utiliseDoNotWait = d.autoriseDoNotWait;
+    submission.renderTicks = PerfClock() - renderStart;
+    submission.baseFlags = d.allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    submission.useDoNotWait = d.allowDoNotWait;
     submission.swapChain = d.swapChain;
     submission.swapChain->AddRef();
     d.presentEnCours.store(true, std::memory_order_release);
@@ -583,49 +583,49 @@ D3D11PresentSubmission PresentImageD3D11Locked(int s, unsigned expectedGen, std:
 }
 
 void ExecutePresentD3D11Unlocked(int s, unsigned expectedGen, const D3D11PresentSubmission& sub) {
-    auto& d = presentateursD3D11[s];
-    const UINT drapeauxPresent = sub.drapeauxBase | (sub.utiliseDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
+    auto& d = d3d11Presenters[s];
+    const UINT presentFlags = sub.baseFlags | (sub.useDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
     bool disableDoNotWait = false;
     HRESULT hrPresent = E_FAIL;
     std::uint64_t presentTicks = 0;
     __try {
-        const std::uint64_t tPres0 = PerfHorloge();
-        hrPresent = sub.swapChain->Present(0, drapeauxPresent);
-        if (hrPresent == DXGI_ERROR_INVALID_CALL && sub.utiliseDoNotWait) {
+        const std::uint64_t presStartTick = PerfClock();
+        hrPresent = sub.swapChain->Present(0, presentFlags);
+        if (hrPresent == DXGI_ERROR_INVALID_CALL && sub.useDoNotWait) {
             disableDoNotWait = true;
-            hrPresent = sub.swapChain->Present(0, sub.drapeauxBase);
+            hrPresent = sub.swapChain->Present(0, sub.baseFlags);
         }
-        presentTicks = PerfHorloge() - tPres0;
+        presentTicks = PerfClock() - presStartTick;
     } __finally {
         sub.swapChain->Release();
         if (d.generation.load(std::memory_order_acquire) == expectedGen) {
-            if (disableDoNotWait) d.autoriseDoNotWait = false;
+            if (disableDoNotWait) d.allowDoNotWait = false;
             if (hrPresent == DXGI_STATUS_OCCLUDED || hrPresent == DXGI_ERROR_WAS_STILL_DRAWING) {
-                PerfEnregistreSkipD3D12();
+                RecordD3D12SkipPerf();
             } else if (SUCCEEDED(hrPresent)) {
-                d.imagesPresentees.fetch_add(1, std::memory_order_release);
-                PerfEnregistreRenderThreadD3D12(sub.renderTicks, presentTicks);
+                d.presentedImageCount.fetch_add(1, std::memory_order_release);
+                RecordD3D12RenderThreadPerf(sub.renderTicks, presentTicks);
             } else {
-                LogErreurD3D11(s, "present", hrPresent);
-                d.enEchec.store(true, std::memory_order_release);
+                LogD3D11Error(s, "present", hrPresent);
+                d.failedFlag.store(true, std::memory_order_release);
             }
         }
         d.presentEnCours.store(false, std::memory_order_release);
     }
 }
 
-void PresenteImageD3D11(int s, unsigned expectedGen) {
-    if (!EstSessionSecondaire(s)) return;
-    const auto renderStart = PerfHorloge();
-    if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D11[s])) {
-        PerfEnregistreSkipD3D12();
+void PresentD3D11Image(int s, unsigned expectedGen) {
+    if (!IsSecondarySession(s)) return;
+    const auto renderStart = PerfClock();
+    if (!TryAcquireSRWLockExclusive(&d3d11PresenterLocks[s])) {
+        RecordD3D12SkipPerf();
         return;
     }
     D3D11PresentSubmission submission{};
     __try {
         submission = PresentImageD3D11Locked(s, expectedGen, renderStart);
     } __finally {
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
+        ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
     }
     // DXGI Present may send messages to the HWND thread; never hold the presenter lock across it.
     if (submission.swapChain) {
@@ -636,101 +636,101 @@ void PresenteImageD3D11(int s, unsigned expectedGen) {
 void __stdcall CallbackPresentationD3D11(int eventId) {
     const int s = eventId & 0xF;
     const unsigned gen = static_cast<unsigned>(eventId) >> 4;
-    if (!EstSessionSecondaire(s) || gen == 0) return;
+    if (!IsSecondarySession(s) || gen == 0) return;
     __try {
-        PresenteImageD3D11(s, gen);
+        PresentD3D11Image(s, gen);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        if (presentateursD3D11[s].generation.load(std::memory_order_acquire) == gen) {
-            presentateursD3D11[s].enEchec.store(true, std::memory_order_release);
+        if (d3d11Presenters[s].generation.load(std::memory_order_acquire) == gen) {
+            d3d11Presenters[s].failedFlag.store(true, std::memory_order_release);
         }
     }
 }
 
 } // namespace
 
-void RedimensionnePresentateurD3D11(int s, std::uint32_t width, std::uint32_t height) {
-    if (!EstSessionSecondaire(s) || width == 0 || height == 0) return;
-    presentateursD3D11[s].tailleCible.Store(width, height);
+void ResizeD3D11Presenter(int s, std::uint32_t width, std::uint32_t height) {
+    if (!IsSecondarySession(s) || width == 0 || height == 0) return;
+    d3d11Presenters[s].targetExtent.Store(width, height);
 }
 
-bool EstPresentateurD3D11Actif(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    return presentateursD3D11[s].actif.load(std::memory_order_acquire)
-        && !presentateursD3D11[s].enEchec.load(std::memory_order_acquire);
+bool IsD3D11PresenterActive(int s) {
+    if (!IsSecondarySession(s)) return false;
+    return d3d11Presenters[s].isActiveFlag.load(std::memory_order_acquire)
+        && !d3d11Presenters[s].failedFlag.load(std::memory_order_acquire);
 }
 
-D3D11PresentationStatus EtatPresentationD3D11(int s) {
-    if (!EstSessionSecondaire(s)) return {};
-    const auto& d = presentateursD3D11[s];
-    const bool actif = d.actif.load(std::memory_order_acquire);
-    const bool echec = d.enEchec.load(std::memory_order_acquire);
-    return {actif && !echec, actif && echec, d.imagesPresentees.load(std::memory_order_acquire)};
+D3D11PresentationStatus GetD3D11PresentationStatus(int s) {
+    if (!IsSecondarySession(s)) return {};
+    const auto& d = d3d11Presenters[s];
+    const bool isActiveFlag = d.isActiveFlag.load(std::memory_order_acquire);
+    const bool failure = d.failedFlag.load(std::memory_order_acquire);
+    return {isActiveFlag && !failure, isActiveFlag && failure, d.presentedImageCount.load(std::memory_order_acquire)};
 }
 
-void FermePresentateurD3D11(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    HWND aDetruire = nullptr;
-    AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    LibereRessourcesD3D11SousVerrou(presentateursD3D11[s], &aDetruire);
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+void CloseD3D11Presenter(int s) {
+    if (!IsSecondarySession(s)) return;
+    HWND toDestroy = nullptr;
+    AcquireSRWLockExclusive(&d3d11PresenterLocks[s]);
+    ReleaseD3D11ResourcesLocked(d3d11Presenters[s], &toDestroy);
+    ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+    if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
 }
 
-bool DiffereDestructionFenetreD3D11(int s, HWND window) {
-    if (!EstSessionSecondaire(s) || !window) return false;
-    AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    auto& d = presentateursD3D11[s];
-    const bool enAttente = d.releasePending.load(std::memory_order_acquire);
-    if (enAttente) {
-        d.fenetreDifferee = window;
+bool DeferD3D11WindowDestruction(int s, HWND window) {
+    if (!IsSecondarySession(s) || !window) return false;
+    AcquireSRWLockExclusive(&d3d11PresenterLocks[s]);
+    auto& d = d3d11Presenters[s];
+    const bool pendingFlag = d.releasePending.load(std::memory_order_acquire);
+    if (pendingFlag) {
+        d.deferredWindow = window;
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    return enAttente;
+    ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+    return pendingFlag;
 }
 
 void ReleaseCompletedD3D11Presenters() {
-    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-        auto& pending = presentateursD3D11[s].releasePending;
+    for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+        auto& pending = d3d11Presenters[s].releasePending;
         if (!pending.load(std::memory_order_acquire)) continue;
-        if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D11[s])) continue;
-        HWND aDetruire = nullptr;
+        if (!TryAcquireSRWLockExclusive(&d3d11PresenterLocks[s])) continue;
+        HWND toDestroy = nullptr;
         if (pending.load(std::memory_order_relaxed)) {
-            LibereRessourcesD3D11SousVerrou(presentateursD3D11[s], &aDetruire);
+            ReleaseD3D11ResourcesLocked(d3d11Presenters[s], &toDestroy);
         }
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-        if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+        ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+        if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
     }
 }
 
-bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int largeurSrc, int hauteurSrc,
-                                 const char** raisonEchec) {
-    auto echec = [&](const char* raison) {
-        if (raisonEchec) *raisonEchec = raison;
+bool InitializeD3D11Presenter(int s, HWND wnd, void* textureUnity, int srcWidth, int srcHeight,
+                                 const char** failReason) {
+    auto failure = [&](const char* reasonStr) {
+        if (failReason) *failReason = reasonStr;
         return false;
     };
-    if (!EstSessionSecondaire(s) || !fenetre || !textureUnity || vueApi.typeAppareilGraphique(nullptr) != DIRECT3D11) {
-        return echec("d3d11_device_incompatible");
+    if (!IsSecondarySession(s) || !wnd || !textureUnity || viewApi.graphicsDeviceType(nullptr) != DIRECT3D11) {
+        return failure("d3d11_device_incompatible");
     }
-    if (!ResoutIcallsD3D11()) {
-        return echec("d3d11_icall_missing");
+    if (!ResolveD3D11Icalls()) {
+        return failure("d3d11_icall_missing");
     }
-    ID3D11Texture2D* ressource = PointeurTextureNatifD3D11(textureUnity);
-    if (!ressource) {
-        return echec("d3d11_resource_missing");
+    ID3D11Texture2D* resourceObj = GetD3D11NativeTexturePtr(textureUnity);
+    if (!resourceObj) {
+        return failure("d3d11_resource_missing");
     }
 
     ID3D11Device* dev = nullptr;
-    ressource->GetDevice(&dev);
+    resourceObj->GetDevice(&dev);
     if (!dev) {
-        ressource->Release();
-        return echec("d3d11_device_missing");
+        resourceObj->Release();
+        return failure("d3d11_device_missing");
     }
     ID3D11DeviceContext* ctx = nullptr;
     dev->GetImmediateContext(&ctx);
     if (!ctx) {
         dev->Release();
-        ressource->Release();
-        return echec("d3d11_context_missing");
+        resourceObj->Release();
+        return failure("d3d11_context_missing");
     }
 
     IDXGIDevice* dxgiDevice = nullptr;
@@ -739,40 +739,40 @@ bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int la
     if (FAILED(dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice))) || !dxgiDevice
         || FAILED(dxgiDevice->GetAdapter(&adapter)) || !adapter
         || FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&factory2))) || !factory2) {
-        RelacheCom(factory2);
-        RelacheCom(adapter);
-        RelacheCom(dxgiDevice);
+        ReleaseComPtr(factory2);
+        ReleaseComPtr(adapter);
+        ReleaseComPtr(dxgiDevice);
         ctx->Release();
         dev->Release();
-        ressource->Release();
-        return echec("d3d11_dxgi_factory_missing");
+        resourceObj->Release();
+        return failure("d3d11_dxgi_factory_missing");
     }
-    RelacheCom(adapter);
-    RelacheCom(dxgiDevice);
+    ReleaseComPtr(adapter);
+    ReleaseComPtr(dxgiDevice);
 
-    AcquireSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    auto& d = presentateursD3D11[s];
-    HWND aDetruire = nullptr;
-    if (!LibereRessourcesD3D11SousVerrou(d, &aDetruire)) {
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-        RelacheCom(factory2);
+    AcquireSRWLockExclusive(&d3d11PresenterLocks[s]);
+    auto& d = d3d11Presenters[s];
+    HWND toDestroy = nullptr;
+    if (!ReleaseD3D11ResourcesLocked(d, &toDestroy)) {
+        ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+        ReleaseComPtr(factory2);
         ctx->Release();
         dev->Release();
-        ressource->Release();
-        return echec("d3d11_closing");
+        resourceObj->Release();
+        return failure("d3d11_closing");
     }
     d.device = dev;
     d.context = ctx;
 
     RECT client{};
-    GetClientRect(fenetre, &client);
-    const UINT largeurSwap = client.right > 0 ? static_cast<UINT>(client.right) : static_cast<UINT>(largeurSrc);
-    const UINT hauteurSwap = client.bottom > 0 ? static_cast<UINT>(client.bottom) : static_cast<UINT>(hauteurSrc);
-    d.largeurSwap = largeurSwap;
-    d.hauteurSwap = hauteurSwap;
-    d.tailleCible.Store(largeurSwap, hauteurSwap);
-    d.largeurSource = static_cast<UINT>(largeurSrc);
-    d.hauteurSource = static_cast<UINT>(hauteurSrc);
+    GetClientRect(wnd, &client);
+    const UINT swapWidth = client.right > 0 ? static_cast<UINT>(client.right) : static_cast<UINT>(srcWidth);
+    const UINT swapHeight = client.bottom > 0 ? static_cast<UINT>(client.bottom) : static_cast<UINT>(srcHeight);
+    d.swapWidth = swapWidth;
+    d.swapHeight = swapHeight;
+    d.targetExtent.Store(swapWidth, swapHeight);
+    d.sourceWidth = static_cast<UINT>(srcWidth);
+    d.sourceHeight = static_cast<UINT>(srcHeight);
 
     bool ok = false;
     do {
@@ -780,61 +780,61 @@ bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int la
         if (SUCCEEDED(factory2->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void**>(&factory5))) && factory5) {
             BOOL tearing = FALSE;
             if (SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing)))) {
-                d.autoriseTearing = tearing != FALSE;
+                d.allowTearing = tearing != FALSE;
             }
             factory5->Release();
         }
-        const UINT drapeauxBase = d.autoriseTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-        d.nbBuffers = NB_BUFFERS_D3D11_FLIP;
-        d.drapeauxSwapChain = drapeauxBase | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        const UINT baseFlags = d.allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        d.bufferCount = NB_BUFFERS_D3D11_FLIP;
+        d.swapChainFlags = baseFlags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
         DXGI_SWAP_CHAIN_DESC1 descSwap{};
-        descSwap.Width = largeurSwap;
-        descSwap.Height = hauteurSwap;
+        descSwap.Width = swapWidth;
+        descSwap.Height = swapHeight;
         descSwap.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         descSwap.SampleDesc = {1, 0};
         descSwap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        descSwap.BufferCount = d.nbBuffers;
+        descSwap.BufferCount = d.bufferCount;
         descSwap.Scaling = DXGI_SCALING_STRETCH;
         descSwap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         descSwap.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        descSwap.Flags = d.drapeauxSwapChain;
-        HRESULT hrSwap = factory2->CreateSwapChainForHwnd(d.device, fenetre, &descSwap, nullptr, nullptr, &d.swapChain);
+        descSwap.Flags = d.swapChainFlags;
+        HRESULT hrSwap = factory2->CreateSwapChainForHwnd(d.device, wnd, &descSwap, nullptr, nullptr, &d.swapChain);
         if (FAILED(hrSwap) || !d.swapChain) {
-            d.drapeauxSwapChain = drapeauxBase;
-            descSwap.Flags = d.drapeauxSwapChain;
-            hrSwap = factory2->CreateSwapChainForHwnd(d.device, fenetre, &descSwap, nullptr, nullptr, &d.swapChain);
+            d.swapChainFlags = baseFlags;
+            descSwap.Flags = d.swapChainFlags;
+            hrSwap = factory2->CreateSwapChainForHwnd(d.device, wnd, &descSwap, nullptr, nullptr, &d.swapChain);
         }
-        if ((FAILED(hrSwap) || !d.swapChain) && d.autoriseTearing) {
-            d.autoriseTearing = false;
-            d.drapeauxSwapChain = 0;
+        if ((FAILED(hrSwap) || !d.swapChain) && d.allowTearing) {
+            d.allowTearing = false;
+            d.swapChainFlags = 0;
             descSwap.Flags = 0;
-            hrSwap = factory2->CreateSwapChainForHwnd(d.device, fenetre, &descSwap, nullptr, nullptr, &d.swapChain);
+            hrSwap = factory2->CreateSwapChainForHwnd(d.device, wnd, &descSwap, nullptr, nullptr, &d.swapChain);
         }
         if (FAILED(hrSwap) || !d.swapChain) {
             // Fallback for drivers that reject flip-model swap chains.
-            d.autoriseTearing = false;
-            d.drapeauxSwapChain = 0;
-            d.nbBuffers = NB_BUFFERS_D3D11_LEGACY;
-            descSwap.BufferCount = d.nbBuffers;
+            d.allowTearing = false;
+            d.swapChainFlags = 0;
+            d.bufferCount = NB_BUFFERS_D3D11_LEGACY;
+            descSwap.BufferCount = d.bufferCount;
             descSwap.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
             descSwap.Flags = 0;
-            hrSwap = factory2->CreateSwapChainForHwnd(d.device, fenetre, &descSwap, nullptr, nullptr, &d.swapChain);
+            hrSwap = factory2->CreateSwapChainForHwnd(d.device, wnd, &descSwap, nullptr, nullptr, &d.swapChain);
         }
         if (FAILED(hrSwap) || !d.swapChain) break;
 
-        factory2->MakeWindowAssociation(fenetre, DXGI_MWA_NO_ALT_ENTER);
-        if ((d.drapeauxSwapChain & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0) {
+        factory2->MakeWindowAssociation(wnd, DXGI_MWA_NO_ALT_ENTER);
+        if ((d.swapChainFlags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0) {
             IDXGISwapChain2* swap2 = nullptr;
             if (SUCCEEDED(d.swapChain->QueryInterface(__uuidof(IDXGISwapChain2), reinterpret_cast<void**>(&swap2))) && swap2) {
                 swap2->SetMaximumFrameLatency(2);
-                d.objetLatence = swap2->GetFrameLatencyWaitableObject();
+                d.latencyWaitable = swap2->GetFrameLatencyWaitableObject();
                 swap2->Release();
             }
         }
-        d.autoriseDoNotWait = true;
+        d.allowDoNotWait = true;
 
-        if (!CreeRtvBackBufferD3D11(d)) break;
+        if (!CreateD3D11BackBufferRtv(d)) break;
         if (FAILED(d.device->CreateVertexShader(VS_DXBC, sizeof(VS_DXBC), nullptr, &d.vertexShader)) || !d.vertexShader) break;
         if (FAILED(d.device->CreatePixelShader(PS_DXBC, sizeof(PS_DXBC), nullptr, &d.pixelShader)) || !d.pixelShader) break;
 
@@ -863,43 +863,43 @@ bool InitialisePresentateurD3D11(int s, HWND fenetre, void* textureUnity, int la
         dssDesc.StencilEnable = FALSE;
         if (FAILED(d.device->CreateDepthStencilState(&dssDesc, &d.depthStencilState)) || !d.depthStencilState) break;
 
-        if (ID3D11Texture2D* prev = d.ressourceSource.exchange(ressource, std::memory_order_acq_rel)) {
+        if (ID3D11Texture2D* prev = d.sourceResource.exchange(resourceObj, std::memory_order_acq_rel)) {
             prev->Release();
         }
-        ressource = nullptr;
-        d.enEchec.store(false, std::memory_order_release);
-        d.actif.store(true, std::memory_order_release);
+        resourceObj = nullptr;
+        d.failedFlag.store(false, std::memory_order_release);
+        d.isActiveFlag.store(true, std::memory_order_release);
         ok = true;
     } while (false);
 
-    const bool tearingActif = ok && d.autoriseTearing;
+    const bool tearingEnabled = ok && d.allowTearing;
     if (!ok) {
-        LibereRessourcesD3D11SousVerrou(d);
+        ReleaseD3D11ResourcesLocked(d);
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D11[s]);
-    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
-    if (ressource) ressource->Release();
-    RelacheCom(factory2);
+    ReleaseSRWLockExclusive(&d3d11PresenterLocks[s]);
+    if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
+    if (resourceObj) resourceObj->Release();
+    ReleaseComPtr(factory2);
 
     if (ok) {
         char msg[96]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=presenter_ready session=%c backend=d3d11 tearing=%d",
-                    LettreSession(s), tearingActif ? 1 : 0);
+                    SessionLetter(s), tearingEnabled ? 1 : 0);
         Log(msg);
-    } else if (raisonEchec) {
-        *raisonEchec = "d3d11_pipeline_rejected";
+    } else if (failReason) {
+        *failReason = "d3d11_pipeline_rejected";
     }
     return ok;
 }
 
-bool ProgrammePresentationD3D11(int s, void* textureUnity) {
-    if (!EstPresentateurD3D11Actif(s) || !vueApi.evenementPluginGlIcall) return false;
-    auto* texture = PointeurTextureNatifD3D11(textureUnity);
+bool ScheduleD3D11Presentation(int s, void* textureUnity) {
+    if (!IsD3D11PresenterActive(s) || !viewApi.glPluginEventIcall) return false;
+    auto* texture = GetD3D11NativeTexturePtr(textureUnity);
     if (!texture) return false;
     unsigned gen = 0;
-    if (!AssigneRessourceSourceD3D11(s, texture, gen)) return false;
+    if (!AssignD3D11SourceResource(s, texture, gen)) return false;
     const int eventId = static_cast<int>((gen << 4) | static_cast<unsigned>(s));
-    vueApi.evenementPluginGlIcall(reinterpret_cast<void*>(&CallbackPresentationD3D11), eventId);
+    viewApi.glPluginEventIcall(reinterpret_cast<void*>(&CallbackPresentationD3D11), eventId);
     return true;
 }
 

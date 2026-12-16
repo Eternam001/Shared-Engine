@@ -14,11 +14,11 @@ const void* FindReadbackRequest(void* klass) {
         return nullptr;
     }
     void* cursor = nullptr;
-    while (const void* method = vueApi.methods(klass, &cursor)) {
-        if (std::strcmp(vueApi.methodName(method), "Request") != 0 || vueApi.paramCount(method) != 4) {
+    while (const void* method = viewApi.methods(klass, &cursor)) {
+        if (std::strcmp(viewApi.methodName(method), "Request") != 0 || viewApi.paramCount(method) != 4) {
             continue;
         }
-        void* enumClass = vueApi.classFromType(vueApi.parameter(method, 2));
+        void* enumClass = viewApi.classFromType(viewApi.parameter(method, 2));
         if (enumClass && std::strcmp(api.classGetName(enumClass), "TextureFormat") == 0) {
             return method;
         }
@@ -26,114 +26,114 @@ const void* FindReadbackRequest(void* klass) {
     return nullptr;
 }
 
-void* CibleGcSecurisee(void* handle) {
-    return (handle && vueApi.targetBrut) ? vueApi.targetBrut(handle) : nullptr;
+void* SafeGcTarget(void* handle) {
+    return (handle && viewApi.rawTarget) ? viewApi.rawTarget(handle) : nullptr;
 }
 
 } // namespace
 
-bool BindVueApi(HMODULE game) {
-    if (!Resolve(game, "il2cpp_class_get_method_from_name", vueApi.method)
-        || !Resolve(game, "il2cpp_class_get_methods", vueApi.methods)
-        || !Resolve(game, "il2cpp_method_get_name", vueApi.methodName)
-        || !Resolve(game, "il2cpp_method_get_param_count", vueApi.paramCount)
-        || !Resolve(game, "il2cpp_method_get_param", vueApi.parameter)
-        || !Resolve(game, "il2cpp_class_from_type", vueApi.classFromType)
-        || !Resolve(game, "il2cpp_gchandle_new", vueApi.keep)
-        || !Resolve(game, "il2cpp_gchandle_new_weakref", vueApi.keepWeak)
-        || !Resolve(game, "il2cpp_gchandle_get_target", vueApi.targetBrut)
-        || !Resolve(game, "il2cpp_gchandle_free", vueApi.release)) {
+bool BindViewApi(HMODULE game) {
+    if (!Resolve(game, "il2cpp_class_get_method_from_name", viewApi.method)
+        || !Resolve(game, "il2cpp_class_get_methods", viewApi.methods)
+        || !Resolve(game, "il2cpp_method_get_name", viewApi.methodName)
+        || !Resolve(game, "il2cpp_method_get_param_count", viewApi.paramCount)
+        || !Resolve(game, "il2cpp_method_get_param", viewApi.parameter)
+        || !Resolve(game, "il2cpp_class_from_type", viewApi.classFromType)
+        || !Resolve(game, "il2cpp_gchandle_new", viewApi.keep)
+        || !Resolve(game, "il2cpp_gchandle_new_weakref", viewApi.keepWeak)
+        || !Resolve(game, "il2cpp_gchandle_get_target", viewApi.rawTarget)
+        || !Resolve(game, "il2cpp_gchandle_free", viewApi.release)) {
         return false;
     }
     // In 3.7.14.18, il2cpp_gchandle_get_target(0) dereferences address 0x20.
-    vueApi.target = &CibleGcSecurisee;
-    vueApi.cameraClass = FindClass("UnityEngine", "Camera");
-    vueApi.panelClass = FindClass("UnityEngine.UIElements", "PanelSettings");
-    vueApi.classeTextureRendu = FindClass("UnityEngine", "RenderTexture");
+    viewApi.target = &SafeGcTarget;
+    viewApi.cameraClass = FindClass("UnityEngine", "Camera");
+    viewApi.panelClass = FindClass("UnityEngine.UIElements", "PanelSettings");
+    viewApi.renderTextureClass = FindClass("UnityEngine", "RenderTexture");
     void* unityObject = FindClass("UnityEngine", "Object");
     void* texture = FindClass("UnityEngine", "Texture");
-    void* comportement = FindClass("UnityEngine", "Behaviour");
-    void* renduPanneaux = FindClass("UnityEngine.UIElements", "UIElementsRuntimeUtility");
+    void* behaviour = FindClass("UnityEngine", "Behaviour");
+    void* panelRenderCount = FindClass("UnityEngine.UIElements", "UIElementsRuntimeUtility");
     void* asyncReadback = FindClass("UnityEngine.Rendering", "AsyncGPUReadback");
     void* readback = FindClass("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
-    Resolve(game, "il2cpp_resolve_icall", vueApi.resolveIcall);
+    Resolve(game, "il2cpp_resolve_icall", viewApi.resolveIcall);
     // The 3.8 client strips AsyncGPUReadback.Request(Texture, ...). Native D3D12 can run without it.
-    BindMethod(FindReadbackRequest(asyncReadback), vueApi.request);
-    vueApi.effaceProfondeur = nullptr;
-    if (vueApi.panelClass) {
-        BindMethod(vueApi.panelClass, "get_clearDepthStencil", 0, vueApi.effaceProfondeur);
+    BindMethod(FindReadbackRequest(asyncReadback), viewApi.request);
+    viewApi.clearDepth = nullptr;
+    if (viewApi.panelClass) {
+        BindMethod(viewApi.panelClass, "get_clearDepthStencil", 0, viewApi.clearDepth);
     }
     if (void* dotween = FindClass("DG.Tweening", "DOTween")) {
-        BindMethod(dotween, "SetTweensCapacity", 2, vueApi.fixeCapaciteDotween);
+        BindMethod(dotween, "SetTweensCapacity", 2, viewApi.setDotweenCapacity);
     }
     if (void* app = FindClass("UnityEngine", "Application")) {
-        BindMethod(app, "SetStackTraceLogType", 2, vueApi.fixeStackTraceLog);
+        BindMethod(app, "SetStackTraceLogType", 2, viewApi.setStackTraceLogType);
     }
     if (void* qualitySettings = FindClass("UnityEngine", "QualitySettings")) {
-        BindMethod(qualitySettings, "get_streamingMipmapsActive", 0, vueApi.litStreamingMipmapsActif);
-        BindMethod(qualitySettings, "set_streamingMipmapsActive", 1, vueApi.fixeStreamingMipmapsActif);
-        BindMethod(qualitySettings, "get_streamingMipmapsMemoryBudget", 0, vueApi.litStreamingMipmapsBudget);
-        BindMethod(qualitySettings, "set_streamingMipmapsMemoryBudget", 1, vueApi.fixeStreamingMipmapsBudget);
-        BindMethod(qualitySettings, "get_streamingMipmapsMaxLevelReduction", 0, vueApi.litStreamingMipmapsReductionMax);
-        BindMethod(qualitySettings, "set_streamingMipmapsMaxLevelReduction", 1, vueApi.fixeStreamingMipmapsReductionMax);
+        BindMethod(qualitySettings, "get_streamingMipmapsActive", 0, viewApi.getMipmapStreamingActive);
+        BindMethod(qualitySettings, "set_streamingMipmapsActive", 1, viewApi.setMipmapStreamingActive);
+        BindMethod(qualitySettings, "get_streamingMipmapsMemoryBudget", 0, viewApi.getMipmapStreamingBudget);
+        BindMethod(qualitySettings, "set_streamingMipmapsMemoryBudget", 1, viewApi.setMipmapStreamingBudget);
+        BindMethod(qualitySettings, "get_streamingMipmapsMaxLevelReduction", 0, viewApi.getMipmapStreamingMaxReduction);
+        BindMethod(qualitySettings, "set_streamingMipmapsMaxLevelReduction", 1, viewApi.setMipmapStreamingMaxReduction);
     }
-    return BindMethod(unityObject, "op_Implicit", 1, vueApi.isAlive)
-        && BindMethod(vueApi.cameraClass, "get_targetTexture", 0, vueApi.cameraTexture)
-        && BindMethod(vueApi.panelClass, "get_targetTexture", 0, vueApi.panelTexture)
-        && BindMethod(texture, "get_width", 0, vueApi.width)
-        && BindMethod(texture, "get_height", 0, vueApi.height)
-        && BindMethod(FindClass("UnityEngine", "SystemInfo"), "get_graphicsDeviceType", 0, vueApi.typeAppareilGraphique)
-        && BindMethod(FindClass("UnityEngine", "Screen"), "get_fullScreenMode", 0, vueApi.modeEcran)
-        && BindMethod(FindClass("UnityEngine", "Application"), "get_targetFrameRate", 0, vueApi.cadenceCible)
-        && BindMethod(FindClass("UnityEngine", "Application"), "set_targetFrameRate", 1, vueApi.fixeCadenceCible)
-        && BindMethod(FindClass("UnityEngine", "Application"), "set_backgroundLoadingPriority", 1, vueApi.fixePrioriteChargement)
-        && BindMethod(FindClass("UnityEngine", "QualitySettings"), "get_vSyncCount", 0, vueApi.vsyncActuel)
-        && BindMethod(FindClass("UnityEngine", "QualitySettings"), "set_asyncUploadTimeSlice", 1, vueApi.fixeTrancheUpload)
-        && BindMethod(vueApi.cameraClass, "get_pixelWidth", 0, vueApi.largeurCamera)
-        && BindMethod(vueApi.cameraClass, "get_pixelHeight", 0, vueApi.hauteurCamera)
-        && BindMethod(vueApi.cameraClass, "set_targetTexture", 1, vueApi.cibleCamera)
-        && BindMethod(vueApi.panelClass, "set_targetTexture", 1, vueApi.ciblePanneau)
-        && BindMethod(vueApi.panelClass, "get_clearColor", 0, vueApi.effaceFond)
-        && BindMethod(vueApi.panelClass, "set_clearColor", 1, vueApi.regleEffacement)
-        && BindMethod(vueApi.panelClass, "set_clearDepthStencil", 1, vueApi.regleEffacementProfondeur)
-        && BindMethod(comportement, "get_enabled", 0, vueApi.cameraActive)
-        && BindMethod(comportement, "set_enabled", 1, vueApi.activeCamera)
-        && BindMethod(renduPanneaux, "RenderPanel", 2, vueApi.rendPanneau)
-        && BindMethod(vueApi.classeTextureRendu, ".ctor", 3, vueApi.construitTexture)
-        && BindMethod(vueApi.classeTextureRendu, "Create", 0, vueApi.creeTexture)
-        && BindMethod(unityObject, "Destroy", 1, vueApi.detruitObjet)
-        && BindMethod(readback, "WaitForCompletion", 0, vueApi.attendLecture)
-        && BindMethod(readback, "get_done", 0, vueApi.done)
-        && BindMethod(readback, "get_hasError", 0, vueApi.hasError)
-        && BindMethod(readback, "get_layerCount", 0, vueApi.layers)
-        && BindMethod(readback, "get_layerDataSize", 0, vueApi.layerBytes)
-        && BindMethod(readback, "GetDataRaw", 1, vueApi.pixels);
+    return BindMethod(unityObject, "op_Implicit", 1, viewApi.isAlive)
+        && BindMethod(viewApi.cameraClass, "get_targetTexture", 0, viewApi.cameraTexture)
+        && BindMethod(viewApi.panelClass, "get_targetTexture", 0, viewApi.panelTexture)
+        && BindMethod(texture, "get_width", 0, viewApi.width)
+        && BindMethod(texture, "get_height", 0, viewApi.height)
+        && BindMethod(FindClass("UnityEngine", "SystemInfo"), "get_graphicsDeviceType", 0, viewApi.graphicsDeviceType)
+        && BindMethod(FindClass("UnityEngine", "Screen"), "get_fullScreenMode", 0, viewApi.screenMode)
+        && BindMethod(FindClass("UnityEngine", "Application"), "get_targetFrameRate", 0, viewApi.targetFrameRate)
+        && BindMethod(FindClass("UnityEngine", "Application"), "set_targetFrameRate", 1, viewApi.setTargetFrameRate)
+        && BindMethod(FindClass("UnityEngine", "Application"), "set_backgroundLoadingPriority", 1, viewApi.setBackgroundLoadingPriority)
+        && BindMethod(FindClass("UnityEngine", "QualitySettings"), "get_vSyncCount", 0, viewApi.currentVsync)
+        && BindMethod(FindClass("UnityEngine", "QualitySettings"), "set_asyncUploadTimeSlice", 1, viewApi.setAsyncUploadTimeSlice)
+        && BindMethod(viewApi.cameraClass, "get_pixelWidth", 0, viewApi.cameraWidth)
+        && BindMethod(viewApi.cameraClass, "get_pixelHeight", 0, viewApi.cameraHeight)
+        && BindMethod(viewApi.cameraClass, "set_targetTexture", 1, viewApi.setCameraTarget)
+        && BindMethod(viewApi.panelClass, "set_targetTexture", 1, viewApi.setPanelTarget)
+        && BindMethod(viewApi.panelClass, "get_clearColor", 0, viewApi.setClearColor)
+        && BindMethod(viewApi.panelClass, "set_clearColor", 1, viewApi.setClearFlags)
+        && BindMethod(viewApi.panelClass, "set_clearDepthStencil", 1, viewApi.setDepthClear)
+        && BindMethod(behaviour, "get_enabled", 0, viewApi.activeCameraGetter)
+        && BindMethod(behaviour, "set_enabled", 1, viewApi.activeCamera)
+        && BindMethod(panelRenderCount, "RenderPanel", 2, viewApi.renderPanel)
+        && BindMethod(viewApi.renderTextureClass, ".ctor", 3, viewApi.constructTexture)
+        && BindMethod(viewApi.renderTextureClass, "Create", 0, viewApi.createTexture)
+        && BindMethod(unityObject, "Destroy", 1, viewApi.destroyObject)
+        && BindMethod(readback, "WaitForCompletion", 0, viewApi.waitForReadback)
+        && BindMethod(readback, "get_done", 0, viewApi.done)
+        && BindMethod(readback, "get_hasError", 0, viewApi.hasError)
+        && BindMethod(readback, "get_layerCount", 0, viewApi.layers)
+        && BindMethod(readback, "get_layerDataSize", 0, viewApi.layerBytes)
+        && BindMethod(readback, "GetDataRaw", 1, viewApi.pixels);
 }
 
-bool LieApiInstancesVues(HMODULE jeu) {
-    size_t (*offsetChamp)(void*) = nullptr;
-    if (!Resolve(jeu, "il2cpp_field_get_offset", offsetChamp)) return false;
-    void* parametres = FindClass("UnityEngine.ResourceManagement.ResourceProviders", "InstantiationParameters");
-    void* champParent = parametres ? api.classGetFieldFromName(parametres, "m_Parent") : nullptr;
-    apiInstancesVues.classeTransform = FindClass("UnityEngine", "Transform");
-    void* canvas = apiAmorcage.classeCanvas;
-    return champParent && offsetChamp(champParent) == offsetof(ParametresInstance, parent) + 16
-        && apiInstancesVues.classeTransform
-        && BindMethod(apiAmorcage.classeObjet, "get_transform", 0, apiInstancesVues.transformObjet)
-        && BindMethod(canvas, "get_isRootCanvas", 0, apiInstancesVues.estCanvasRacine)
-        && BindMethod(canvas, "get_renderMode", 0, apiInstancesVues.modeCanvas)
-        && BindMethod(canvas, "get_worldCamera", 0, apiInstancesVues.cameraCanvas)
-        && BindMethod(canvas, "get_planeDistance", 0, apiInstancesVues.distanceCanvas)
-        && BindMethod(canvas, "set_planeDistance", 1, apiInstancesVues.fixeDistanceCanvas)
-        && BindMethod(vueApi.cameraClass, "get_nearClipPlane", 0, apiInstancesVues.planProche)
-        && BindMethod(vueApi.cameraClass, "get_farClipPlane", 0, apiInstancesVues.planLointain);
+bool BindViewInstancesApi(HMODULE gameModule) {
+    size_t (*fieldOffset)(void*) = nullptr;
+    if (!Resolve(gameModule, "il2cpp_field_get_offset", fieldOffset)) return false;
+    void* parameters = FindClass("UnityEngine.ResourceManagement.ResourceProviders", "InstantiationParameters");
+    void* parentField = parameters ? api.classGetFieldFromName(parameters, "m_Parent") : nullptr;
+    viewInstancesApi.transformClass = FindClass("UnityEngine", "Transform");
+    void* canvas = bootstrapApi.canvasClass;
+    return parentField && fieldOffset(parentField) == offsetof(InstanceParameters, parent) + 16
+        && viewInstancesApi.transformClass
+        && BindMethod(bootstrapApi.objectClass, "get_transform", 0, viewInstancesApi.objectTransform)
+        && BindMethod(canvas, "get_isRootCanvas", 0, viewInstancesApi.isRootCanvas)
+        && BindMethod(canvas, "get_renderMode", 0, viewInstancesApi.canvasRenderMode)
+        && BindMethod(canvas, "get_worldCamera", 0, viewInstancesApi.canvasCamera)
+        && BindMethod(canvas, "get_planeDistance", 0, viewInstancesApi.canvasDistance)
+        && BindMethod(canvas, "set_planeDistance", 1, viewInstancesApi.setCanvasDistance)
+        && BindMethod(viewApi.cameraClass, "get_nearClipPlane", 0, viewInstancesApi.nearClipPlane)
+        && BindMethod(viewApi.cameraClass, "get_farClipPlane", 0, viewInstancesApi.farClipPlane);
 }
 
-bool LieApiCompositionVue(HMODULE jeu) {
-    auto& composition = apiCompositionVue;
-    return Resolve(jeu, "il2cpp_array_new", composition.alloueTableau)
-        && Resolve(jeu, "il2cpp_gc_wbarrier_set_field", composition.ecritElement)
-        && BindMethod(apiInstancesVues.classeTransform, "SetParent", 2, composition.parent);
+bool BindViewCompositionApi(HMODULE gameModule) {
+    auto& composition = viewCompositionApi;
+    return Resolve(gameModule, "il2cpp_array_new", composition.allocArray)
+        && Resolve(gameModule, "il2cpp_gc_wbarrier_set_field", composition.writeArrayElement)
+        && BindMethod(viewInstancesApi.transformClass, "SetParent", 2, composition.parent);
 }
 
 #endif // DOFUS_SHARED_ENGINE

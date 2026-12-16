@@ -8,42 +8,42 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void AppelSondeExceptionUnity(void* receveur, void* exception, void* contexte, const void* original, const void* methode) {
-    if (MondeSecondaireActif() && exception && GetCurrentThreadId() == mainThread) {
-        void* classe = api.objectGetClass(exception);
-        const char* nomClasse = classe ? api.classGetName(classe) : "inconnue";
-        const char etiquetteSession = EstSessionValide(sessionVisuelle) ? LettreSession(sessionVisuelle) : '?';
-        const int focusS = SessionFenetrePremierPlan();
-        const char etiquetteFocus = EstSessionValide(focusS) ? LettreSession(focusS) : 'A';
-        struct CleSonde { void* classe; char session; };
-        static std::array<CleSonde, 32> dejaVues{};
-        static size_t nombreVues = 0;
-        bool dejaVue = false;
-        for (size_t i = 0; i < nombreVues; ++i) {
-            if (dejaVues[i].classe == classe && dejaVues[i].session == etiquetteSession) {
-                dejaVue = true;
+void HandleUnityExceptionProbe(void* receiver, void* exception, void* context, const void* original, const void* methodInfo) {
+    if (IsSecondaryWorldActive() && exception && GetCurrentThreadId() == mainThread) {
+        void* clsPtr = api.objectGetClass(exception);
+        const char* clsName = clsPtr ? api.classGetName(clsPtr) : "inconnue";
+        const char sessionTag = IsValidSession(visualSession) ? SessionLetter(visualSession) : '?';
+        const int focusS = ForegroundWindowSession();
+        const char focusTag = IsValidSession(focusS) ? SessionLetter(focusS) : 'A';
+        struct ProbeKey { void* clsPtr; char session; };
+        static std::array<ProbeKey, 32> seenSet{};
+        static size_t viewCount = 0;
+        bool alreadySeen = false;
+        for (size_t i = 0; i < viewCount; ++i) {
+            if (seenSet[i].clsPtr == clsPtr && seenSet[i].session == sessionTag) {
+                alreadySeen = true;
                 break;
             }
         }
-        if (!dejaVue && nombreVues < dejaVues.size()) {
-            dejaVues[nombreVues++] = {classe, etiquetteSession};
+        if (!alreadySeen && viewCount < seenSet.size()) {
+            seenSet[viewCount++] = {clsPtr, sessionTag};
             char message[192]{};
             _snprintf_s(message, sizeof(message), _TRUNCATE,
                         "exception_probe=%s session=%c focus=%c",
-                        nomClasse ? nomClasse : "unknown", etiquetteSession, etiquetteFocus);
+                        clsName ? clsName : "unknown", sessionTag, focusTag);
             Log(message);
         }
     }
-    reinterpret_cast<void (*)(void*, void*, void*, const void*)>(original)(receveur, exception, contexte, methode);
+    reinterpret_cast<void (*)(void*, void*, void*, const void*)>(original)(receiver, exception, context, methodInfo);
 }
 
 
-void SignaleAppelHorsContexte(const char* etiquette, bool& dejaJournalise) {
-    if (!dejaJournalise && MondeSecondaireActif() && FenetreSecondaireAuPremierPlan()
-        && sessionVisuelle == SESSION_INDETERMINEE && GetCurrentThreadId() == mainThread) {
-        dejaJournalise = true;
+void ReportOutOfContextCall(const char* tag, bool& alreadyLogged) {
+    if (!alreadyLogged && IsSecondaryWorldActive() && BringSecondaryWindowToFront()
+        && visualSession == UNKNOWN_SESSION && GetCurrentThreadId() == mainThread) {
+        alreadyLogged = true;
         char message[128]{};
-        _snprintf_s(message, sizeof(message), _TRUNCATE, "out_of_context_probe=%s", etiquette);
+        _snprintf_s(message, sizeof(message), _TRUNCATE, "out_of_context_probe=%s", tag);
         LogVerbose(message);
     }
 }

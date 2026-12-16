@@ -46,34 +46,34 @@ struct ApiPoolAnimator2D {
     void* (*threadAttach)(void*);
     void (*threadDetach)(void*);
 
-    void* classeGestionnaire;
-    void* champThread;
-    void* champCts;
-    void* champFile;
-    void* champSpinLock;
+    void* managerClass;
+    void* threadField;
+    void* ctsField;
+    void* queueField;
+    void* spinLockField;
     size_t offsetSpinLock;
 
-    void* champQueueArray;
-    void* champQueueHead;
-    void* champQueueSize;
-    void* champQueueVersion;
-    std::uint32_t enteteTableau;
+    void* queueArrayField;
+    void* queueHeadField;
+    void* queueSizeField;
+    void* queueVersionField;
+    std::uint32_t arrayHeaderBytes;
 
-    bool (*threadVivant)(void*, const void*);
-    bool (*ctsAnnule)(void*, const void*);
+    bool (*threadAlive)(void*, const void*);
+    bool (*ctsCancelled)(void*, const void*);
     void (*spinLockEnter)(void*, bool*, const void*);
     void (*spinLockExit)(void*, bool, const void*);
-    void (*calculeBuffer)(void*, std::int32_t, void*, const void*);
+    void (*computeBuffer)(void*, std::int32_t, void*, const void*);
 };
 
-struct ApiPacingAnimator2D {
+struct Animator2DPacingApi {
     const char* (*fieldGetName)(const void*);
     bool (*classIsSubclassOf)(void*, void*, bool);
     float (*timeGetTime)(const void*);
 
-    void* classeAnimator2D;
-    void* classeAnimator2DRenderer;
-    void* champListeAnimators;
+    void* animator2DClass;
+    void* animator2DRendererClass;
+    void* animatorsListField;
 
     size_t offListItems;
     size_t offListSize;
@@ -100,30 +100,30 @@ struct ApiPacingAnimator2D {
     size_t offAnimSuspended;
 };
 
-struct WorkerElastiqueAnimator {
+struct ElasticAnimatorWorker {
     unsigned index;
-    int seuilSommeil;
+    int sleepThreshold;
     HANDLE thread;
     HANDLE eventWake;
-    HANDLE eventArret;
+    HANDLE stopEvent;
     void* ctsInitial;
-    std::atomic<bool> actif{false};
+    std::atomic<bool> isActiveFlag{false};
 };
 
 ApiPoolAnimator2D apiPoolAnimator{};
-ApiPacingAnimator2D apiPacingAnimator{};
-bool apiPoolAnimatorPrete = false;
-bool apiPacingAnimatorPrete = false;
-bool pacingJournalise = false;
-void* dernierCtsAnimator = nullptr;
-std::uint64_t dernierControleDemarrageMs = 0;
-unsigned nbWorkersElastiques = 0;
-bool arretWorkersEnCours = false;
-bool arretWorkersRetardeJournalise = false;
-HANDLE eventArretWorkers = nullptr;
-std::array<WorkerElastiqueAnimator, MaxOverrideAnimatorWorkers> workersElastiques{};
+Animator2DPacingApi apiPacingAnimator{};
+bool animatorPoolApiReady = false;
+bool animatorPacingApiReady = false;
+bool loggedPacing = false;
+void* lastAnimatorCts = nullptr;
+std::uint64_t lastStartCheckMs = 0;
+unsigned elasticWorkerCount = 0;
+bool stoppingWorkers = false;
+bool loggedDelayedWorkerStop = false;
+HANDLE workersStopEvent = nullptr;
+std::array<ElasticAnimatorWorker, MaxOverrideAnimatorWorkers> elasticWorkers{};
 
-bool PacingAnimatorDesactiveParEnv() {
+bool IsAnimatorPacingDisabledByEnv() {
     char buf[16]{};
     const DWORD n = GetEnvironmentVariableA("SHARED_ANIMATOR2D_PACING", buf, sizeof(buf));
     return n == 1 && buf[0] == '0';
@@ -141,17 +141,17 @@ void WriteFieldRaw(void* obj, size_t offset, T value) noexcept {
     std::memcpy(static_cast<std::uint8_t*>(obj) + offset, &value, sizeof(T));
 }
 
-bool EstClasseListeGenerique(void* klass) {
+bool IsGenericListClass(void* klass) {
     if (!klass) return false;
     const char* name = api.classGetName(klass);
     return name && std::strncmp(name, "List`1", 6) == 0;
 }
 
-bool EstBackingField(const char* name) {
+bool IsBackingField(const char* name) {
     return name && std::strstr(name, "k__BackingField") != nullptr;
 }
 
-std::optional<unsigned> LitSurchargeWorkersAnimator() {
+std::optional<unsigned> ReadAnimatorWorkerOverride() {
     char buf[32]{};
     const DWORD n = GetEnvironmentVariableA("SHARED_ANIMATOR2D_WORKERS", buf, sizeof(buf));
     if (n == 0 || n >= sizeof(buf)) return std::nullopt;
@@ -161,53 +161,53 @@ std::optional<unsigned> LitSurchargeWorkersAnimator() {
     return static_cast<unsigned>(val);
 }
 
-unsigned NombreCoeursLogiques() {
+unsigned LogicalCoreCount() {
     SYSTEM_INFO info{};
     GetSystemInfo(&info);
     return info.dwNumberOfProcessors > 0 ? static_cast<unsigned>(info.dwNumberOfProcessors) : 1u;
 }
 
-bool EstClasseQueueGenerique(void* klass) {
+bool IsGenericQueueClass(void* klass) {
     if (!klass) return false;
     const char* name = api.classGetName(klass);
     return name && std::strncmp(name, "Queue`1", 7) == 0;
 }
 
-void NommeThreadCourant(unsigned indexUnBase) {
+void NameCurrentThread(unsigned indexUnBase) {
     using FnSetThreadDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
     if (!k32) return;
     FnSetThreadDescription setDesc = nullptr;
     if (!Resolve(k32, "SetThreadDescription", setDesc) || !setDesc) return;
-    wchar_t nom[48]{};
-    _snwprintf_s(nom, sizeof(nom) / sizeof(nom[0]), _TRUNCATE, L"SharedAnimator2D Worker %u", indexUnBase);
-    setDesc(GetCurrentThread(), nom);
+    wchar_t nameStr[48]{};
+    _snwprintf_s(nameStr, sizeof(nameStr) / sizeof(nameStr[0]), _TRUNCATE, L"SharedAnimator2D Worker %u", indexUnBase);
+    setDesc(GetCurrentThread(), nameStr);
 }
 
-std::int32_t LitTailleFileBuffer(void* queue) {
-    if (!queue || !apiPoolAnimator.champQueueSize) return 0;
+std::int32_t ReadBufferQueueSize(void* queue) {
+    if (!queue || !apiPoolAnimator.queueSizeField) return 0;
     std::int32_t size = 0;
-    api.fieldGetValue(queue, apiPoolAnimator.champQueueSize, &size);
+    api.fieldGetValue(queue, apiPoolAnimator.queueSizeField, &size);
     return size;
 }
 
-bool DepileBufferSousSpinLock(void* queue, void* spinLockPtr, int seuilSommeil, BufferRequestIl2Cpp& outReq) {
+bool PopBufferUnderSpinLock(void* queue, void* spinLockPtr, int sleepThreshold, BufferRequestIl2Cpp& outReq) {
     outReq = {};
     bool lockTaken = false;
     bool hasItem = false;
     __try {
         apiPoolAnimator.spinLockEnter(spinLockPtr, &lockTaken, nullptr);
         std::int32_t size = 0;
-        api.fieldGetValue(queue, apiPoolAnimator.champQueueSize, &size);
-        if (size > seuilSommeil) {
+        api.fieldGetValue(queue, apiPoolAnimator.queueSizeField, &size);
+        if (size > sleepThreshold) {
             void* arr = nullptr;
-            api.fieldGetValue(queue, apiPoolAnimator.champQueueArray, &arr);
+            api.fieldGetValue(queue, apiPoolAnimator.queueArrayField, &arr);
             std::int32_t head = 0;
-            api.fieldGetValue(queue, apiPoolAnimator.champQueueHead, &head);
+            api.fieldGetValue(queue, apiPoolAnimator.queueHeadField, &head);
             const std::uint32_t cap = arr ? apiPoolAnimator.arrayLength(arr) : 0;
             if (arr && cap > 0 && head >= 0 && static_cast<std::uint32_t>(head) < cap) {
                 auto* elem = reinterpret_cast<BufferRequestIl2Cpp*>(
-                    static_cast<std::uint8_t*>(arr) + apiPoolAnimator.enteteTableau
+                    static_cast<std::uint8_t*>(arr) + apiPoolAnimator.arrayHeaderBytes
                     + static_cast<std::size_t>(head) * sizeof(BufferRequestIl2Cpp));
                 outReq = *elem;
                 *elem = {};
@@ -215,11 +215,11 @@ bool DepileBufferSousSpinLock(void* queue, void* spinLockPtr, int seuilSommeil, 
                 if (static_cast<std::uint32_t>(nextHead) >= cap) nextHead = 0;
                 --size;
                 std::int32_t version = 0;
-                api.fieldGetValue(queue, apiPoolAnimator.champQueueVersion, &version);
+                api.fieldGetValue(queue, apiPoolAnimator.queueVersionField, &version);
                 ++version;
-                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.champQueueHead, &nextHead);
-                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.champQueueSize, &size);
-                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.champQueueVersion, &version);
+                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.queueHeadField, &nextHead);
+                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.queueSizeField, &size);
+                apiPoolAnimator.fieldSetValue(queue, apiPoolAnimator.queueVersionField, &version);
                 hasItem = true;
             }
         }
@@ -231,87 +231,87 @@ bool DepileBufferSousSpinLock(void* queue, void* spinLockPtr, int seuilSommeil, 
     return hasItem;
 }
 
-void ExecuteBufferSecurise(const BufferRequestIl2Cpp& req) {
+void ExecuteBufferSafe(const BufferRequestIl2Cpp& req) {
     if (!req.target) return;
     __try {
-        apiPoolAnimator.calculeBuffer(req.target, req.id, req.animation, nullptr);
+        apiPoolAnimator.computeBuffer(req.target, req.id, req.animation, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
-bool CtsActif(void* ctsAttendu) {
-    if (!ctsAttendu || !apiPoolAnimator.champCts) return false;
-    void* ctsCourant = nullptr;
-    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champCts, &ctsCourant);
-    if (!ctsCourant || ctsCourant != ctsAttendu) return false;
-    return !apiPoolAnimator.ctsAnnule(ctsCourant, nullptr);
+bool IsCtsActive(void* expectedCts) {
+    if (!expectedCts || !apiPoolAnimator.ctsField) return false;
+    void* currentCts = nullptr;
+    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.ctsField, &currentCts);
+    if (!currentCts || currentCts != expectedCts) return false;
+    return !apiPoolAnimator.ctsCancelled(currentCts, nullptr);
 }
 
-DWORD WINAPI BoucleWorkerElastiqueAnimator(LPVOID param) {
-    auto* worker = static_cast<WorkerElastiqueAnimator*>(param);
-    NommeThreadCourant(worker->index + 1u);
+DWORD WINAPI ElasticAnimatorWorkerLoop(LPVOID param) {
+    auto* worker = static_cast<ElasticAnimatorWorker*>(param);
+    NameCurrentThread(worker->index + 1u);
     void* domain = api.domainGet();
     if (!domain) return 0;
     void* il2cppThread = apiPoolAnimator.threadAttach(domain);
     if (!il2cppThread) return 0;
 
     void* const ctsInitial = worker->ctsInitial;
-    HANDLE const eventArret = worker->eventArret;
-    HANDLE waits[2]{eventArret, worker->eventWake};
+    HANDLE const stopEvent = worker->stopEvent;
+    HANDLE waits[2]{stopEvent, worker->eventWake};
     for (;;) {
         const DWORD r = WaitForMultipleObjects(2, waits, FALSE, 2000);
         if (r == WAIT_OBJECT_0 || r == WAIT_FAILED) break;
-        if (!CtsActif(ctsInitial)) break;
+        if (!IsCtsActive(ctsInitial)) break;
         if (r == WAIT_TIMEOUT) continue;
 
-        worker->actif.store(true, std::memory_order_release);
+        worker->isActiveFlag.store(true, std::memory_order_release);
         for (;;) {
-            if (WaitForSingleObject(eventArret, 0) == WAIT_OBJECT_0) break;
-            if (!CtsActif(ctsInitial)) break;
+            if (WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) break;
+            if (!IsCtsActive(ctsInitial)) break;
             void* queue = nullptr;
-            apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champFile, &queue);
+            apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.queueField, &queue);
             if (!queue) break;
-            if (LitTailleFileBuffer(queue) <= worker->seuilSommeil) break;
+            if (ReadBufferQueueSize(queue) <= worker->sleepThreshold) break;
             auto* staticData = static_cast<std::uint8_t*>(
-                apiPoolAnimator.classGetStaticFieldData(apiPoolAnimator.classeGestionnaire));
+                apiPoolAnimator.classGetStaticFieldData(apiPoolAnimator.managerClass));
             if (!staticData) break;
             void* spinLockPtr = staticData + apiPoolAnimator.offsetSpinLock;
 
             BufferRequestIl2Cpp req{};
-            if (!DepileBufferSousSpinLock(queue, spinLockPtr, worker->seuilSommeil, req)) break;
-            ExecuteBufferSecurise(req);
+            if (!PopBufferUnderSpinLock(queue, spinLockPtr, worker->sleepThreshold, req)) break;
+            ExecuteBufferSafe(req);
             req = {};
         }
-        worker->actif.store(false, std::memory_order_release);
+        worker->isActiveFlag.store(false, std::memory_order_release);
     }
 
-    worker->actif.store(false, std::memory_order_release);
+    worker->isActiveFlag.store(false, std::memory_order_release);
     apiPoolAnimator.threadDetach(il2cppThread);
     return 0;
 }
 
-bool ArreteWorkersElastiques(DWORD timeoutTotalMs = 2000) {
-    if (nbWorkersElastiques == 0 && !eventArretWorkers) {
-        arretWorkersEnCours = false;
-        arretWorkersRetardeJournalise = false;
+bool StopElasticWorkers(DWORD timeoutTotalMs = 2000) {
+    if (elasticWorkerCount == 0 && !workersStopEvent) {
+        stoppingWorkers = false;
+        loggedDelayedWorkerStop = false;
         return true;
     }
-    arretWorkersEnCours = true;
-    if (eventArretWorkers) SetEvent(eventArretWorkers);
+    stoppingWorkers = true;
+    if (workersStopEvent) SetEvent(workersStopEvent);
 
-    const ULONGLONG debutMs = timeoutTotalMs > 0 ? GetTickCount64() : 0;
-    unsigned vivants = 0;
-    for (unsigned i = 0; i < nbWorkersElastiques; ++i) {
-        auto& w = workersElastiques[i];
+    const ULONGLONG startMs = timeoutTotalMs > 0 ? GetTickCount64() : 0;
+    unsigned liveCount = 0;
+    for (unsigned i = 0; i < elasticWorkerCount; ++i) {
+        auto& w = elasticWorkers[i];
         if (w.thread) {
-            DWORD attente = 0;
+            DWORD waitMs = 0;
             if (timeoutTotalMs > 0) {
-                const ULONGLONG ecoule = GetTickCount64() - debutMs;
-                attente = ecoule < timeoutTotalMs ? static_cast<DWORD>(timeoutTotalMs - ecoule) : 0;
+                const ULONGLONG elapsedUs = GetTickCount64() - startMs;
+                waitMs = elapsedUs < timeoutTotalMs ? static_cast<DWORD>(timeoutTotalMs - elapsedUs) : 0;
             }
-            if (WaitForSingleObject(w.thread, attente) != WAIT_OBJECT_0) {
+            if (WaitForSingleObject(w.thread, waitMs) != WAIT_OBJECT_0) {
                 // Keep thread, wake event and stop event alive until this worker exits.
-                ++vivants;
+                ++liveCount;
                 continue;
             }
             CloseHandle(w.thread);
@@ -321,142 +321,142 @@ bool ArreteWorkersElastiques(DWORD timeoutTotalMs = 2000) {
             CloseHandle(w.eventWake);
             w.eventWake = nullptr;
         }
-        w.eventArret = nullptr;
+        w.stopEvent = nullptr;
         w.ctsInitial = nullptr;
-        w.actif.store(false, std::memory_order_release);
+        w.isActiveFlag.store(false, std::memory_order_release);
     }
-    if (vivants > 0) {
-        if (!arretWorkersRetardeJournalise) {
-            arretWorkersRetardeJournalise = true;
+    if (liveCount > 0) {
+        if (!loggedDelayedWorkerStop) {
+            loggedDelayedWorkerStop = true;
             Log("animator2d_pool=shutdown_pending");
         }
         return false;
     }
-    if (eventArretWorkers) {
-        CloseHandle(eventArretWorkers);
-        eventArretWorkers = nullptr;
+    if (workersStopEvent) {
+        CloseHandle(workersStopEvent);
+        workersStopEvent = nullptr;
     }
-    nbWorkersElastiques = 0;
-    arretWorkersEnCours = false;
-    arretWorkersRetardeJournalise = false;
+    elasticWorkerCount = 0;
+    stoppingWorkers = false;
+    loggedDelayedWorkerStop = false;
     return true;
 }
 
-bool DemarreWorkersElastiques(void* cts, unsigned maxExtra, unsigned coeurs, DWORD timeoutArretMs = 2000) {
-    if (!ArreteWorkersElastiques(timeoutArretMs)) {
+bool StartElasticWorkers(void* cts, unsigned maxExtra, unsigned coreCount, DWORD stopTimeoutMs = 2000) {
+    if (!StopElasticWorkers(stopTimeoutMs)) {
         return false;
     }
-    dernierCtsAnimator = cts;
+    lastAnimatorCts = cts;
     if (maxExtra == 0) return true;
 
-    eventArretWorkers = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!eventArretWorkers) return false;
+    workersStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!workersStopEvent) return false;
 
-    unsigned demarres = 0;
+    unsigned startedCount = 0;
     for (unsigned i = 0; i < maxExtra; ++i) {
-        auto& w = workersElastiques[i];
+        auto& w = elasticWorkers[i];
         w.index = i;
-        w.seuilSommeil = AnimatorWorkerSleepThreshold(i);
-        w.eventArret = eventArretWorkers;
+        w.sleepThreshold = AnimatorWorkerSleepThreshold(i);
+        w.stopEvent = workersStopEvent;
         w.ctsInitial = cts;
-        w.actif.store(false, std::memory_order_release);
+        w.isActiveFlag.store(false, std::memory_order_release);
         w.eventWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!w.eventWake) {
-            w.eventArret = nullptr;
+            w.stopEvent = nullptr;
             w.ctsInitial = nullptr;
             break;
         }
-        w.thread = CreateThread(nullptr, 0, &BoucleWorkerElastiqueAnimator, &w, 0, nullptr);
+        w.thread = CreateThread(nullptr, 0, &ElasticAnimatorWorkerLoop, &w, 0, nullptr);
         if (!w.thread) {
             CloseHandle(w.eventWake);
             w.eventWake = nullptr;
-            w.eventArret = nullptr;
+            w.stopEvent = nullptr;
             w.ctsInitial = nullptr;
             break;
         }
-        ++demarres;
+        ++startedCount;
     }
-    nbWorkersElastiques = demarres;
-    if (demarres == 0) {
-        ArreteWorkersElastiques(0);
+    elasticWorkerCount = startedCount;
+    if (startedCount == 0) {
+        StopElasticWorkers(0);
         return false;
     }
     char msg[128]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                 "animator2d_pool=active max_extra=%u total_max=%u cores=%u",
-                demarres, demarres + 1u, coeurs);
+                startedCount, startedCount + 1u, coreCount);
     Log(msg);
     return true;
 }
 
-const void* TrouveMethodeComputeBuffer(void* classeAnimator, void* classeInt32, void* classeAnimData) {
-    if (!classeAnimator || !classeInt32 || !classeAnimData) return nullptr;
-    const void* trouve = nullptr;
+const void* FindComputeBufferMethod(void* animatorClass, void* int32Class, void* animDataClass) {
+    if (!animatorClass || !int32Class || !animDataClass) return nullptr;
+    const void* foundObj = nullptr;
     void* iter = nullptr;
-    while (const void* m = vueApi.methods(classeAnimator, &iter)) {
-        if (vueApi.paramCount(m) != 2) continue;
-        if (vueApi.classFromType(vueApi.parameter(m, 0)) == classeInt32
-            && vueApi.classFromType(vueApi.parameter(m, 1)) == classeAnimData) {
-            if (trouve) return nullptr; // Reject ambiguous structural matches.
-            trouve = m;
+    while (const void* m = viewApi.methods(animatorClass, &iter)) {
+        if (viewApi.paramCount(m) != 2) continue;
+        if (viewApi.classFromType(viewApi.parameter(m, 0)) == int32Class
+            && viewApi.classFromType(viewApi.parameter(m, 1)) == animDataClass) {
+            if (foundObj) return nullptr; // Reject ambiguous structural matches.
+            foundObj = m;
         }
     }
-    return trouve;
+    return foundObj;
 }
 
-bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnimator, void* classeInt32) {
+bool BindAnimator2DPacing(HMODULE gameModule, void* managerClass, void* animatorClass, void* int32Class) {
     apiPacingAnimator = {};
-    apiPacingAnimatorPrete = false;
-    pacingJournalise = false;
+    animatorPacingApiReady = false;
+    loggedPacing = false;
 
-    if (PacingAnimatorDesactiveParEnv()) {
+    if (IsAnimatorPacingDisabledByEnv()) {
         Log("animator2d_pacing=disabled");
         return false;
     }
 
-    if (!Resolve(jeu, "il2cpp_field_get_name", apiPacingAnimator.fieldGetName)
-        || !Resolve(jeu, "il2cpp_class_is_subclass_of", apiPacingAnimator.classIsSubclassOf)) {
+    if (!Resolve(gameModule, "il2cpp_field_get_name", apiPacingAnimator.fieldGetName)
+        || !Resolve(gameModule, "il2cpp_class_is_subclass_of", apiPacingAnimator.classIsSubclassOf)) {
         return false;
     }
 
-    void* classeTime = FindClass("UnityEngine", "Time");
-    void* classeDef = FindClass("Ankama.Animations", "AnimatedObjectDefinition");
-    void* classeAnimation = FindClass("Ankama.Animations", "Animation");
-    void* classeRenderer = FindClass("Ankama.Animations.Rendering", "Animator2DRenderer");
-    void* classeIRenderer = FindClass("Ankama.Animations.Rendering", "IAnimator2DRenderer");
-    void* classeBoolean = FindClass("System", "Boolean");
-    void* classeSingle = FindClass("System", "Single");
-    void* classeUInt16 = FindClass("System", "UInt16");
-    if (!classeTime || !classeDef || !classeAnimation || !classeRenderer || !classeIRenderer
-        || !classeBoolean || !classeSingle || !classeUInt16) {
+    void* timeClass = FindClass("UnityEngine", "Time");
+    void* defClass = FindClass("Ankama.Animations", "AnimatedObjectDefinition");
+    void* animationClass = FindClass("Ankama.Animations", "Animation");
+    void* rendererClass = FindClass("Ankama.Animations.Rendering", "Animator2DRenderer");
+    void* iRendererClass = FindClass("Ankama.Animations.Rendering", "IAnimator2DRenderer");
+    void* booleanClass = FindClass("System", "Boolean");
+    void* singleClass = FindClass("System", "Single");
+    void* uint16Class = FindClass("System", "UInt16");
+    if (!timeClass || !defClass || !animationClass || !rendererClass || !iRendererClass
+        || !booleanClass || !singleClass || !uint16Class) {
         return false;
     }
-    if (!BindMethod(classeTime, "get_time", 0, apiPacingAnimator.timeGetTime)) {
+    if (!BindMethod(timeClass, "get_time", 0, apiPacingAnimator.timeGetTime)) {
         return false;
     }
 
     // Bind non-obfuscated fields on AnimatedObjectDefinition, Animation, Animator2DRenderer.
-    void* fDefFrameRate = api.classGetFieldFromName(classeDef, "defaultFrameRate");
-    void* fAnimInstance = api.classGetFieldFromName(classeAnimation, "instance");
-    void* fAnimDef = api.classGetFieldFromName(classeAnimator, "definition");
-    void* fBufState = api.classGetFieldFromName(classeRenderer, "m_bufferState");
-    void* fStoredFrame = api.classGetFieldFromName(classeRenderer, "m_storedFrameIndex");
+    void* fDefFrameRate = api.classGetFieldFromName(defClass, "defaultFrameRate");
+    void* fAnimInstance = api.classGetFieldFromName(animationClass, "instance");
+    void* fAnimDef = api.classGetFieldFromName(animatorClass, "definition");
+    void* fBufState = api.classGetFieldFromName(rendererClass, "m_bufferState");
+    void* fStoredFrame = api.classGetFieldFromName(rendererClass, "m_storedFrameIndex");
     if (!fDefFrameRate || !fAnimInstance || !fAnimDef || !fBufState || !fStoredFrame) {
         return false;
     }
 
     // First UInt16 instance field on Animation.instance holds the animation frame count.
-    void* classeInstance = vueApi.classFromType(apiPoolAnimator.fieldGetType(fAnimInstance));
-    if (!classeInstance) return false;
+    void* instanceClass = viewApi.classFromType(apiPoolAnimator.fieldGetType(fAnimInstance));
+    if (!instanceClass) return false;
     bool hasFrameCount = false;
     size_t offFrameCount = 0;
     {
         void* iter = nullptr;
-        while (void* field = apiPoolAnimator.classGetFields(classeInstance, &iter)) {
+        while (void* field = apiPoolAnimator.classGetFields(instanceClass, &iter)) {
             const int flags = apiPoolAnimator.fieldGetFlags(field);
             if ((flags & IL2CPP_FIELD_ATTR_STATIC) != 0) continue;
-            void* fclass = vueApi.classFromType(apiPoolAnimator.fieldGetType(field));
-            if (fclass != classeUInt16) continue;
+            void* fclass = viewApi.classFromType(apiPoolAnimator.fieldGetType(field));
+            if (fclass != uint16Class) continue;
             const size_t off = apiPoolAnimator.fieldGetOffset(field);
             if (!hasFrameCount || off < offFrameCount) {
                 offFrameCount = off;
@@ -467,29 +467,29 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     if (!hasFrameCount) return false;
 
     // Locate the master active-animator List<Animator2D> on the manager (the lower-offset of the two static lists).
-    void* champListeMaitre = nullptr;
-    void* classeListeMaitre = nullptr;
-    size_t offListeMaitre = 0;
-    unsigned nbListes = 0;
+    void* masterListField = nullptr;
+    void* masterListClass = nullptr;
+    size_t masterListOffset = 0;
+    unsigned listCount = 0;
     {
         void* iter = nullptr;
-        while (void* field = apiPoolAnimator.classGetFields(classeGestionnaire, &iter)) {
+        while (void* field = apiPoolAnimator.classGetFields(managerClass, &iter)) {
             const int flags = apiPoolAnimator.fieldGetFlags(field);
             if ((flags & IL2CPP_FIELD_ATTR_STATIC) == 0 || (flags & IL2CPP_FIELD_ATTR_LITERAL) != 0) continue;
-            void* fclass = vueApi.classFromType(apiPoolAnimator.fieldGetType(field));
-            if (!EstClasseListeGenerique(fclass)) continue;
+            void* fclass = viewApi.classFromType(apiPoolAnimator.fieldGetType(field));
+            if (!IsGenericListClass(fclass)) continue;
             const size_t off = apiPoolAnimator.fieldGetOffset(field);
-            ++nbListes;
-            if (!champListeMaitre || off < offListeMaitre) {
-                champListeMaitre = field;
-                classeListeMaitre = fclass;
-                offListeMaitre = off;
+            ++listCount;
+            if (!masterListField || off < masterListOffset) {
+                masterListField = field;
+                masterListClass = fclass;
+                masterListOffset = off;
             }
         }
     }
-    if (nbListes != 2 || !champListeMaitre || !classeListeMaitre) return false;
-    void* fListItems = api.classGetFieldFromName(classeListeMaitre, "_items");
-    void* fListSize = api.classGetFieldFromName(classeListeMaitre, "_size");
+    if (listCount != 2 || !masterListField || !masterListClass) return false;
+    void* fListItems = api.classGetFieldFromName(masterListClass, "_items");
+    void* fListSize = api.classGetFieldFromName(masterListClass, "_size");
     if (!fListItems || !fListSize) return false;
 
     // Structurally identify the Animator2D runtime state fields (reject ambiguous matches).
@@ -501,11 +501,11 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     std::vector<FieldInfo> fields;
     {
         void* iter = nullptr;
-        while (void* field = apiPoolAnimator.classGetFields(classeAnimator, &iter)) {
+        while (void* field = apiPoolAnimator.classGetFields(animatorClass, &iter)) {
             const int flags = apiPoolAnimator.fieldGetFlags(field);
             if ((flags & IL2CPP_FIELD_ATTR_STATIC) != 0) continue;
             const void* ftype = apiPoolAnimator.fieldGetType(field);
-            void* fclass = ftype ? vueApi.classFromType(ftype) : nullptr;
+            void* fclass = ftype ? viewApi.classFromType(ftype) : nullptr;
             const char* fname = apiPacingAnimator.fieldGetName(field);
             fields.push_back({apiPoolAnimator.fieldGetOffset(field), fname ? fname : "", fclass});
         }
@@ -516,7 +516,7 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     size_t offRenderer = 0;
     unsigned nRenderer = 0;
     for (const auto& f : fields) {
-        if (f.klass == classeIRenderer) {
+        if (f.klass == iRendererClass) {
             offRenderer = f.offset;
             ++nRenderer;
         }
@@ -528,7 +528,7 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     for (size_t i = 0; i + 5 <= fields.size(); ++i) {
         bool ok = true;
         for (size_t k = 0; k < 5; ++k) {
-            if (fields[i + k].klass != classeBoolean || fields[i + k].offset != fields[i].offset + k) {
+            if (fields[i + k].klass != booleanClass || fields[i + k].offset != fields[i].offset + k) {
                 ok = false;
                 break;
             }
@@ -546,10 +546,10 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     size_t offPendingAnim = 0;
     unsigned nAnimPair = 0;
     for (size_t i = 2; i + 2 < fields.size(); ++i) {
-        if (fields[i].klass == classeAnimation
-            && fields[i + 1].klass == classeSingle
-            && fields[i + 2].klass == classeAnimation
-            && fields[i - 2].klass == classeInt32) {
+        if (fields[i].klass == animationClass
+            && fields[i + 1].klass == singleClass
+            && fields[i + 2].klass == animationClass
+            && fields[i - 2].klass == int32Class) {
             offCurrentFrame = fields[i - 2].offset;
             offCurrentAnim = fields[i].offset;
             offLastFrameTime = fields[i + 1].offset;
@@ -564,15 +564,15 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     for (size_t i = 0; i + 5 < fields.size(); ++i) {
         bool ok = true;
         for (size_t k = 0; k < 4; ++k) {
-            if (fields[i + k].klass != classeBoolean
+            if (fields[i + k].klass != booleanClass
                 || fields[i + k].offset != fields[i].offset + k
-                || !EstBackingField(fields[i + k].name)) {
+                || !IsBackingField(fields[i + k].name)) {
                 ok = false;
                 break;
             }
         }
-        if (ok && fields[i + 4].klass == classeSingle
-            && fields[i + 5].klass == classeSingle
+        if (ok && fields[i + 4].klass == singleClass
+            && fields[i + 5].klass == singleClass
             && std::strcmp(fields[i + 5].name, "filtersQuality") == 0) {
             offBool4 = fields[i].offset;
             ++nBool4;
@@ -580,9 +580,9 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     }
     if (nBool4 != 1) return false;
 
-    apiPacingAnimator.classeAnimator2D = classeAnimator;
-    apiPacingAnimator.classeAnimator2DRenderer = classeRenderer;
-    apiPacingAnimator.champListeAnimators = champListeMaitre;
+    apiPacingAnimator.animator2DClass = animatorClass;
+    apiPacingAnimator.animator2DRendererClass = rendererClass;
+    apiPacingAnimator.animatorsListField = masterListField;
     apiPacingAnimator.offListItems = apiPoolAnimator.fieldGetOffset(fListItems);
     apiPacingAnimator.offListSize = apiPoolAnimator.fieldGetOffset(fListSize);
     apiPacingAnimator.offDefFrameRate = apiPoolAnimator.fieldGetOffset(fDefFrameRate);
@@ -603,84 +603,84 @@ bool LiePacingAnimator2D(HMODULE jeu, void* classeGestionnaire, void* classeAnim
     apiPacingAnimator.offAnimFreezeAtZero = offBool4 + 1;
     apiPacingAnimator.offAnimActive = offBool4 + 2;
     apiPacingAnimator.offAnimSuspended = offBool4 + 3;
-    apiPacingAnimatorPrete = true;
+    animatorPacingApiReady = true;
     return true;
 }
 
 } // namespace
 
-bool LieApiPoolAnimator2D(void* jeuBrut) {
-    auto jeu = static_cast<HMODULE>(jeuBrut);
+bool BindAnimator2DPoolApi(void* rawGame) {
+    auto gameModule = static_cast<HMODULE>(rawGame);
     apiPoolAnimator = {};
     apiPacingAnimator = {};
-    apiPoolAnimatorPrete = false;
-    apiPacingAnimatorPrete = false;
-    pacingJournalise = false;
-    dernierCtsAnimator = nullptr;
-    dernierControleDemarrageMs = 0;
+    animatorPoolApiReady = false;
+    animatorPacingApiReady = false;
+    loggedPacing = false;
+    lastAnimatorCts = nullptr;
+    lastStartCheckMs = 0;
 
-    if (!jeu || !vueApi.classFromType || !vueApi.methods || !vueApi.methodName
-        || !vueApi.paramCount || !vueApi.parameter) {
+    if (!gameModule || !viewApi.classFromType || !viewApi.methods || !viewApi.methodName
+        || !viewApi.paramCount || !viewApi.parameter) {
         return false;
     }
-    if (!Resolve(jeu, "il2cpp_image_get_name", apiPoolAnimator.imageGetName)
-        || !Resolve(jeu, "il2cpp_image_get_class_count", apiPoolAnimator.imageGetClassCount)
-        || !Resolve(jeu, "il2cpp_image_get_class", apiPoolAnimator.imageGetClass)
-        || !Resolve(jeu, "il2cpp_class_get_fields", apiPoolAnimator.classGetFields)
-        || !Resolve(jeu, "il2cpp_field_get_flags", apiPoolAnimator.fieldGetFlags)
-        || !Resolve(jeu, "il2cpp_field_get_type", apiPoolAnimator.fieldGetType)
-        || !Resolve(jeu, "il2cpp_field_get_offset", apiPoolAnimator.fieldGetOffset)
-        || !Resolve(jeu, "il2cpp_field_static_get_value", apiPoolAnimator.fieldStaticGetValue)
-        || !Resolve(jeu, "il2cpp_field_set_value", apiPoolAnimator.fieldSetValue)
-        || !Resolve(jeu, "il2cpp_class_get_static_field_data", apiPoolAnimator.classGetStaticFieldData)
-        || !Resolve(jeu, "il2cpp_class_is_valuetype", apiPoolAnimator.classIsValueType)
-        || !Resolve(jeu, "il2cpp_class_value_size", apiPoolAnimator.classValueSize)
-        || !Resolve(jeu, "il2cpp_array_length", apiPoolAnimator.arrayLength)
-        || !Resolve(jeu, "il2cpp_array_object_header_size", apiPoolAnimator.arrayHeaderSize)
-        || !Resolve(jeu, "il2cpp_thread_attach", apiPoolAnimator.threadAttach)
-        || !Resolve(jeu, "il2cpp_thread_detach", apiPoolAnimator.threadDetach)) {
+    if (!Resolve(gameModule, "il2cpp_image_get_name", apiPoolAnimator.imageGetName)
+        || !Resolve(gameModule, "il2cpp_image_get_class_count", apiPoolAnimator.imageGetClassCount)
+        || !Resolve(gameModule, "il2cpp_image_get_class", apiPoolAnimator.imageGetClass)
+        || !Resolve(gameModule, "il2cpp_class_get_fields", apiPoolAnimator.classGetFields)
+        || !Resolve(gameModule, "il2cpp_field_get_flags", apiPoolAnimator.fieldGetFlags)
+        || !Resolve(gameModule, "il2cpp_field_get_type", apiPoolAnimator.fieldGetType)
+        || !Resolve(gameModule, "il2cpp_field_get_offset", apiPoolAnimator.fieldGetOffset)
+        || !Resolve(gameModule, "il2cpp_field_static_get_value", apiPoolAnimator.fieldStaticGetValue)
+        || !Resolve(gameModule, "il2cpp_field_set_value", apiPoolAnimator.fieldSetValue)
+        || !Resolve(gameModule, "il2cpp_class_get_static_field_data", apiPoolAnimator.classGetStaticFieldData)
+        || !Resolve(gameModule, "il2cpp_class_is_valuetype", apiPoolAnimator.classIsValueType)
+        || !Resolve(gameModule, "il2cpp_class_value_size", apiPoolAnimator.classValueSize)
+        || !Resolve(gameModule, "il2cpp_array_length", apiPoolAnimator.arrayLength)
+        || !Resolve(gameModule, "il2cpp_array_object_header_size", apiPoolAnimator.arrayHeaderSize)
+        || !Resolve(gameModule, "il2cpp_thread_attach", apiPoolAnimator.threadAttach)
+        || !Resolve(gameModule, "il2cpp_thread_detach", apiPoolAnimator.threadDetach)) {
         return false;
     }
-    apiPoolAnimator.enteteTableau = apiPoolAnimator.arrayHeaderSize();
-    if (apiPoolAnimator.enteteTableau < 16u) return false;
+    apiPoolAnimator.arrayHeaderBytes = apiPoolAnimator.arrayHeaderSize();
+    if (apiPoolAnimator.arrayHeaderBytes < 16u) return false;
 
-    void* classeThread = FindClass("System.Threading", "Thread");
-    void* classeCts = FindClass("System.Threading", "CancellationTokenSource");
-    void* classeSpinLock = FindClass("System.Threading", "SpinLock");
-    void* classeAutoResetEvent = FindClass("System.Threading", "AutoResetEvent");
-    void* classeBufferRequest = FindClass("Ankama.Animations.Rendering", "BufferRequest");
-    void* classeAnimator = FindClass("Ankama.Animations", "Animator2D");
-    void* classeInt32 = FindClass("System", "Int32");
-    if (!classeThread || !classeCts || !classeSpinLock || !classeAutoResetEvent
-        || !classeBufferRequest || !classeAnimator || !classeInt32) {
+    void* threadClass = FindClass("System.Threading", "Thread");
+    void* ctsClass = FindClass("System.Threading", "CancellationTokenSource");
+    void* spinLockClass = FindClass("System.Threading", "SpinLock");
+    void* autoResetEventClass = FindClass("System.Threading", "AutoResetEvent");
+    void* bufferRequestClass = FindClass("Ankama.Animations.Rendering", "BufferRequest");
+    void* animatorClass = FindClass("Ankama.Animations", "Animator2D");
+    void* int32Class = FindClass("System", "Int32");
+    if (!threadClass || !ctsClass || !spinLockClass || !autoResetEventClass
+        || !bufferRequestClass || !animatorClass || !int32Class) {
         return false;
     }
 
     // Verify the 24-byte BufferRequest layout (target, animation, id).
     std::uint32_t align = 0;
-    if (!apiPoolAnimator.classIsValueType(classeBufferRequest)
-        || apiPoolAnimator.classValueSize(classeBufferRequest, &align) != sizeof(BufferRequestIl2Cpp)) {
+    if (!apiPoolAnimator.classIsValueType(bufferRequestClass)
+        || apiPoolAnimator.classValueSize(bufferRequestClass, &align) != sizeof(BufferRequestIl2Cpp)) {
         return false;
     }
-    void* fTarget = api.classGetFieldFromName(classeBufferRequest, "target");
-    void* fAnim = api.classGetFieldFromName(classeBufferRequest, "animation");
-    void* fId = api.classGetFieldFromName(classeBufferRequest, "id");
+    void* fTarget = api.classGetFieldFromName(bufferRequestClass, "target");
+    void* fAnim = api.classGetFieldFromName(bufferRequestClass, "animation");
+    void* fId = api.classGetFieldFromName(bufferRequestClass, "id");
     if (!fTarget || !fAnim || !fId
         || apiPoolAnimator.fieldGetOffset(fTarget) != 0x10
         || apiPoolAnimator.fieldGetOffset(fAnim) != 0x18
         || apiPoolAnimator.fieldGetOffset(fId) != 0x20) {
         return false;
     }
-    void* classeAnimData = vueApi.classFromType(apiPoolAnimator.fieldGetType(fAnim));
-    const void* methodeCompute = TrouveMethodeComputeBuffer(classeAnimator, classeInt32, classeAnimData);
-    if (!methodeCompute || !BindMethod(methodeCompute, apiPoolAnimator.calculeBuffer)) {
+    void* animDataClass = viewApi.classFromType(apiPoolAnimator.fieldGetType(fAnim));
+    const void* computeMethod = FindComputeBufferMethod(animatorClass, int32Class, animDataClass);
+    if (!computeMethod || !BindMethod(computeMethod, apiPoolAnimator.computeBuffer)) {
         return false;
     }
 
-    if (!BindMethod(classeThread, "get_IsAlive", 0, apiPoolAnimator.threadVivant)
-        || !BindMethod(classeCts, "get_IsCancellationRequested", 0, apiPoolAnimator.ctsAnnule)
-        || !BindMethod(classeSpinLock, "Enter", 1, apiPoolAnimator.spinLockEnter)
-        || !BindMethod(classeSpinLock, "Exit", 1, apiPoolAnimator.spinLockExit)) {
+    if (!BindMethod(threadClass, "get_IsAlive", 0, apiPoolAnimator.threadAlive)
+        || !BindMethod(ctsClass, "get_IsCancellationRequested", 0, apiPoolAnimator.ctsCancelled)
+        || !BindMethod(spinLockClass, "Enter", 1, apiPoolAnimator.spinLockEnter)
+        || !BindMethod(spinLockClass, "Exit", 1, apiPoolAnimator.spinLockExit)) {
         return false;
     }
 
@@ -688,28 +688,28 @@ bool LieApiPoolAnimator2D(void* jeuBrut) {
     // reset event and BufferRequest queue.
     void* domain = api.domainGet();
     if (!domain) return false;
-    size_t nbAssemblies = 0;
-    const void** assemblies = api.domainGetAssemblies(domain, &nbAssemblies);
+    size_t assemblyCount = 0;
+    const void** assemblies = api.domainGetAssemblies(domain, &assemblyCount);
     const void* imageAnimator = nullptr;
-    for (size_t i = 0; assemblies && i < nbAssemblies; ++i) {
+    for (size_t i = 0; assemblies && i < assemblyCount; ++i) {
         const void* img = api.assemblyGetImage(assemblies[i]);
-        const char* nom = img ? apiPoolAnimator.imageGetName(img) : nullptr;
-        if (nom && std::strcmp(nom, "Ankama.Animator2D.dll") == 0) {
+        const char* nameStr = img ? apiPoolAnimator.imageGetName(img) : nullptr;
+        if (nameStr && std::strcmp(nameStr, "Ankama.Animator2D.dll") == 0) {
             imageAnimator = img;
             break;
         }
     }
     if (!imageAnimator) return false;
 
-    const size_t nbClasses = apiPoolAnimator.imageGetClassCount(imageAnimator);
-    for (size_t c = 0; c < nbClasses; ++c) {
+    const size_t classCount = apiPoolAnimator.imageGetClassCount(imageAnimator);
+    for (size_t c = 0; c < classCount; ++c) {
         void* kl = apiPoolAnimator.imageGetClass(imageAnimator, c);
         if (!kl) continue;
         void* fThread = nullptr;
         void* fCts = nullptr;
         void* fSpinLock = nullptr;
         void* fQueue = nullptr;
-        void* classeQueue = nullptr;
+        void* queueClass = nullptr;
         bool hasAutoReset = false;
         void* iter = nullptr;
         while (void* field = apiPoolAnimator.classGetFields(kl, &iter)) {
@@ -718,73 +718,73 @@ bool LieApiPoolAnimator2D(void* jeuBrut) {
                 continue;
             }
             const void* ftype = apiPoolAnimator.fieldGetType(field);
-            void* fclass = ftype ? vueApi.classFromType(ftype) : nullptr;
+            void* fclass = ftype ? viewApi.classFromType(ftype) : nullptr;
             if (!fclass) continue;
-            if (fclass == classeThread) fThread = field;
-            else if (fclass == classeCts) fCts = field;
-            else if (fclass == classeSpinLock) fSpinLock = field;
-            else if (fclass == classeAutoResetEvent) hasAutoReset = true;
-            else if (EstClasseQueueGenerique(fclass)) {
+            if (fclass == threadClass) fThread = field;
+            else if (fclass == ctsClass) fCts = field;
+            else if (fclass == spinLockClass) fSpinLock = field;
+            else if (fclass == autoResetEventClass) hasAutoReset = true;
+            else if (IsGenericQueueClass(fclass)) {
                 fQueue = field;
-                classeQueue = fclass;
+                queueClass = fclass;
             }
         }
-        if (fThread && fCts && fSpinLock && fQueue && classeQueue && hasAutoReset) {
-            void* fArr = api.classGetFieldFromName(classeQueue, "_array");
-            void* fHead = api.classGetFieldFromName(classeQueue, "_head");
-            void* fSize = api.classGetFieldFromName(classeQueue, "_size");
-            void* fVer = api.classGetFieldFromName(classeQueue, "_version");
+        if (fThread && fCts && fSpinLock && fQueue && queueClass && hasAutoReset) {
+            void* fArr = api.classGetFieldFromName(queueClass, "_array");
+            void* fHead = api.classGetFieldFromName(queueClass, "_head");
+            void* fSize = api.classGetFieldFromName(queueClass, "_size");
+            void* fVer = api.classGetFieldFromName(queueClass, "_version");
             if (!fArr || !fHead || !fSize || !fVer) return false;
 
-            apiPoolAnimator.classeGestionnaire = kl;
-            apiPoolAnimator.champThread = fThread;
-            apiPoolAnimator.champCts = fCts;
-            apiPoolAnimator.champFile = fQueue;
-            apiPoolAnimator.champSpinLock = fSpinLock;
+            apiPoolAnimator.managerClass = kl;
+            apiPoolAnimator.threadField = fThread;
+            apiPoolAnimator.ctsField = fCts;
+            apiPoolAnimator.queueField = fQueue;
+            apiPoolAnimator.spinLockField = fSpinLock;
             apiPoolAnimator.offsetSpinLock = apiPoolAnimator.fieldGetOffset(fSpinLock);
-            apiPoolAnimator.champQueueArray = fArr;
-            apiPoolAnimator.champQueueHead = fHead;
-            apiPoolAnimator.champQueueSize = fSize;
-            apiPoolAnimator.champQueueVersion = fVer;
-            apiPoolAnimatorPrete = true;
-            LiePacingAnimator2D(jeu, kl, classeAnimator, classeInt32);
+            apiPoolAnimator.queueArrayField = fArr;
+            apiPoolAnimator.queueHeadField = fHead;
+            apiPoolAnimator.queueSizeField = fSize;
+            apiPoolAnimator.queueVersionField = fVer;
+            animatorPoolApiReady = true;
+            BindAnimator2DPacing(gameModule, kl, animatorClass, int32Class);
             return true;
         }
     }
     return false;
 }
 
-void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
-    if (!apiPoolAnimatorPrete || !apiPacingAnimatorPrete || !apiPacingAnimator.champListeAnimators) {
+void PaceAnimators2D(std::uint32_t renderedSessionsMask) {
+    if (!animatorPoolApiReady || !animatorPacingApiReady || !apiPacingAnimator.animatorsListField) {
         return;
     }
 
-    void* liste = nullptr;
-    apiPoolAnimator.fieldStaticGetValue(apiPacingAnimator.champListeAnimators, &liste);
-    if (!liste) return;
+    void* listPtr = nullptr;
+    apiPoolAnimator.fieldStaticGetValue(apiPacingAnimator.animatorsListField, &listPtr);
+    if (!listPtr) return;
 
-    const std::int32_t taille = ReadFieldRaw<std::int32_t>(liste, apiPacingAnimator.offListSize);
-    if (taille <= 0) return;
-    void* items = ReadFieldRaw<void*>(liste, apiPacingAnimator.offListItems);
+    const std::int32_t byteSize = ReadFieldRaw<std::int32_t>(listPtr, apiPacingAnimator.offListSize);
+    if (byteSize <= 0) return;
+    void* items = ReadFieldRaw<void*>(listPtr, apiPacingAnimator.offListItems);
     if (!items) return;
 
-    const std::uint32_t capacite = apiPoolAnimator.arrayLength(items);
-    const std::uint32_t compte = (std::min)(static_cast<std::uint32_t>(taille), capacite);
-    if (compte == 0) return;
+    const std::uint32_t capCount = apiPoolAnimator.arrayLength(items);
+    const std::uint32_t accountSlot = (std::min)(static_cast<std::uint32_t>(byteSize), capCount);
+    if (accountSlot == 0) return;
 
     const float now = apiPacingAnimator.timeGetTime(nullptr);
     if (!std::isfinite(now) || now <= 0.0f) return;
 
-    if (!pacingJournalise) {
-        pacingJournalise = true;
+    if (!loggedPacing) {
+        loggedPacing = true;
         Log("animator2d_pacing=active");
     }
 
     auto* const elements = reinterpret_cast<void* const*>(
-        static_cast<const std::uint8_t*>(items) + apiPoolAnimator.enteteTableau);
-    const bool peutLireCouche = apiMondePrete && apiMonde.objetComposant && apiMonde.coucheObjet;
+        static_cast<const std::uint8_t*>(items) + apiPoolAnimator.arrayHeaderBytes);
+    const bool canReadLayer = worldApiReady && worldApi.componentGameObject && worldApi.getObjectLayer;
 
-    for (std::uint32_t i = 0; i < compte; ++i) {
+    for (std::uint32_t i = 0; i < accountSlot; ++i) {
         void* anim = elements[i];
         if (!anim) continue;
 
@@ -820,13 +820,13 @@ void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
         if (frameCount <= 1) continue;
 
         bool sessionRendered = true;
-        if (peutLireCouche && PointeurNatifUnity(anim)) {
-            void* go = apiMonde.objetComposant(anim, nullptr);
-            if (go && PointeurNatifUnity(go)) {
-                const int couche = apiMonde.coucheObjet(go, nullptr);
-                const int slot = SessionDeCouche(couche);
-                if (EstSessionSecondaire(slot)) {
-                    sessionRendered = (masqueSessionsRendues & (1u << slot)) != 0;
+        if (canReadLayer && UnityNativePointer(anim)) {
+            void* go = worldApi.componentGameObject(anim, nullptr);
+            if (go && UnityNativePointer(go)) {
+                const int layer = worldApi.getObjectLayer(go, nullptr);
+                const int slot = SessionFromLayer(layer);
+                if (IsSecondarySession(slot)) {
+                    sessionRendered = (renderedSessionsMask & (1u << slot)) != 0;
                 }
             }
         }
@@ -852,9 +852,9 @@ void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
             if (!renderer) continue;
             void* rendClass = api.objectGetClass(renderer);
             if (!rendClass
-                || (rendClass != apiPacingAnimator.classeAnimator2DRenderer
+                || (rendClass != apiPacingAnimator.animator2DRendererClass
                     && !apiPacingAnimator.classIsSubclassOf(
-                        rendClass, apiPacingAnimator.classeAnimator2DRenderer, false))) {
+                        rendClass, apiPacingAnimator.animator2DRendererClass, false))) {
                 continue;
             }
             input.currentFrame = ReadFieldRaw<std::int32_t>(anim, apiPacingAnimator.offAnimCurrentFrame);
@@ -871,55 +871,55 @@ void CadenceAnimators2D(std::uint32_t masqueSessionsRendues) {
     }
 }
 
-void MaintientPoolAnimator2D(std::uint64_t maintenantMs) {
-    if (!apiPoolAnimatorPrete || !apiPoolAnimator.champThread || !apiPoolAnimator.champCts
-        || !apiPoolAnimator.champFile) {
+void MaintainAnimator2DPool(std::uint64_t nowMs) {
+    if (!animatorPoolApiReady || !apiPoolAnimator.threadField || !apiPoolAnimator.ctsField
+        || !apiPoolAnimator.queueField) {
         return;
     }
 
-    if (arretWorkersEnCours) {
+    if (stoppingWorkers) {
         // Non-blocking poll on the Unity thread: keep handles alive until every worker exits.
-        if (!ArreteWorkersElastiques(0)) return;
+        if (!StopElasticWorkers(0)) return;
     }
 
     // Once active, the pool samples only the queue size to decide which workers to wake.
-    if (dernierCtsAnimator && nbWorkersElastiques > 0) {
+    if (lastAnimatorCts && elasticWorkerCount > 0) {
         void* queue = nullptr;
-        apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champFile, &queue);
+        apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.queueField, &queue);
         if (queue) {
-            const std::int32_t taille = LitTailleFileBuffer(queue);
-            const unsigned requis = ComputeActiveExtraAnimatorWorkers(taille, nbWorkersElastiques);
-            for (unsigned i = 0; i < requis; ++i) {
-                auto& w = workersElastiques[i];
-                if (w.eventWake && !w.actif.load(std::memory_order_acquire)) {
+            const std::int32_t byteSize = ReadBufferQueueSize(queue);
+            const unsigned requiredVal = ComputeActiveExtraAnimatorWorkers(byteSize, elasticWorkerCount);
+            for (unsigned i = 0; i < requiredVal; ++i) {
+                auto& w = elasticWorkers[i];
+                if (w.eventWake && !w.isActiveFlag.load(std::memory_order_acquire)) {
                     SetEvent(w.eventWake);
                 }
             }
         }
-        if (maintenantMs == 0) maintenantMs = GetTickCount64();
-        if (dernierControleDemarrageMs != 0 && (maintenantMs - dernierControleDemarrageMs) < 2000ULL) {
+        if (nowMs == 0) nowMs = GetTickCount64();
+        if (lastStartCheckMs != 0 && (nowMs - lastStartCheckMs) < 2000ULL) {
             return;
         }
     } else {
-        if (maintenantMs == 0) maintenantMs = GetTickCount64();
-        if (dernierControleDemarrageMs != 0 && (maintenantMs - dernierControleDemarrageMs) < 250ULL) {
+        if (nowMs == 0) nowMs = GetTickCount64();
+        if (lastStartCheckMs != 0 && (nowMs - lastStartCheckMs) < 250ULL) {
             return;
         }
     }
-    dernierControleDemarrageMs = maintenantMs;
+    lastStartCheckMs = nowMs;
 
-    void* threadPrincipal = nullptr;
+    void* mainThreadObj = nullptr;
     void* cts = nullptr;
-    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champThread, &threadPrincipal);
-    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.champCts, &cts);
-    if (!threadPrincipal || !cts) return;
-    if (cts == dernierCtsAnimator && nbWorkersElastiques > 0) return;
-    if (!apiPoolAnimator.threadVivant(threadPrincipal, nullptr)) return;
-    if (apiPoolAnimator.ctsAnnule(cts, nullptr)) return;
+    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.threadField, &mainThreadObj);
+    apiPoolAnimator.fieldStaticGetValue(apiPoolAnimator.ctsField, &cts);
+    if (!mainThreadObj || !cts) return;
+    if (cts == lastAnimatorCts && elasticWorkerCount > 0) return;
+    if (!apiPoolAnimator.threadAlive(mainThreadObj, nullptr)) return;
+    if (apiPoolAnimator.ctsCancelled(cts, nullptr)) return;
 
-    const unsigned coeurs = NombreCoeursLogiques();
-    const unsigned maxExtra = ComputeExtraAnimatorWorkers(coeurs, LitSurchargeWorkersAnimator());
-    DemarreWorkersElastiques(cts, maxExtra, coeurs, 0);
+    const unsigned coreCount = LogicalCoreCount();
+    const unsigned maxExtra = ComputeExtraAnimatorWorkers(coreCount, ReadAnimatorWorkerOverride());
+    StartElasticWorkers(cts, maxExtra, coreCount, 0);
 }
 
 #endif // DOFUS_SHARED_ENGINE

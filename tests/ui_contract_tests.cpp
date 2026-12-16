@@ -21,7 +21,7 @@ const void* Method(void* type, const char* method, int count) {
     if (name == "get_stateSizeInBytes") {
         CHECK(Type(type) == "StateEvent" && count == 0);
         static auto size = +[](void* item, const void*) -> std::uint32_t {
-            return static_cast<EnteteEtatUnity*>(item)->taille - static_cast<std::uint32_t>(sizeof(EnteteEtatUnity));
+            return static_cast<UnityStateHeader*>(item)->byteSize - static_cast<std::uint32_t>(sizeof(UnityStateHeader));
         };
         return &size;
     }
@@ -84,63 +84,63 @@ size_t Offset(void* field) {
 void CheckRendering() {
     missingClass = "AsyncGPUReadback";
     missingMethod = "get_clearDepthStencil";
-    CHECK(BindVueApi(nullptr));
-    CHECK(!vueApi.request && !vueApi.effaceProfondeur && !vueApi.resolveIcall);
-    CHECK(vueApi.cameraTexture && vueApi.panelTexture && vueApi.rendPanneau);
+    CHECK(BindViewApi(nullptr));
+    CHECK(!viewApi.request && !viewApi.clearDepth && !viewApi.resolveIcall);
+    CHECK(viewApi.cameraTexture && viewApi.panelTexture && viewApi.renderPanel);
     missingClass = {};
     missingMethod = "RenderPanel";
-    vueApi = {};
-    CHECK(!BindVueApi(nullptr));
+    viewApi = {};
+    CHECK(!BindViewApi(nullptr));
     missingMethod = {};
-    vueApi = {};
-    CHECK(BindVueApi(nullptr) && vueApi.effaceProfondeur);
+    viewApi = {};
+    CHECK(BindViewApi(nullptr) && viewApi.clearDepth);
 
-    apiAmorcage.classeCanvas = FindClass("", "Canvas");
-    apiAmorcage.classeObjet = FindClass("", "GameObject");
+    bootstrapApi.canvasClass = FindClass("", "Canvas");
+    bootstrapApi.objectClass = FindClass("", "GameObject");
     parentOffset = 40;
-    CHECK(!LieApiInstancesVues(nullptr));
+    CHECK(!BindViewInstancesApi(nullptr));
     parentOffset = 48;
-    CHECK(LieApiInstancesVues(nullptr));
-    CHECK(LieApiCompositionVue(nullptr));
+    CHECK(BindViewInstancesApi(nullptr));
+    CHECK(BindViewCompositionApi(nullptr));
 }
 
 void CheckEventFactories() {
     wrongWheel = true;
-    CHECK(!LiePointeurApi(nullptr));
+    CHECK(!BindPointerApi(nullptr));
     wrongWheel = false;
-    pointeurApi = {};
+    pointerApi = {};
     missingClass = "PointerCancelEvent";
-    CHECK(!LiePointeurApi(nullptr));
+    CHECK(!BindPointerApi(nullptr));
     missingClass = {};
     missingMethod = "get_isReadOnly";
-    pointeurApi = {};
-    CHECK(LiePointeurApi(nullptr) && !pointeurApi.texteLectureSeule);
-    CHECK(pointeurApi.creeMolette && pointeurApi.toucheAppui.cree && pointeurApi.toucheRelache.cree);
+    pointerApi = {};
+    CHECK(BindPointerApi(nullptr) && !pointerApi.isTextReadOnly);
+    CHECK(pointerApi.createWheelEvent && pointerApi.keyDownEvent.created && pointerApi.keyUpEvent.created);
     missingMethod = {};
 }
 
 void CheckDeviceLayouts() {
     for (int length : {29, 30, 32, 33}) {
-        apiSouris = {};
+        mouseApi = {};
         mouseSize = length;
         const bool compatible = length == 30 || length == 32;
-        CHECK(LieApiSouris(nullptr) == compatible);
-        CHECK(apiSouris.tailleEvenement == (compatible ? 24 + length : 0));
+        CHECK(BindMouseApi(nullptr) == compatible);
+        CHECK(mouseApi.eventSize == (compatible ? 24 + length : 0));
     }
     mouseSize = 32;
-    apiSouris = {};
+    mouseApi = {};
     invalidFormat = true;
-    CHECK(!LieApiSouris(nullptr) && !apiSouris.tailleEvenement);
-    CHECK(!LieApiClavier(nullptr));
+    CHECK(!BindMouseApi(nullptr) && !mouseApi.eventSize);
+    CHECK(!BindKeyboardApi(nullptr));
     invalidFormat = false;
-    apiClavier = {};
+    keyboardApi = {};
     keyboardSize = 15;
-    CHECK(!LieApiClavier(nullptr));
+    CHECK(!BindKeyboardApi(nullptr));
     keyboardSize = 16;
-    apiClavier = {};
+    keyboardApi = {};
     missingClass = "InputCustomEvent";
-    CHECK(LieApiClavier(nullptr) && !apiClavier.focusTexteActif);
-    CHECK(apiClavier.appliqueEtat && apiClavier.enregistreDisposition && apiClavier.tempsEntrees);
+    CHECK(BindKeyboardApi(nullptr) && !keyboardApi.textFocusActive);
+    CHECK(keyboardApi.applyState && keyboardApi.registerLayout && keyboardApi.inputTime);
 }
 } // namespace fixture
 
@@ -149,7 +149,7 @@ void* FindClass(const char*, const char* name) {
     return const_cast<char*>(fixture::classes.emplace(name).first->c_str());
 }
 
-void* TypeImbrique(void* parent, const char* name) {
+void* NestedType(void* parent, const char* name) {
     CHECK(fixture::Type(parent) == "PanelEventHandler");
     return FindClass("", name);
 }

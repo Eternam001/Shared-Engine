@@ -34,7 +34,7 @@ void Store(Entry& entry, const char* format, Args... args) noexcept {
 }
 
 inline void Mark(std::atomic<unsigned>& mask, int slot, bool active) noexcept {
-    if (!EstSessionSecondaire(slot)) return;
+    if (!IsSecondarySession(slot)) return;
     const auto bit = 1u << slot;
     if (active) mask.fetch_or(bit);
     else mask.fetch_and(~bit);

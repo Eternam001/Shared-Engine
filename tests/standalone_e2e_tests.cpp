@@ -45,7 +45,7 @@ private:
 class AccountWindow {
 public:
     explicit AccountWindow(int slot) : slot_(slot) {
-        shared_engine::vues[slot_].window = CreateWindowExW(
+        shared_engine::views[slot_].window = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, viewClass, L"Shared engine test window",
             WS_POPUP, -28000, -28000, 50, 50, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         Require(Window() != nullptr, "Unable to create the account window");
@@ -55,13 +55,13 @@ public:
     AccountWindow(const AccountWindow&) = delete;
     AccountWindow& operator=(const AccountWindow&) = delete;
 
-    HWND Window() const { return shared_engine::vues[slot_].window; }
-    void SetFrameReady() { shared_engine::vues[slot_].hasFrame = true; }
+    HWND Window() const { return shared_engine::views[slot_].window; }
+    void SetFrameReady() { shared_engine::views[slot_].hasFrame = true; }
     bool Visible() const { return Window() && IsWindowVisible(Window()); }
     void Close() {
         if (Window()) DestroyWindow(Window());
-        shared_engine::LibereTamponsDib(slot_);
-        shared_engine::vues[slot_] = {};
+        shared_engine::ReleaseViewDibBuffers(slot_);
+        shared_engine::views[slot_] = {};
     }
 
 private:
@@ -146,7 +146,7 @@ void CheckVersionForwarding(HMODULE standalone) {
 }
 
 void CheckColdAndWarmPresentation(HMODULE module, const wchar_t* fixturePath) {
-    using shared_engine::AfficheVuesGroupees;
+    using shared_engine::RevealGroupedViews;
     std::bitset<shared_engine::MAX_SESSIONS> accounts;
     accounts.set(1).set(2);
     AccountWindow first(1);
@@ -156,21 +156,21 @@ void CheckColdAndWarmPresentation(HMODULE module, const wchar_t* fixturePath) {
     loading.ObserveLocalView(viewClass, 1);
 
     first.SetFrameReady();
-    Require(!AfficheVuesGroupees(accounts) && !first.Visible() && !second.Visible(),
+    Require(!RevealGroupedViews(accounts) && !first.Visible() && !second.Visible(),
             "A window appeared before the other requested view was ready");
     Require(WaitForSingleObject(splash.handle.get(), 200) == WAIT_TIMEOUT,
             "The cold loader stopped before either account was presented");
     second.SetFrameReady();
-    Require(AfficheVuesGroupees(accounts) && first.Visible() && second.Visible(), "The cold group did not appear together");
+    Require(RevealGroupedViews(accounts) && first.Visible() && second.Visible(), "The cold group did not appear together");
     Require(WaitForSingleObject(splash.handle.get(), 5000) == WAIT_OBJECT_0, "The cold loader did not stop");
     loading.Close();
     CheckLoaderCleanup(splash);
 
     AccountWindow third(3);
     accounts.set(3);
-    Require(!AfficheVuesGroupees(accounts) && first.Visible() && second.Visible(), "Existing views changed during a warm add");
+    Require(!RevealGroupedViews(accounts) && first.Visible() && second.Visible(), "Existing views changed during a warm add");
     third.SetFrameReady();
-    Require(AfficheVuesGroupees(accounts) && third.Visible() && occlusionInvalidations == 2,
+    Require(RevealGroupedViews(accounts) && third.Visible() && occlusionInvalidations == 2,
             "The additional view did not appear directly");
 
     shared_engine::HostIdleTimer idle;
@@ -211,27 +211,27 @@ void CheckSoftwarePresentation() {
     AccountWindow source(1);
     AccountWindow destination(2);
     const auto setBitmap = [](int s, LONG width) {
-        auto& bitmap = shared_engine::vues[s].bitmap.bmiHeader;
+        auto& bitmap = shared_engine::views[s].bitmap.bmiHeader;
         bitmap.biSize = sizeof(bitmap);
         bitmap.biWidth = width;
         bitmap.biHeight = -2;
         bitmap.biPlanes = 1;
         bitmap.biBitCount = 32;
         bitmap.biCompression = BI_RGB;
-        Require(shared_engine::AssureTamponsDib(s), "Unable to allocate software surfaces");
+        Require(shared_engine::EnsureViewDibBuffers(s), "Unable to allocate software surfaces");
     };
     setBitmap(1, 2);
     setBitmap(2, 4);
-    auto& sourceBuffer = shared_engine::vues[1].tampons[0];
-    auto& outputBuffer = shared_engine::vues[2].tampons[0];
+    auto& sourceBuffer = shared_engine::views[1].dibBuffers[0];
+    auto& outputBuffer = shared_engine::views[2].dibBuffers[0];
     std::fill_n(static_cast<std::uint32_t*>(sourceBuffer.pixels), 4, 0x0000ff00u);
     std::fill_n(static_cast<std::uint32_t*>(outputBuffer.pixels), 8, 0x00ffffffu);
     source.SetFrameReady();
-    shared_engine::PeintImageVue(1, outputBuffer.dessin, {0, 0, 4, 2}, true);
-    SelectClipRgn(outputBuffer.dessin, nullptr);
-    Require(GetPixel(outputBuffer.dessin, 1, 0) == RGB(0, 255, 0), "The software presenter did not copy pixels");
-    Require(GetPixel(outputBuffer.dessin, 0, 0) == RGB(0, 0, 0)
-                && GetPixel(outputBuffer.dessin, 3, 0) == RGB(0, 0, 0), "The software presenter did not clear the margins");
+    shared_engine::PaintViewImage(1, outputBuffer.draw, {0, 0, 4, 2}, true);
+    SelectClipRgn(outputBuffer.draw, nullptr);
+    Require(GetPixel(outputBuffer.draw, 1, 0) == RGB(0, 255, 0), "The software presenter did not copy pixels");
+    Require(GetPixel(outputBuffer.draw, 0, 0) == RGB(0, 0, 0)
+                && GetPixel(outputBuffer.draw, 3, 0) == RGB(0, 0, 0), "The software presenter did not clear the margins");
 }
 
 } // namespace
@@ -242,8 +242,8 @@ void Log(const char* message) {
         reportedTempFailure.store(true);
     }
 }
-bool HoteUnityNeutre() { return false; }
-void InvalideOcclusionFenetres() { ++occlusionInvalidations; }
+bool IsNeutralUnityHost() { return false; }
+void InvalidateWindowOcclusion() { ++occlusionInvalidations; }
 } // namespace shared_engine
 
 int wmain(int argc, wchar_t** argv) {

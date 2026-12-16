@@ -9,20 +9,20 @@ namespace shared_engine {
 #ifdef DOFUS_SHARED_ENGINE
 
 bool PlaceSceneVisual(int slot, void* object) {
-    if (!EstSessionSecondaire(slot) || !vueApi.isAlive(object, nullptr)) return false;
-    if (apiMonde.sceneObjet(object, nullptr) != rendusSessions[slot].scene) {
-        RattacheRacineCarte(slot, object);
+    if (!IsSecondarySession(slot) || !viewApi.isAlive(object, nullptr)) return false;
+    if (worldApi.objectScene(object, nullptr) != sessionRenders[slot].scene) {
+        AttachMapRoot(slot, object);
     }
     // Pooled descendants can have stale layers even when the root is in the right scene.
-    AppliqueCoucheArbre(object, CoucheSession(slot));
+    ApplyLayerToHierarchy(object, SessionLayer(slot));
     return true;
 }
 
 void ApplyGroundLayer(void* object) {
-    if (!vueApi.isAlive(object, nullptr)) return;
-    const int slot = SessionDeScene(apiMonde.sceneObjet(object, nullptr));
-    if (EstSessionSecondaire(slot)) {
-        AppliqueCoucheArbre(object, CoucheSession(slot));
+    if (!viewApi.isAlive(object, nullptr)) return;
+    const int slot = SessionFromScene(worldApi.objectScene(object, nullptr));
+    if (IsSecondarySession(slot)) {
+        ApplyLayerToHierarchy(object, SessionLayer(slot));
         static bool reported = false;
         if (!reported) {
             reported = true;
@@ -32,7 +32,7 @@ void ApplyGroundLayer(void* object) {
     }
     // A pooled floor tile outside a secondary scene (including DontDestroyOnLoad)
     // must lose its private layer or the main camera will hide it.
-    const unsigned corrected = RepareCouchesArbreSessionA(object);
+    const unsigned corrected = RepairHostHierarchyLayers(object);
     static bool reportedCorrection = false;
     if (corrected && !reportedCorrection) {
         reportedCorrection = true;

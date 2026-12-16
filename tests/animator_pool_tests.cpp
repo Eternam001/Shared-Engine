@@ -75,14 +75,14 @@ int main() {
     }
 
     // SessionDeCouche is the exact inverse of CoucheSession for all secondary slots.
-    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-        const int layer = CoucheSession(s);
-        CHECK(EstCoucheSecondaire(layer));
-        CHECK(SessionDeCouche(layer) == s);
+    for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+        const int layer = SessionLayer(s);
+        CHECK(IsSecondaryLayer(layer));
+        CHECK(SessionFromLayer(layer) == s);
     }
-    CHECK(SessionDeCouche(0) == 0);
-    CHECK(SessionDeCouche(PREMIERE_COUCHE_SECONDAIRE - 1) == 0);
-    CHECK(SessionDeCouche(31) == 0);
+    CHECK(SessionFromLayer(0) == 0);
+    CHECK(SessionFromLayer(FIRST_SECONDARY_LAYER - 1) == 0);
+    CHECK(SessionFromLayer(31) == 0);
 
     // Animator2D pacing: unrendered secondary view holds looping animators below 1 step,
     // then advances cleanly by 1 pre-buffered frame on its next rendered frame (16.67 ms later).

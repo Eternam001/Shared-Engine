@@ -5,7 +5,7 @@
 
 namespace shared_engine {
 
-struct AmorcageSecondaire;
+struct SecondaryBootstrap;
 
 struct ViewSource {
     void* camera;
@@ -16,7 +16,7 @@ struct ViewSource {
 };
 
 std::optional<ViewSource> ReadViewSource();
-bool PrepareViewGraphics(int slot, AmorcageSecondaire& view, const ViewSource& source);
-void ActivateViewGraphics(const AmorcageSecondaire& view);
+bool PrepareViewGraphics(int slot, SecondaryBootstrap& view, const ViewSource& source);
+void ActivateViewGraphics(const SecondaryBootstrap& view);
 
 } // namespace shared_engine

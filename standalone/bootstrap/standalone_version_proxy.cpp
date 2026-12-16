@@ -17,13 +17,13 @@
 #include <utility>
 
 extern "C" {
-void SharedEngineStart(HMODULE game, shared_engine::OptionsSecondaires* options);
+void SharedEngineStart(HMODULE game, shared_engine::SecondaryOptions* options);
 }
 
 namespace shared_engine {
 bool CanStartStandaloneHost(std::wstring_view executable);
-bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*& outOptions);
-void LiberePatchMemoireGameAssembly();
+bool ApplyGameAssemblyMemoryPatch(HMODULE gameAssembly, SecondaryOptions*& outOptions);
+void ReleaseGameAssemblyMemoryPatch();
 }
 
 namespace {
@@ -115,17 +115,17 @@ FnGetProcAddress g_origGetProcAddress = nullptr;
 FnCreateProcessW g_origCreateProcessW = nullptr;
 FnIl2CppInit g_origIl2CppInit = nullptr;
 HMODULE g_gameAssemblyMod = nullptr;
-shared_engine::OptionsSecondaires* g_standaloneOptions = nullptr;
-std::atomic<bool> g_patchTente{false};
-std::atomic<bool> g_crashHelperBloqueLog{false};
+shared_engine::SecondaryOptions* g_standaloneOptions = nullptr;
+std::atomic<bool> g_patchAttempted{false};
+std::atomic<bool> g_crashHelperBlockedLogged{false};
 
-bool EstProcessusDofus() {
-    wchar_t chemin[MAX_PATH]{};
-    const DWORD len = GetModuleFileNameW(nullptr, chemin, MAX_PATH);
+bool IsDofusProcess() {
+    wchar_t filePath[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameW(nullptr, filePath, MAX_PATH);
     if (len == 0 || len >= MAX_PATH) return false;
-    const wchar_t* base = std::wcsrchr(chemin, L'\\');
-    const wchar_t* nom = base ? base + 1 : chemin;
-    return _wcsicmp(nom, L"Dofus.exe") == 0 || _wcsicmp(nom, L"Dofus.original.exe") == 0;
+    const wchar_t* base = std::wcsrchr(filePath, L'\\');
+    const wchar_t* nameStr = base ? base + 1 : filePath;
+    return _wcsicmp(nameStr, L"Dofus.exe") == 0 || _wcsicmp(nameStr, L"Dofus.original.exe") == 0;
 }
 
 bool PatchIatSlot(HMODULE mod, const char* importDll, const char* funcName, void* replacement, void** outOriginal) {
@@ -195,7 +195,7 @@ BOOL WINAPI HookCreateProcessW(
     LPVOID environment, LPCWSTR currentDirectory, LPSTARTUPINFOW startupInfo,
     LPPROCESS_INFORMATION processInformation) {
     if (shared_engine::standalone::ShouldBlockCrashHelperProcess(applicationName, commandLine)) {
-        if (!g_crashHelperBloqueLog.exchange(true, std::memory_order_acq_rel)) {
+        if (!g_crashHelperBlockedLogged.exchange(true, std::memory_order_acq_rel)) {
             shared_engine::Log("crash_handler=blocked");
         }
         SetLastError(ERROR_ACCESS_DENIED);
@@ -226,11 +226,11 @@ FARPROC WINAPI HookGetProcAddress(HMODULE mod, LPCSTR procName) {
     FARPROC real = g_origGetProcAddress ? g_origGetProcAddress(mod, procName) : nullptr;
     if (real && mod && (reinterpret_cast<std::uintptr_t>(procName) >> 16) != 0
         && procName[0] == 'i' && std::strcmp(procName, "il2cpp_init") == 0) {
-        if (!g_patchTente.exchange(true, std::memory_order_acq_rel)
+        if (!g_patchAttempted.exchange(true, std::memory_order_acq_rel)
             && mod == GetModuleHandleW(L"GameAssembly.dll")) {
             shared_engine::OpenJournal();
-            shared_engine::OptionsSecondaires* opts = nullptr;
-            if (shared_engine::AppliquePatchMemoireGameAssembly(mod, opts)) {
+            shared_engine::SecondaryOptions* opts = nullptr;
+            if (shared_engine::ApplyGameAssemblyMemoryPatch(mod, opts)) {
                 g_gameAssemblyMod = mod;
                 g_standaloneOptions = opts;
                 std::memcpy(&g_origIl2CppInit, &real, sizeof(g_origIl2CppInit));
@@ -310,7 +310,7 @@ std::optional<int> RunFirstHost(HINSTANCE inst, LPCWSTR dataDir, LPCWSTR cmdLine
     host.Activate();
     payload.Clear();
     shared_engine::standalone::StartupLoadingWindow loading(shared_engine::moduleHandle, executable);
-    loading.ObserveLocalView(shared_engine::GetHostConfig().secondaryWindowClass, shared_engine::PREMIERE_SESSION_SECONDAIRE);
+    loading.ObserveLocalView(shared_engine::GetHostConfig().secondaryWindowClass, shared_engine::FIRST_SECONDARY_SESSION);
     char startedMsg[96]{};
     _snprintf_s(startedMsg, sizeof(startedMsg), _TRUNCATE,
                 "host=started mode=launcher_process slot=%zu", hostIndex + 1);
@@ -435,7 +435,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID lpvReserved) {
         shared_engine::moduleHandle = instance;
         DisableThreadLibraryCalls(instance);
         // Only the game executable owns Unity startup.
-        if (EstProcessusDofus()) {
+        if (IsDofusProcess()) {
             void* orig = nullptr;
             if (PatchIatSlot(GetModuleHandleW(nullptr), "UnityPlayer.dll", "UnityMain2",
                              reinterpret_cast<void*>(&HookUnityMain2), &orig)) {
@@ -450,7 +450,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID lpvReserved) {
             RemoveVectoredExceptionHandler(shared_engine::vehHandle);
             shared_engine::vehHandle = nullptr;
         }
-        shared_engine::LiberePatchMemoireGameAssembly();
+        shared_engine::ReleaseGameAssemblyMemoryPatch();
     }
     return TRUE;
 }

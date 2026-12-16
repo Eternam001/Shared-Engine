@@ -4,30 +4,30 @@
 
 namespace shared_engine {
 
-void SynchroniseAudioFocus(int focus, std::uint64_t nowMs);
-void ReappliqueVolumesAudioSession(int session);
-void CoupeAudioSessionFermee(int session);
-void RelacheServiceAudioSession(int session);
-void CoupeAudioArretMoteur();
+void SyncAudioFocus(int focus, std::uint64_t nowMs);
+void ReapplySessionAudioVolumes(int session);
+void MuteClosedSessionAudio(int session);
+void ReleaseSessionAudioService(int session);
+void MuteEngineShutdownAudio();
 
-void AppelFocusAudioApplication(void* source, bool aLeFocus, const void* original, const void* methode);
-void AppelPauseAudioApplication(void* source, bool enPause, const void* original, const void* methode);
-void AppelAutoMuteAudioInactif(bool valeur, const void* original, const void* methode);
-std::uintptr_t AppelInitAudioManager(void* settings, void* runtimeSettings, const void* original, const void* methode);
-void AppelAutomateAudioInitEzn(void* automate, const void* original, const void* methode);
-void AppelAutomateAudioInitEzn10(void* automate, const void* original, const void* methode);
-void AppelAutomateAudioMenuEzn(void* automate, const void* original, const void* methode);
-void AppelVolumeGlobalAudioEzn(void* service, void* message, const void* original, const void* methode);
-void AppelAudioMasterEyo(void* service, const void* original, const void* methode);
-void AppelAppliqueVolumesAudioEzn(void* service, const void* original, const void* methode);
-void AppelJoueMusiqueAudioEzn(void* service, void* guid, bool estAmbiance, const void* original, const void* methode);
-void AppelJouePisteAudioEzn(void* service, void* guid, bool estAmbiance, const void* original, const void* methode);
-std::uintptr_t AppelLibereMusiqueAudio(std::uint64_t instance, const void* original, const void* methode);
-void AppelSonsCarteAudioEzn(void* service, void* arg, const void* original, const void* methode);
-void AppelSonsPositionAudioEzn(void* service, void* guid, void* position, const void* original, const void* methode);
-void AppelAutomateSonEventEzn(void* automate, const void* original, const void* methode);
-void AppelAutomateSonAnimeEzn(void* automate, const void* original, const void* methode);
-std::uintptr_t AppelJoueSonEventBbsz(void* guid, void* transform, void* outEvent, void* automate,
-                                    const void* original, const void* methode);
+void HandleAudioAppFocus(void* source, bool hasFocus, const void* original, const void* methodInfo);
+void HandleAudioAppPause(void* source, bool isPaused, const void* original, const void* methodInfo);
+void HandleAudioAutoMuteInactive(bool fieldVal, const void* original, const void* methodInfo);
+std::uintptr_t HandleInitAudioManager(void* settings, void* runtimeSettings, const void* original, const void* methodInfo);
+void HandleAudioInitStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAudioInitStateMachineEzn10(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAudioMenuStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAudioGlobalVolumeEzn(void* service, void* message, const void* original, const void* methodInfo);
+void HandleAudioMasterEyo(void* service, const void* original, const void* methodInfo);
+void HandleApplyAudioVolumesEzn(void* service, const void* original, const void* methodInfo);
+void HandlePlayAudioMusicEzn(void* service, void* guid, bool isAmbience, const void* original, const void* methodInfo);
+void HandlePlayAudioTrackEzn(void* service, void* guid, bool isAmbience, const void* original, const void* methodInfo);
+std::uintptr_t HandleReleaseAudioMusic(std::uint64_t instance, const void* original, const void* methodInfo);
+void HandleAudioMapSoundsEzn(void* service, void* arg, const void* original, const void* methodInfo);
+void HandleAudioPositionalSoundsEzn(void* service, void* guid, void* position, const void* original, const void* methodInfo);
+void HandleSoundEventStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAnimatedSoundStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo);
+std::uintptr_t HandlePlaySoundEventBbsz(void* guid, void* transform, void* outEvent, void* stateMachine,
+                                    const void* original, const void* methodInfo);
 
 } // namespace shared_engine

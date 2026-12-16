@@ -9,8 +9,8 @@
 
 namespace shared_engine {
 // Test windows must stay off-screen even when the desktop has multiple monitors.
-bool HoteUnityNeutre() { return false; }
-HWND SurfaceHoteUnity() { return nullptr; }
+bool IsNeutralUnityHost() { return false; }
+HWND UnityHostSurface() { return nullptr; }
 void ReleaseCompletedPresenters() {}
 void Log(const char*) {}
 } // namespace shared_engine
@@ -42,7 +42,7 @@ int main() {
         HostIdleTimer timer;
         std::bitset<MAX_SESSIONS> active;
         for (int slot = 1; slot < MAX_SESSIONS; ++slot) {
-            auto& view = vues[slot];
+            auto& view = views[slot];
             view.window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
                 WS_POPUP, -28000, -28000, 50, 50, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
             CHECK(view.window);
@@ -53,31 +53,31 @@ int main() {
             bitmap.biHeight = -48;
             bitmap.biPlanes = 1;
             bitmap.biBitCount = 32;
-            CHECK(AssureTamponsDib(slot));
+            CHECK(EnsureViewDibBuffers(slot));
             active.set(slot);
-            CHECK(!AfficheVuesGroupees(active));
+            CHECK(!RevealGroupedViews(active));
             CHECK(!IsWindowVisible(view.window));
             const auto loading = PrepareViewFrame(1);
             CHECK(loading.hasViews && loading.presentation.render.test(slot - 1));
             CHECK(!IsViewCovered(slot));
             view.hasFrame = true;
             if (slot == 1) continue;
-            CHECK(AfficheVuesGroupees(active));
-            CHECK(!AfficheVuesGroupees(active));
+            CHECK(RevealGroupedViews(active));
+            CHECK(!RevealGroupedViews(active));
             const auto shown = PrepareViewFrame(2);
             CHECK(shown.hasFirstFrame && shown.windowCount == slot + 1);
-            for (int index = 1; index <= slot; ++index) CHECK(IsWindowVisible(vues[index].window));
+            for (int index = 1; index <= slot; ++index) CHECK(IsWindowVisible(views[index].window));
         }
         for (int slot = 1; slot < MAX_SESSIONS; ++slot) {
             CHECK(!timer.ShutdownDue(1000 * slot, active.any()));
-            CHECK(DestroyWindow(vues[slot].window));
-            LibereTamponsDib(slot);
-            vues[slot] = {};
+            CHECK(DestroyWindow(views[slot].window));
+            ReleaseViewDibBuffers(slot);
+            views[slot] = {};
             active.reset(slot);
             const auto remaining = PrepareViewFrame(3);
             CHECK(remaining.hasViews == active.any() && !IsViewCovered(slot));
             CHECK(!remaining.presentation.render.test(slot - 1));
-            if (active.any()) CHECK(IsWindowVisible(vues[slot + 1].window));
+            if (active.any()) CHECK(IsWindowVisible(views[slot + 1].window));
         }
         CHECK(!timer.ShutdownDue(9000, active.any()));
         CHECK(timer.ShutdownDue(9250, active.any()));
@@ -85,7 +85,7 @@ int main() {
         if (cycle == 11) warm = Sample();
     }
     const auto final = Sample();
-    std::cout << "cycles=" << cycles << " windows=" << cycles * MAX_SECONDAIRES
+    std::cout << "cycles=" << cycles << " windows=" << cycles * MAX_SECONDARY_SESSIONS
               << " handles=" << warm.handles << "/" << final.handles
               << " user=" << warm.user << "/" << final.user
               << " private_commit_bytes=" << warm.commit << "/" << final.commit << '\n';

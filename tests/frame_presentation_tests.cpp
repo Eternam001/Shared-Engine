@@ -6,14 +6,14 @@
 #include <cstdint>
 #include <limits>
 
-using shared_engine::MAX_SECONDAIRES;
+using shared_engine::MAX_SECONDARY_SESSIONS;
 using shared_engine::SchedulePresentation;
 using shared_engine::ViewPresentation;
 
 namespace {
 
 void LoadingViewsReceiveTheirFirstFrame() {
-    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
     views[0] = ViewPresentation::Loading;
     views[1] = ViewPresentation::Foreground;
     views[5] = ViewPresentation::Loading;
@@ -32,7 +32,7 @@ void LoadingViewsReceiveTheirFirstFrame() {
 }
 
 void VisibleBackgroundUsesOneBudgetPerFrame() {
-    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
     views.fill(ViewPresentation::VisibleBackground);
     for (std::uint64_t frame = 0; frame < 3 * views.size(); ++frame) {
         const auto plan = SchedulePresentation(frame, views, false);
@@ -42,7 +42,7 @@ void VisibleBackgroundUsesOneBudgetPerFrame() {
 }
 
 void VisibilitySetsCadenceWithoutChangingDeclaredWindowOrder() {
-    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
     views[0] = ViewPresentation::Foreground;
     views[3] = ViewPresentation::VisibleBackground;
     views[5] = ViewPresentation::VisibleBackground;
@@ -63,9 +63,9 @@ void VisibilitySetsCadenceWithoutChangingDeclaredWindowOrder() {
 void CoveredPreviewsAreStaggeredAcrossEverySlot() {
     using shared_engine::CoveredPreviewFrameInterval;
 
-    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
     views.fill(ViewPresentation::Covered);
-    std::array<unsigned, MAX_SECONDAIRES> counts{};
+    std::array<unsigned, MAX_SECONDARY_SESSIONS> counts{};
     for (std::uint64_t frame = 0; frame < 5 * CoveredPreviewFrameInterval; ++frame) {
         const auto plan = SchedulePresentation(frame, views, false);
         CHECK(plan.visibleCount == 0 && plan.visible.none() && plan.render.count() <= 1);
@@ -79,12 +79,12 @@ void CoveredPreviewsAreStaggeredAcrossEverySlot() {
 void CoveredPreviewsAvoidVisibleBackgroundCollisions() {
     using shared_engine::CoveredPreviewFrameInterval;
 
-    std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+    std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
     views.fill(ViewPresentation::Covered);
     views[0] = ViewPresentation::Foreground;
     views[1] = ViewPresentation::VisibleBackground;
 
-    std::array<unsigned, MAX_SECONDAIRES> counts{};
+    std::array<unsigned, MAX_SECONDARY_SESSIONS> counts{};
     for (std::uint64_t frame = 0; frame < 3 * CoveredPreviewFrameInterval; ++frame) {
         const auto plan = SchedulePresentation(frame, views, false);
         CHECK(plan.visibleCount == 2);

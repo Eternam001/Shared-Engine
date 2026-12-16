@@ -13,7 +13,7 @@ constexpr bool ShouldDeferSkinApplication(
     bool hasFirstFrame,
     std::uint32_t visibleMask,
     int focusedSession) noexcept {
-    if (!EstSessionSecondaire(slot) || !hasFirstFrame) return false;
+    if (!IsSecondarySession(slot) || !hasFirstFrame) return false;
     if (slot == focusedSession) return false;
     return (visibleMask & (1u << slot)) == 0;
 }
@@ -69,12 +69,12 @@ struct SkinCoalesceState {
 };
 
 #ifdef DOFUS_SHARED_ENGINE
-bool LieApiSkinsDifferes(void* jeu);
-void AppelAppliqueSkinsAnime(void* animated, const void* original, const void* methode);
-void AppelAutomateApplySkinList(void* stateMachine, const void* original, const void* methode);
-void AppelAjouteSkinAnimator2D(void* animator, void* skinAsset, const void* original, const void* methode);
-void ActualiseSkinsDifferes(std::uint32_t masqueSessionsVisibles, int sessionPremierPlan);
-void LibereSkinsDifferes(int slot);
+bool BindSkinDeferralApi(void* gameModule);
+void HandleApplyAnimatedSkins(void* animated, const void* original, const void* methodInfo);
+void HandleApplySkinListStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAddAnimator2DSkin(void* animator, void* skinAsset, const void* original, const void* methodInfo);
+void FlushDeferredSkins(std::uint32_t visibleSessionsMask, int foregroundSession);
+void ReleaseDeferredSkins(int slot);
 #endif
 
 } // namespace shared_engine

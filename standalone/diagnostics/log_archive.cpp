@@ -196,8 +196,8 @@ void ArchiveOne(const wchar_t* directory, const wchar_t* name) noexcept {
     }
     CabinetSource source{directory, fd, info.ftLastWriteTime};
     if (Compress(source, name, archive.c_str(), info.nFileSizeLow)) {
-        FILE_DISPOSITION_INFO disposition{TRUE};
-        SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        FILE_DISPOSITION_INFO layout{TRUE};
+        SetFileInformationByHandle(file, FileDispositionInfo, &layout, sizeof(layout));
     }
     _close(fd);
 }

@@ -10,31 +10,31 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void AppelEvenementReseau(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original) {
-    int session = SessionDuBusVisuel(bus);
-    if (session != SESSION_INDETERMINEE && api.objectGetClass(bus) != apiInterface.classeBus) {
-        session = SESSION_INDETERMINEE;
+void HandleNetworkEvent(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original) {
+    int session = SessionFromVisualBus(bus);
+    if (session != UNKNOWN_SESSION && api.objectGetClass(bus) != uiApi.busClass) {
+        session = UNKNOWN_SESSION;
     }
-    static thread_local int profondeurNetGzk = 0;
-    const bool compteNet = GetCurrentThreadId() == mainThread && profondeurNetGzk == 0;
-    const std::uint64_t tNet = compteNet ? PerfHorloge() : 0;
-    if (GetCurrentThreadId() == mainThread) ++profondeurNetGzk;
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::EvenementReseau);
+    static thread_local int netGzkDepth = 0;
+    const bool netSlot = GetCurrentThreadId() == mainThread && netGzkDepth == 0;
+    const std::uint64_t tNet = netSlot ? PerfClock() : 0;
+    if (GetCurrentThreadId() == mainThread) ++netGzkDepth;
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::NetworkEvent);
     __try {
-        static bool journaliseB = false;
-        if (EstSessionSecondaire(session) && !journaliseB) {
-            journaliseB = true;
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(session) && !loggedSecondary) {
+            loggedSecondary = true;
             LogVerbose("network=event_isolated");
         }
         reinterpret_cast<void (*)(void*, void*, void*, void*, void*, const void*)>(original)(
             bus, type, message, gyg, gyh, nullptr);
     } __finally {
-        QuitteContexteVisuel(avant);
-        if (GetCurrentThreadId() == mainThread && profondeurNetGzk > 0) --profondeurNetGzk;
-        if (compteNet) PerfAjouteSection(SectionPerf::NetGzk, tNet);
-        if (tNet && PerfActif()) {
-            const char* nomMsg = message ? api.classGetName(api.objectGetClass(message)) : "?";
-            PerfNoteOperationLente("net_evt", session, nomMsg, tNet, 15);
+        LeaveVisualContext(prevVal);
+        if (GetCurrentThreadId() == mainThread && netGzkDepth > 0) --netGzkDepth;
+        if (netSlot) AddPerfSection(PerfSection::NetGzk, tNet);
+        if (tNet && IsPerfEnabled()) {
+            const char* msgName = message ? api.classGetName(api.objectGetClass(message)) : "?";
+            RecordSlowPerfOperation("net_evt", session, msgName, tNet, 15);
         }
     }
 }
@@ -42,211 +42,211 @@ void AppelEvenementReseau(void* bus, void* type, void* message, void* gyg, void*
 
 namespace {
 
-struct FileReseauDifferee {
+struct DeferredNetworkQueue {
     void* busHandle;
-    bool pauseParNous;
-    int trameDebut;
+    bool pausedByUs;
+    int startFrame;
 };
 
-std::array<FileReseauDifferee, MAX_SESSIONS> filesReseauDifferees{};
-int trameBudgetNetGzk = -1;
-std::uint64_t ticksNetGzkTrame = 0;
-std::uint64_t seuilBudgetNetTicks = 0;
-int curseurDrainReseau = 1;
-bool drainReseauForceEnCours = false;
+std::array<DeferredNetworkQueue, MAX_SESSIONS> deferredNetworkQueues{};
+int netGzkBudgetFrame = -1;
+std::uint64_t frameNetGzkTicks = 0;
+std::uint64_t netBudgetThresholdTicks = 0;
+int netDrainCursor = 1;
+bool forcedNetDrainActive = false;
 
-void ActualiseBudgetNetGzk(int trame) {
-    if (seuilBudgetNetTicks == 0) {
+void UpdateGzkNetBudget(int frameCount) {
+    if (netBudgetThresholdTicks == 0) {
         LARGE_INTEGER freq{};
         QueryPerformanceFrequency(&freq);
         // Keep secondary network bursts under 2 ms/frame so group movements spread across frames
         // instead of stacking multi-session skin/entity updates in a single frame.
-        seuilBudgetNetTicks = (freq.QuadPart > 0)
+        netBudgetThresholdTicks = (freq.QuadPart > 0)
             ? (static_cast<std::uint64_t>(freq.QuadPart) * 2ULL / 1000ULL)
             : 20000ULL;
     }
-    if (trame >= 0 && trame != trameBudgetNetGzk) {
-        trameBudgetNetGzk = trame;
-        ticksNetGzkTrame = 0;
+    if (frameCount >= 0 && frameCount != netGzkBudgetFrame) {
+        netGzkBudgetFrame = frameCount;
+        frameNetGzkTicks = 0;
     }
 }
 
-void AppelleRepriseBusSecurisee(void* bus) {
-    const bool avantForce = drainReseauForceEnCours;
-    drainReseauForceEnCours = true;
+void InvokeSafeBusResume(void* bus) {
+    const bool prevForced = forcedNetDrainActive;
+    forcedNetDrainActive = true;
     __try {
-        apiInterface.reprendBusReseau(bus, nullptr);
+        uiApi.resumingNetworkBus(bus, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    drainReseauForceEnCours = avantForce;
+    forcedNetDrainActive = prevForced;
 }
 
 } // namespace
 
 
-void LibereFileReseauDifferee(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& dif = filesReseauDifferees[s];
-    if (dif.pauseParNous) {
-        dif.pauseParNous = false;
-        void* bus = dif.busHandle ? vueApi.target(dif.busHandle) : nullptr;
-        if (bus && apiInterfacePrete && apiInterface.champPauseCountBus && apiAmorcagePrete
-            && api.objectGetClass(bus) == apiInterface.classeBus) {
+void ReleaseDeferredNetworkQueue(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& dif = deferredNetworkQueues[s];
+    if (dif.pausedByUs) {
+        dif.pausedByUs = false;
+        void* bus = dif.busHandle ? viewApi.target(dif.busHandle) : nullptr;
+        if (bus && uiApiReady && uiApi.busPauseCountField && bootstrapApiReady
+            && api.objectGetClass(bus) == uiApi.busClass) {
             std::int32_t pauseCount = 0;
-            api.fieldGetValue(bus, apiInterface.champPauseCountBus, &pauseCount);
+            api.fieldGetValue(bus, uiApi.busPauseCountField, &pauseCount);
             if (pauseCount > 0 && pauseCount < 64) {
                 --pauseCount;
-                apiAmorcage.ecritChamp(bus, apiInterface.champPauseCountBus, &pauseCount);
+                bootstrapApi.writeField(bus, uiApi.busPauseCountField, &pauseCount);
             }
         }
     }
     if (dif.busHandle) {
-        vueApi.release(dif.busHandle);
+        viewApi.release(dif.busHandle);
         dif.busHandle = nullptr;
     }
-    dif.trameDebut = -1;
+    dif.startFrame = -1;
 }
 
 
-void DraineFilesReseauDifferees() {
-    if (!apiInterfacePrete || !apiInterface.reprendBusReseau || !apiMondePrete
+void DrainDeferredNetworkQueues() {
+    if (!uiApiReady || !uiApi.resumingNetworkBus || !worldApiReady
         || GetCurrentThreadId() != mainThread) {
         return;
     }
-    const int trameNow = apiMonde.trame ? apiMonde.trame() : -1;
-    ActualiseBudgetNetGzk(trameNow);
-    const int focus = SessionFenetrePremierPlan();
-    int reprisesArrierePlan = 0;
+    const int currFrame = worldApi.frameCount ? worldApi.frameCount() : -1;
+    UpdateGzkNetBudget(currFrame);
+    const int focus = ForegroundWindowSession();
+    int bgResumes = 0;
 
-    auto draineUn = [&](int s, bool force) -> bool {
-        auto& dif = filesReseauDifferees[s];
-        if (!dif.pauseParNous) return false;
-        void* bus = dif.busHandle ? vueApi.target(dif.busHandle) : nullptr;
-        if (!bus || amorcages[s].etat == EtatAmorcage::Termine
-            || amorcages[s].etat == EtatAmorcage::AArreter
-            || api.objectGetClass(bus) != apiInterface.classeBus) {
-            LibereFileReseauDifferee(s);
+    auto drainOne = [&](int s, bool force) -> bool {
+        auto& dif = deferredNetworkQueues[s];
+        if (!dif.pausedByUs) return false;
+        void* bus = dif.busHandle ? viewApi.target(dif.busHandle) : nullptr;
+        if (!bus || bootstraps[s].stateObj == BootstrapState::Stopped
+            || bootstraps[s].stateObj == BootstrapState::Stopping
+            || api.objectGetClass(bus) != uiApi.busClass) {
+            ReleaseDeferredNetworkQueue(s);
             return false;
         }
-        const int age = (trameNow >= 0 && dif.trameDebut >= 0) ? (trameNow - dif.trameDebut) : 8;
+        const int age = (currFrame >= 0 && dif.startFrame >= 0) ? (currFrame - dif.startFrame) : 8;
         const NetworkDrainDecision drainDecision{
             force,
             age,
-            ticksNetGzkTrame >= seuilBudgetNetTicks,
-            reprisesArrierePlan,
+            frameNetGzkTicks >= netBudgetThresholdTicks,
+            bgResumes,
         };
         if (!ShouldDrainDeferredNetworkSession(drainDecision)) {
             return false;
         }
-        dif.pauseParNous = false;
-        dif.trameDebut = -1;
-        const std::uint64_t ticksAvant = ticksNetGzkTrame;
-        const std::uint64_t tReprise = PerfHorloge();
-        const auto avant = EntreContexteVisuel(s, OrigineBascule::AutomateReseau);
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+        const std::uint64_t ticksBefore = frameNetGzkTicks;
+        const std::uint64_t resumeStart = PerfClock();
+        const auto prevVal = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
         __try {
-            AppelleRepriseBusSecurisee(bus);
+            InvokeSafeBusResume(bus);
         } __finally {
-            QuitteContexteVisuel(avant);
-            const std::uint64_t fin = PerfHorloge();
-            if (trameNow >= 0 && trameNow == trameBudgetNetGzk && fin > tReprise) {
-                const std::uint64_t mesure = ticksAvant + (fin - tReprise);
-                if (mesure > ticksNetGzkTrame) ticksNetGzkTrame = mesure;
+            LeaveVisualContext(prevVal);
+            const std::uint64_t endPos = PerfClock();
+            if (currFrame >= 0 && currFrame == netGzkBudgetFrame && endPos > resumeStart) {
+                const std::uint64_t elapsed = ticksBefore + (endPos - resumeStart);
+                if (elapsed > frameNetGzkTicks) frameNetGzkTicks = elapsed;
             }
         }
-        if (!force) ++reprisesArrierePlan;
+        if (!force) ++bgResumes;
         return true;
     };
 
     // Drain the foreground view before applying the background budget.
-    if (EstSessionSecondaire(focus) && filesReseauDifferees[focus].pauseParNous) {
-        draineUn(focus, true);
+    if (IsSecondarySession(focus) && deferredNetworkQueues[focus].pausedByUs) {
+        drainOne(focus, true);
     }
-    for (int step = 0; step < MAX_SECONDAIRES; ++step) {
-        const int s = 1 + ((curseurDrainReseau - 1 + step) % MAX_SECONDAIRES);
-        if (draineUn(s, false)) {
-            curseurDrainReseau = 1 + (s % MAX_SECONDAIRES);
+    for (int step = 0; step < MAX_SECONDARY_SESSIONS; ++step) {
+        const int s = 1 + ((netDrainCursor - 1 + step) % MAX_SECONDARY_SESSIONS);
+        if (drainOne(s, false)) {
+            netDrainCursor = 1 + (s % MAX_SECONDARY_SESSIONS);
         }
     }
 }
 
 
-void AppelAutomateReseauGzk(void* cible, AppelSession appel, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !apiInterfacePrete || !cible) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(cible, methode);
+void HandleGzkNetworkStateMachine(void* destTarget, SessionCall call, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !uiApiReady || !destTarget) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(destTarget, methodInfo);
         return;
     }
-    void* bus = cible;
-    if (appel == AppelSession::AutomateReseauGzk10) {
-        std::memcpy(&bus, static_cast<const char*>(cible) + 0x10, sizeof(bus));
-    } else if (appel == AppelSession::AutomateReseauGzk18) {
-        std::memcpy(&bus, static_cast<const char*>(cible) + 0x18, sizeof(bus));
+    void* bus = destTarget;
+    if (call == SessionCall::NetworkStateMachineGzk10) {
+        std::memcpy(&bus, static_cast<const char*>(destTarget) + 0x10, sizeof(bus));
+    } else if (call == SessionCall::NetworkStateMachineGzk18) {
+        std::memcpy(&bus, static_cast<const char*>(destTarget) + 0x18, sizeof(bus));
     }
-    int session = SessionDuBusVisuel(bus);
-    if (session != SESSION_INDETERMINEE && api.objectGetClass(bus) != apiInterface.classeBus) {
-        session = SESSION_INDETERMINEE;
+    int session = SessionFromVisualBus(bus);
+    if (session != UNKNOWN_SESSION && api.objectGetClass(bus) != uiApi.busClass) {
+        session = UNKNOWN_SESSION;
     }
-    static thread_local int profondeurAutomateNet = 0;
-    const bool compteNet = profondeurAutomateNet == 0;
-    const int trameNow = (compteNet && apiMondePrete && apiMonde.trame) ? apiMonde.trame() : -1;
-    if (compteNet) {
-        ActualiseBudgetNetGzk(trameNow);
+    static thread_local int netMachineDepth = 0;
+    const bool netSlot = netMachineDepth == 0;
+    const int currFrame = (netSlot && worldApiReady && worldApi.frameCount) ? worldApi.frameCount() : -1;
+    if (netSlot) {
+        UpdateGzkNetBudget(currFrame);
         // The native pause counter preserves FIFO order until a later frame drains the bus.
         // Only active background maps are eligible. Login messages are order-sensitive.
-        const bool estSecondaire = EstSessionSecondaire(session);
+        const bool isSecondaryFlag = IsSecondarySession(session);
         const NetworkThrottleDecision decision{
-            MondeSecondaireActif(),
-            drainReseauForceEnCours,
-            estSecondaire,
-            estSecondaire && mondes[session].affiche,
-            estSecondaire && rendusSessions[session].proprietaireCarte
-                && vueApi.target(rendusSessions[session].proprietaireCarte) != nullptr,
-            estSecondaire && amorcages[session].etat == EtatAmorcage::EnService,
-            session == SessionFenetrePremierPlan(),
-            ticksNetGzkTrame >= seuilBudgetNetTicks,
+            IsSecondaryWorldActive(),
+            forcedNetDrainActive,
+            isSecondaryFlag,
+            isSecondaryFlag && worlds[session].show,
+            isSecondaryFlag && sessionRenders[session].mapOwner
+                && viewApi.target(sessionRenders[session].mapOwner) != nullptr,
+            isSecondaryFlag && bootstraps[session].stateObj == BootstrapState::Running,
+            session == ForegroundWindowSession(),
+            frameNetGzkTicks >= netBudgetThresholdTicks,
         };
         if (ShouldThrottleSecondaryNetworkBurst(decision)
-            && apiInterface.reprendBusReseau && apiInterface.champPauseCountBus && apiAmorcagePrete && bus
-            && (appel == AppelSession::AutomateReseauGzk18 || appel == AppelSession::AutomateReseauGzk10)) {
-            auto& dif = filesReseauDifferees[session];
-            if (!dif.pauseParNous) {
+            && uiApi.resumingNetworkBus && uiApi.busPauseCountField && bootstrapApiReady && bus
+            && (call == SessionCall::NetworkStateMachineGzk18 || call == SessionCall::NetworkStateMachineGzk10)) {
+            auto& dif = deferredNetworkQueues[session];
+            if (!dif.pausedByUs) {
                 std::int32_t pauseCount = 0;
-                api.fieldGetValue(bus, apiInterface.champPauseCountBus, &pauseCount);
+                api.fieldGetValue(bus, uiApi.busPauseCountField, &pauseCount);
                 if (pauseCount >= 0 && pauseCount < 64) {
                     ++pauseCount;
-                    apiAmorcage.ecritChamp(bus, apiInterface.champPauseCountBus, &pauseCount);
-                    if (!dif.busHandle || vueApi.target(dif.busHandle) != bus) {
-                        if (dif.busHandle) vueApi.release(dif.busHandle);
-                        dif.busHandle = vueApi.keepWeak(bus, false);
+                    bootstrapApi.writeField(bus, uiApi.busPauseCountField, &pauseCount);
+                    if (!dif.busHandle || viewApi.target(dif.busHandle) != bus) {
+                        if (dif.busHandle) viewApi.release(dif.busHandle);
+                        dif.busHandle = viewApi.keepWeak(bus, false);
                     }
-                    dif.pauseParNous = true;
-                    dif.trameDebut = trameNow;
-                    static bool etalementJournalise = false;
-                    if (!etalementJournalise) {
-                        etalementJournalise = true;
+                    dif.pausedByUs = true;
+                    dif.startFrame = currFrame;
+                    static bool loggedSpread = false;
+                    if (!loggedSpread) {
+                        loggedSpread = true;
                         LogVerbose("network=packet_pacing_active");
                     }
                 }
             }
         }
     }
-    const std::uint64_t tNet = compteNet ? PerfHorloge() : 0;
-    ++profondeurAutomateNet;
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::AutomateReseau);
+    const std::uint64_t tNet = netSlot ? PerfClock() : 0;
+    ++netMachineDepth;
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::NetworkStateMachine);
     __try {
-        static bool journaliseB = false;
-        if (EstSessionSecondaire(session) && !journaliseB) {
-            journaliseB = true;
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(session) && !loggedSecondary) {
+            loggedSecondary = true;
             LogVerbose("network=bus_task_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(cible, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(destTarget, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
-        if (profondeurAutomateNet > 0) --profondeurAutomateNet;
-        if (compteNet) {
-            const std::uint64_t fin = PerfHorloge();
-            PerfAjouteSection(SectionPerf::NetGzk, tNet);
-            if (trameNow >= 0 && trameNow == trameBudgetNetGzk && fin > tNet) {
-                ticksNetGzkTrame += (fin - tNet);
+        LeaveVisualContext(prevVal);
+        if (netMachineDepth > 0) --netMachineDepth;
+        if (netSlot) {
+            const std::uint64_t endPos = PerfClock();
+            AddPerfSection(PerfSection::NetGzk, tNet);
+            if (currFrame >= 0 && currFrame == netGzkBudgetFrame && endPos > tNet) {
+                frameNetGzkTicks += (endPos - tNet);
             }
         }
     }

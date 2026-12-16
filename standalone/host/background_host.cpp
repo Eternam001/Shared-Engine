@@ -230,25 +230,25 @@ bool Bootstrap::Prepare(const wchar_t* executable, const wchar_t* originalComman
 
 bool Bootstrap::SetTechnicalEnvironment(const std::array<const wchar_t*, EnvironmentNames.size()>& values) noexcept {
     for (std::size_t i = 0; i < environment_.size(); ++i) {
-        auto& variable = environment_[i];
+        auto& varName = environment_[i];
         SetLastError(ERROR_SUCCESS);
-        const DWORD length = GetEnvironmentVariableW(EnvironmentNames[i], variable.previous.data(),
-                                                      static_cast<DWORD>(variable.previous.size()));
+        const DWORD length = GetEnvironmentVariableW(EnvironmentNames[i], varName.previous.data(),
+                                                      static_cast<DWORD>(varName.previous.size()));
         const DWORD error = length ? ERROR_SUCCESS : GetLastError();
-        if (length >= variable.previous.size() || (error != ERROR_SUCCESS && error != ERROR_ENVVAR_NOT_FOUND)) return false;
-        variable.present = error == ERROR_SUCCESS;
-        if (!values[i] && !variable.present) continue;
+        if (length >= varName.previous.size() || (error != ERROR_SUCCESS && error != ERROR_ENVVAR_NOT_FOUND)) return false;
+        varName.present = error == ERROR_SUCCESS;
+        if (!values[i] && !varName.present) continue;
         if (!SetEnvironmentVariableW(EnvironmentNames[i], values[i])) return false;
-        variable.changed = true;
+        varName.changed = true;
     }
     return true;
 }
 
 void Bootstrap::ClearSavedEnvironment(bool restore) noexcept {
     for (std::size_t i = 0; i < environment_.size(); ++i) {
-        const auto& variable = environment_[i];
-        if (restore && variable.changed) {
-            SetEnvironmentVariableW(EnvironmentNames[i], variable.present ? variable.previous.data() : nullptr);
+        const auto& varName = environment_[i];
+        if (restore && varName.changed) {
+            SetEnvironmentVariableW(EnvironmentNames[i], varName.present ? varName.previous.data() : nullptr);
         }
     }
     SecureZeroMemory(environment_.data(), sizeof(environment_));

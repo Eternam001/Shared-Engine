@@ -7,8 +7,8 @@
 namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
-void AfficheVue(HWND fenetre);
-bool AfficheVuesGroupees(const std::bitset<MAX_SESSIONS>& comptes);
+void RevealView(HWND wnd);
+bool RevealGroupedViews(const std::bitset<MAX_SESSIONS>& slots);
 #endif
 
 } // namespace shared_engine

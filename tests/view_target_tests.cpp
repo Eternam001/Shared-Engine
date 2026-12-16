@@ -23,8 +23,8 @@ struct Surface {
 
 std::vector<std::string> messages;
 
-VueApi Graphics() {
-    VueApi graphics{};
+ViewApi Graphics() {
+    ViewApi graphics{};
     graphics.isAlive = [](void* item, const void*) { return item != nullptr; };
     graphics.keep = [](void* item, bool) -> void* {
         auto& texture = *static_cast<Texture*>(item);
@@ -34,7 +34,7 @@ VueApi Graphics() {
     };
     graphics.release = [](void* item) { CHECK(--static_cast<Texture*>(item)->refs >= 0); };
     graphics.target = [](void* handle) { return handle; };
-    graphics.detruitObjet = [](void* item, const void*) {
+    graphics.destroyObject = [](void* item, const void*) {
         auto& texture = *static_cast<Texture*>(item);
         CHECK(texture.refs == 1 && texture.destroys == 0);
         ++texture.destroys;
@@ -42,13 +42,13 @@ VueApi Graphics() {
     graphics.panelTexture = graphics.cameraTexture = [](void* item, const void*) {
         return static_cast<Surface*>(item)->target;
     };
-    graphics.ciblePanneau = graphics.cibleCamera = [](void* item, void* target, const void*) {
+    graphics.setPanelTarget = graphics.setCameraTarget = [](void* item, void* target, const void*) {
         static_cast<Surface*>(item)->target = target;
     };
-    graphics.effaceFond = [](void* item, const void*) { return static_cast<Surface*>(item)->color; };
-    graphics.effaceProfondeur = [](void* item, const void*) { return static_cast<Surface*>(item)->depth; };
-    graphics.regleEffacement = [](void* item, bool value, const void*) { static_cast<Surface*>(item)->color = value; };
-    graphics.regleEffacementProfondeur = [](void* item, bool value, const void*) {
+    graphics.setClearColor = [](void* item, const void*) { return static_cast<Surface*>(item)->color; };
+    graphics.clearDepth = [](void* item, const void*) { return static_cast<Surface*>(item)->depth; };
+    graphics.setClearFlags = [](void* item, bool value, const void*) { static_cast<Surface*>(item)->color = value; };
+    graphics.setDepthClear = [](void* item, bool value, const void*) {
         auto& panel = *static_cast<Surface*>(item);
         panel.depth = value;
         ++panel.depthWrites;
@@ -60,7 +60,7 @@ VueApi Graphics() {
 
 void VerifyRestoration(bool color, bool depth, bool getter, bool changeCamera, bool changePanel) {
     auto graphics = Graphics();
-    if (!getter) graphics.effaceProfondeur = nullptr;
+    if (!getter) graphics.clearDepth = nullptr;
     Texture originalCamera, originalPanel, replacement, other;
     Surface camera{&originalCamera, false, false}, panel{&originalPanel, color, depth};
     ViewTarget state{};
@@ -160,7 +160,7 @@ int main() {
         CHECK(!handle && detached == &replacement && !replacement.destroys && replacement.refs == 1);
         CHECK(!original.refs && !original.destroys && camera.target == &original && panel.target == &original);
         CHECK(panel.color && panel.depth && !panel.depthWrites);
-        graphics.detruitObjet(detached, nullptr);
+        graphics.destroyObject(detached, nullptr);
         graphics.release(detached);
         CHECK(!replacement.refs && replacement.destroys == 1);
     }

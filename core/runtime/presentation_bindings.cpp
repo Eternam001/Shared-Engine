@@ -10,165 +10,165 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-bool LieApiAudio(HMODULE jeu) {
+bool BindAudioApi(HMODULE gameModule) {
     viewBindings = {};
-    auto& audio = apiAudio;
+    auto& audio = audioApi;
     audio = {};
-    void* (*elementClasse)(void*) = nullptr;
-    std::int32_t (*tailleElemTableau)(const void*) = nullptr;
-    if (!Resolve(jeu, "il2cpp_class_get_element_class", elementClasse)
-        || !Resolve(jeu, "il2cpp_class_array_element_size", tailleElemTableau)) {
+    void* (*getElemClass)(void*) = nullptr;
+    std::int32_t (*arrayElemSize)(const void*) = nullptr;
+    if (!Resolve(gameModule, "il2cpp_class_get_element_class", getElemClass)
+        || !Resolve(gameModule, "il2cpp_class_array_element_size", arrayElemSize)) {
         return false;
     }
 
-    auto trouveChampParNomOuOffset = [](void* cls, const char* nom, size_t offsetSecours) -> void* {
+    auto findFieldByNameOrOffset = [](void* cls, const char* nameStr, size_t fallbackOffset) -> void* {
         if (!cls) return nullptr;
-        if (nom) {
-            if (void* f = api.classGetFieldFromName(cls, nom)) return f;
+        if (nameStr) {
+            if (void* f = api.classGetFieldFromName(cls, nameStr)) return f;
         }
-        if (offsetSecours && apiEtatOptionsPrete && apiEtatOptions.champSuivant && apiEtatOptions.offsetChamp) {
+        if (fallbackOffset && optionsStateApiReady && optionsStateApi.nextField && optionsStateApi.fieldOffset) {
             for (void* c = cls; c; c = api.classGetParent(c)) {
                 void* iter = nullptr;
-                while (void* f = apiEtatOptions.champSuivant(c, &iter)) {
-                    if ((apiEtatOptions.drapeauxChamp(f) & 0x10) != 0) continue;
-                    if (apiEtatOptions.offsetChamp(f) == offsetSecours) return f;
+                while (void* f = optionsStateApi.nextField(c, &iter)) {
+                    if ((optionsStateApi.fieldFlags(f) & 0x10) != 0) continue;
+                    if (optionsStateApi.fieldOffset(f) == fallbackOffset) return f;
                 }
             }
         }
         return nullptr;
     };
 
-    auto trouveChampBus = [](void* cls, void* classeBus) -> void* {
-        if (!cls || !classeBus || !apiEtatOptionsPrete || !apiEtatOptions.champSuivant) return nullptr;
+    auto findBusField = [](void* cls, void* busClass) -> void* {
+        if (!cls || !busClass || !optionsStateApiReady || !optionsStateApi.nextField) return nullptr;
         for (void* c = cls; c; c = api.classGetParent(c)) {
             void* iter = nullptr;
-            while (void* f = apiEtatOptions.champSuivant(c, &iter)) {
-                if ((apiEtatOptions.drapeauxChamp(f) & 0x10) != 0) continue;
-                const void* t = apiEtatOptions.typeChamp(f);
-                if (t && vueApi.classFromType(t) == classeBus) return f;
+            while (void* f = optionsStateApi.nextField(c, &iter)) {
+                if ((optionsStateApi.fieldFlags(f) & 0x10) != 0) continue;
+                const void* t = optionsStateApi.getFieldType(f);
+                if (t && viewApi.classFromType(t) == busClass) return f;
             }
         }
         return nullptr;
     };
 
-    void* classeBus = (apiEtatOptionsPrete && apiEtatOptions.bus)
-        ? vueApi.classFromType(apiEtatOptions.typeChamp(apiEtatOptions.bus))
+    void* busClass = (optionsStateApiReady && optionsStateApi.bus)
+        ? viewApi.classFromType(optionsStateApi.getFieldType(optionsStateApi.bus))
         : FindClass("", symbols::Bus_FallbackClass);
-    viewBindings.classeBus = classeBus;
+    viewBindings.busClass = busClass;
 
     // Audio initialization and playback
-    audio.classeAudioManager = FindClass("Ankama.AudioManagement", "AudioManager");
-    audio.classeEzn = FindClass("", symbols::Audio_ServiceClass);
-    if (audio.classeAudioManager) {
-        BindMethod(audio.classeAudioManager, "get_status", 0, audio.getStatus);
-        BindMethod(audio.classeAudioManager, "get_autoMuteWhenInactive", 0, audio.getAutoMute);
-        BindMethod(audio.classeAudioManager, "Mute", 1, audio.mute);
-        BindMethod(audio.classeAudioManager, "Pause", 1, audio.pause);
-        BindMethod(audio.classeAudioManager, "TryGetMute", 1, audio.tryGetMute);
-        BindMethod(audio.classeAudioManager, "ReleaseMusicInstance", 1, audio.releaseMusicInstance);
+    audio.audioManagerClass = FindClass("Ankama.AudioManagement", "AudioManager");
+    audio.eznClass = FindClass("", symbols::Audio_ServiceClass);
+    if (audio.audioManagerClass) {
+        BindMethod(audio.audioManagerClass, "get_status", 0, audio.getStatus);
+        BindMethod(audio.audioManagerClass, "get_autoMuteWhenInactive", 0, audio.getAutoMute);
+        BindMethod(audio.audioManagerClass, "Mute", 1, audio.mute);
+        BindMethod(audio.audioManagerClass, "Pause", 1, audio.pause);
+        BindMethod(audio.audioManagerClass, "TryGetMute", 1, audio.tryGetMute);
+        BindMethod(audio.audioManagerClass, "ReleaseMusicInstance", 1, audio.releaseMusicInstance);
     }
-    if (void* classeArray = FindClass("System", "Array")) {
-        BindMethod(classeArray, "GetEnumerator", 0, audio.arrayGetEnumerator);
+    if (void* arrayClass = FindClass("System", "Array")) {
+        BindMethod(arrayClass, "GetEnumerator", 0, audio.arrayGetEnumerator);
     }
-    if (apiCompositionVuePrete && apiFabriqueEntitesPrete && apiFabriqueEntites.classeObjet) {
-        void* tabVide = apiCompositionVue.alloueTableau(apiFabriqueEntites.classeObjet, 0);
-        if (tabVide) audio.tableauVideHandle = vueApi.keep(tabVide, false);
+    if (viewCompositionApiReady && entityFactoryApiReady && entityFactoryApi.objectClass) {
+        void* emptyArray = viewCompositionApi.allocArray(entityFactoryApi.objectClass, 0);
+        if (emptyArray) audio.emptyArrayHandle = viewApi.keep(emptyArray, false);
     }
-    if (audio.classeEzn) {
-        audio.champBusEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceBusField, 0x10);
-        audio.champAmbianceEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceAmbianceField, 0x60);
-        audio.champMusiqueEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceMusicField, 0x68);
-        audio.champPlaylistEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServicePlaylistField, 0x80);
-        audio.champDguoEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceInGameFlagField, 0x99);
-        audio.champGuidMusiqueEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceMusicGuidField, 0xC0);
-        audio.champGuidAmbianceEzn = trouveChampParNomOuOffset(audio.classeEzn, symbols::Audio_ServiceAmbianceGuidField, 0xC8);
-        BindMethod(audio.classeEzn, symbols::Audio_ApplyVolumesMethod, 0, audio.appliqueVolumesEzn);
-        BindMethod(audio.classeEzn, symbols::Audio_ApplyPlaylistMethod, 2, audio.appliquePlaylistEzn);
-        audio.stopSonsLocalisesEzn = nullptr;
-        if (audio.champPlaylistEzn && apiEtatOptionsPrete) {
-            void* clsPlaylistSet = vueApi.classFromType(apiEtatOptions.typeChamp(audio.champPlaylistEzn));
+    if (audio.eznClass) {
+        audio.eznBusField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceBusField, 0x10);
+        audio.eznAmbienceField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceAmbianceField, 0x60);
+        audio.eznMusicField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceMusicField, 0x68);
+        audio.eznPlaylistField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServicePlaylistField, 0x80);
+        audio.eznDguoField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceInGameFlagField, 0x99);
+        audio.eznMusicGuidField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceMusicGuidField, 0xC0);
+        audio.eznAmbienceGuidField = findFieldByNameOrOffset(audio.eznClass, symbols::Audio_ServiceAmbianceGuidField, 0xC8);
+        BindMethod(audio.eznClass, symbols::Audio_ApplyVolumesMethod, 0, audio.applyEznVolumes);
+        BindMethod(audio.eznClass, symbols::Audio_ApplyPlaylistMethod, 2, audio.applyEznPlaylist);
+        audio.stopEznPositionalSounds = nullptr;
+        if (audio.eznPlaylistField && optionsStateApiReady) {
+            void* clsPlaylistSet = viewApi.classFromType(optionsStateApi.getFieldType(audio.eznPlaylistField));
             if (clsPlaylistSet) {
-                audio.champPlaylistMusique = api.classGetFieldFromName(clsPlaylistSet, "musicPlaylist");
-                audio.champPlaylistAmbiance = api.classGetFieldFromName(clsPlaylistSet, "ambiantPlaylist");
-                audio.champPlaylistSnapshot = api.classGetFieldFromName(clsPlaylistSet, "snapshot");
-                if (audio.champPlaylistMusique) {
-                    void* clsPlaylist = vueApi.classFromType(apiEtatOptions.typeChamp(audio.champPlaylistMusique));
+                audio.playlistMusicField = api.classGetFieldFromName(clsPlaylistSet, "musicPlaylist");
+                audio.playlistAmbienceField = api.classGetFieldFromName(clsPlaylistSet, "ambiantPlaylist");
+                audio.playlistSnapshotField = api.classGetFieldFromName(clsPlaylistSet, "snapshot");
+                if (audio.playlistMusicField) {
+                    void* clsPlaylist = viewApi.classFromType(optionsStateApi.getFieldType(audio.playlistMusicField));
                     if (clsPlaylist) {
-                        audio.champPlaylistGuid = api.classGetFieldFromName(clsPlaylist, "fmodEventGuid");
+                        audio.playlistGuidField = api.classGetFieldFromName(clsPlaylist, "fmodEventGuid");
                     }
                 }
             }
         }
     }
     if (void* clsEyo = FindClass("", symbols::Audio_MasterServiceClass)) {
-        audio.champIsMasterEyo = trouveChampParNomOuOffset(clsEyo, symbols::Audio_MasterFlagBackingField, 0x50);
+        audio.eyoIsMasterField = findFieldByNameOrOffset(clsEyo, symbols::Audio_MasterFlagBackingField, 0x50);
     }
 
     // Monster aggression and cancellation
-    if (void* classeCts = FindClass("System.Threading", "CancellationTokenSource")) {
-        BindMethod(classeCts, "Cancel", 0, viewBindings.cancelCts);
+    if (void* ctsClass = FindClass("System.Threading", "CancellationTokenSource")) {
+        BindMethod(ctsClass, "Cancel", 0, viewBindings.cancelCts);
     }
-    if (void* classeEvh = FindClass("", symbols::Entities_AggroServiceClass)) {
-        viewBindings.champDqusEvh = trouveChampParNomOuOffset(classeEvh, symbols::Entities_AggroCtsDictField, 0x238);
-        viewBindings.champDqutEvh = trouveChampParNomOuOffset(classeEvh, symbols::Entities_AggroListField, 0x240);
-        viewBindings.champDquuEvh = trouveChampParNomOuOffset(classeEvh, symbols::Entities_AggroSingleCtsField, 0x248);
-        if (viewBindings.champDqusEvh && apiEtatOptionsPrete) {
-            void* clsDqus = vueApi.classFromType(apiEtatOptions.typeChamp(viewBindings.champDqusEvh));
+    if (void* evhClass = FindClass("", symbols::Entities_AggroServiceClass)) {
+        viewBindings.evhDqusField = findFieldByNameOrOffset(evhClass, symbols::Entities_AggroCtsDictField, 0x238);
+        viewBindings.evhDqutField = findFieldByNameOrOffset(evhClass, symbols::Entities_AggroListField, 0x240);
+        viewBindings.evhDquuField = findFieldByNameOrOffset(evhClass, symbols::Entities_AggroSingleCtsField, 0x248);
+        if (viewBindings.evhDqusField && optionsStateApiReady) {
+            void* clsDqus = viewApi.classFromType(optionsStateApi.getFieldType(viewBindings.evhDqusField));
             if (clsDqus) {
-                viewBindings.champDqusEntries = api.classGetFieldFromName(clsDqus, "_entries");
-                viewBindings.champDqusCount = api.classGetFieldFromName(clsDqus, "_count");
-                viewBindings.methodeDqusClear = vueApi.method(clsDqus, "Clear", 0);
-                void* clsTab = viewBindings.champDqusEntries
-                    ? vueApi.classFromType(apiEtatOptions.typeChamp(viewBindings.champDqusEntries)) : nullptr;
-                void* clsEntree = clsTab ? elementClasse(clsTab) : nullptr;
-                void* chH = clsEntree ? api.classGetFieldFromName(clsEntree, "hashCode") : nullptr;
-                void* chV = clsEntree ? api.classGetFieldFromName(clsEntree, "value") : nullptr;
-                if (clsEntree && chH && chV) {
-                    const size_t oH = apiEtatOptions.offsetChamp(chH);
-                    const size_t oV = apiEtatOptions.offsetChamp(chV);
+                viewBindings.dqusEntriesField = api.classGetFieldFromName(clsDqus, "_entries");
+                viewBindings.dqusCountField = api.classGetFieldFromName(clsDqus, "_count");
+                viewBindings.dqusClearMethod = viewApi.method(clsDqus, "Clear", 0);
+                void* clsTab = viewBindings.dqusEntriesField
+                    ? viewApi.classFromType(optionsStateApi.getFieldType(viewBindings.dqusEntriesField)) : nullptr;
+                void* entryCls = clsTab ? getElemClass(clsTab) : nullptr;
+                void* chH = entryCls ? api.classGetFieldFromName(entryCls, "hashCode") : nullptr;
+                void* chV = entryCls ? api.classGetFieldFromName(entryCls, "value") : nullptr;
+                if (entryCls && chH && chV) {
+                    const size_t oH = optionsStateApi.fieldOffset(chH);
+                    const size_t oV = optionsStateApi.fieldOffset(chV);
                     if (oH >= 16 && oV >= 16) {
-                        viewBindings.tailleEntreeDqus = tailleElemTableau(clsEntree);
-                        viewBindings.offsetHashDqus = oH - 16;
-                        viewBindings.offsetValueDqus = oV - 16;
+                        viewBindings.dqusEntryStride = arrayElemSize(entryCls);
+                        viewBindings.dqusHashOffset = oH - 16;
+                        viewBindings.dqusValueOffset = oV - 16;
                     }
                 }
             }
         }
-        if (viewBindings.champDqutEvh && apiEtatOptionsPrete) {
-            void* clsDqut = vueApi.classFromType(apiEtatOptions.typeChamp(viewBindings.champDqutEvh));
-            if (clsDqut) viewBindings.methodeDqutClear = vueApi.method(clsDqut, "Clear", 0);
+        if (viewBindings.evhDqutField && optionsStateApiReady) {
+            void* clsDqut = viewApi.classFromType(optionsStateApi.getFieldType(viewBindings.evhDqutField));
+            if (clsDqut) viewBindings.dqutClearMethod = viewApi.method(clsDqut, "Clear", 0);
         }
     }
 
     // Entity icon registry
-    if (void* classeEwm = FindClass("", symbols::Entities_IconServiceClass)) {
-        viewBindings.champDraiEwm = trouveChampParNomOuOffset(classeEwm, symbols::Entities_IconServiceDictField, 0x50);
-        if (viewBindings.champDraiEwm && apiEtatOptionsPrete) {
-            void* clsDrai = vueApi.classFromType(apiEtatOptions.typeChamp(viewBindings.champDraiEwm));
+    if (void* ewmClass = FindClass("", symbols::Entities_IconServiceClass)) {
+        viewBindings.ewmDraiField = findFieldByNameOrOffset(ewmClass, symbols::Entities_IconServiceDictField, 0x50);
+        if (viewBindings.ewmDraiField && optionsStateApiReady) {
+            void* clsDrai = viewApi.classFromType(optionsStateApi.getFieldType(viewBindings.ewmDraiField));
             if (clsDrai) {
-                viewBindings.champDraiEntries = api.classGetFieldFromName(clsDrai, "_entries");
-                viewBindings.champDraiCount = api.classGetFieldFromName(clsDrai, "_count");
-                void* clsTab = viewBindings.champDraiEntries
-                    ? vueApi.classFromType(apiEtatOptions.typeChamp(viewBindings.champDraiEntries)) : nullptr;
-                void* clsEntree = clsTab ? elementClasse(clsTab) : nullptr;
-                void* chH = clsEntree ? api.classGetFieldFromName(clsEntree, "hashCode") : nullptr;
-                void* chK = clsEntree ? api.classGetFieldFromName(clsEntree, "key") : nullptr;
-                if (clsEntree && chH && chK) {
-                    const size_t oH = apiEtatOptions.offsetChamp(chH);
-                    const size_t oK = apiEtatOptions.offsetChamp(chK);
+                viewBindings.draiEntriesField = api.classGetFieldFromName(clsDrai, "_entries");
+                viewBindings.draiCountField = api.classGetFieldFromName(clsDrai, "_count");
+                void* clsTab = viewBindings.draiEntriesField
+                    ? viewApi.classFromType(optionsStateApi.getFieldType(viewBindings.draiEntriesField)) : nullptr;
+                void* entryCls = clsTab ? getElemClass(clsTab) : nullptr;
+                void* chH = entryCls ? api.classGetFieldFromName(entryCls, "hashCode") : nullptr;
+                void* chK = entryCls ? api.classGetFieldFromName(entryCls, "key") : nullptr;
+                if (entryCls && chH && chK) {
+                    const size_t oH = optionsStateApi.fieldOffset(chH);
+                    const size_t oK = optionsStateApi.fieldOffset(chK);
                     if (oH >= 16 && oK >= 16) {
-                        viewBindings.tailleEntreeDrai = tailleElemTableau(clsEntree);
-                        viewBindings.offsetHashDrai = oH - 16;
-                        viewBindings.offsetKeyDrai = oK - 16;
+                        viewBindings.draiEntryStride = arrayElemSize(entryCls);
+                        viewBindings.draiHashOffset = oH - 16;
+                        viewBindings.draiKeyOffset = oK - 16;
                     }
                 }
             }
         }
-        void* classeInt64 = FindClass("System", "Int64");
+        void* int64Class = FindClass("System", "Int64");
         void* iter = nullptr;
-        while (const void* m = vueApi.methods(classeEwm, &iter)) {
-            if (std::strcmp(vueApi.methodName(m), "Remove") == 0 && vueApi.paramCount(m) == 1
-                && classeInt64 && vueApi.classFromType(vueApi.parameter(m, 0)) == classeInt64) {
+        while (const void* m = viewApi.methods(ewmClass, &iter)) {
+            if (std::strcmp(viewApi.methodName(m), "Remove") == 0 && viewApi.paramCount(m) == 1
+                && int64Class && viewApi.classFromType(viewApi.parameter(m, 0)) == int64Class) {
                 BindMethod(m, viewBindings.removeIconEntityEwm);
                 break;
             }
@@ -177,27 +177,27 @@ bool LieApiAudio(HMODULE jeu) {
 
     // Creature mode and combat tooltips
     if (void* clsExt = FindClass("", symbols::Fight_CreatureModeServiceClass)) {
-        viewBindings.classeExt = clsExt;
-        viewBindings.champBusExt = trouveChampBus(clsExt, classeBus);
+        viewBindings.extClass = clsExt;
+        viewBindings.extBusField = findBusField(clsExt, busClass);
     }
     if (void* clsFxw = FindClass("", symbols::Fight_TooltipBannerServiceClass)) {
-        viewBindings.champBusFxw = trouveChampBus(clsFxw, classeBus);
+        viewBindings.fxwBusField = findBusField(clsFxw, busClass);
     }
     if (void* clsFyu = FindClass("", symbols::Fight_TooltipBuilderServiceClass)) {
-        viewBindings.champBusFyu = trouveChampBus(clsFyu, classeBus);
+        viewBindings.fyuBusField = findBusField(clsFyu, busClass);
     }
     if (void* clsAuthPz = FindClass("", symbols::Network_ConnectionClass)) {
-        viewBindings.champBusAuthPz = api.classGetFieldFromName(clsAuthPz, symbols::Network_ConnectionBusField);
-        if (!viewBindings.champBusAuthPz) {
-            viewBindings.champBusAuthPz = trouveChampBus(clsAuthPz, classeBus);
+        viewBindings.authPzBusField = api.classGetFieldFromName(clsAuthPz, symbols::Network_ConnectionBusField);
+        if (!viewBindings.authPzBusField) {
+            viewBindings.authPzBusField = findBusField(clsAuthPz, busClass);
         }
     }
     if (void* clsManip = FindClass("UnityEngine.UIElements", "Manipulator")) {
-        BindMethod(clsManip, "get_target", 0, viewBindings.manipulateurTarget);
+        BindMethod(clsManip, "get_target", 0, viewBindings.manipulatorTarget);
     }
 
-    const bool readyForCallbacks = audio.getStatus && audio.mute && audio.arrayGetEnumerator && audio.tableauVideHandle
-        && audio.champBusEzn != nullptr;
+    const bool readyForCallbacks = audio.getStatus && audio.mute && audio.arrayGetEnumerator && audio.emptyArrayHandle
+        && audio.eznBusField != nullptr;
     // The existing startup contract publishes the callback tables together.
     viewBindings.initialized = readyForCallbacks;
     return readyForCallbacks;

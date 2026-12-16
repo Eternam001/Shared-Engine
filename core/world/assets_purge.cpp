@@ -15,68 +15,68 @@ namespace shared_engine {
 namespace {
 
 // Reuse the staging allocation between sweeps. No retained handles between calls.
-std::vector<AssetAnimeDiffere> animationBatch;
+std::vector<DeferredAnimatedAsset> animationBatch;
 
-bool LitMapIdDepuisUe(void* ue, std::int64_t& mapActuelle, std::int64_t& mapAffichee) {
-    mapActuelle = 0;
-    mapAffichee = 0;
-    if (!ue || !apiCartePrete) return false;
+bool ReadMapIdFromUe(void* ue, std::int64_t& currMap, std::int64_t& displayedMap) {
+    currMap = 0;
+    displayedMap = 0;
+    if (!ue || !mapApiReady) return false;
     void* tu = nullptr;
     void* tt = nullptr;
-    api.fieldGetValue(ue, apiCarte.champTuRenduUe, &tu);
-    api.fieldGetValue(ue, apiCarte.champTtRenduUe, &tt);
-    if (tu) api.fieldGetValue(tu, apiCarte.champMapIdTu, &mapActuelle);
-    if (tt) api.fieldGetValue(tt, apiCarte.champMapIdTt, &mapAffichee);
+    api.fieldGetValue(ue, mapApi.ueRenderedTuField, &tu);
+    api.fieldGetValue(ue, mapApi.ueRenderedTtField, &tt);
+    if (tu) api.fieldGetValue(tu, mapApi.tuMapIdField, &currMap);
+    if (tt) api.fieldGetValue(tt, mapApi.ttMapIdField, &displayedMap);
     return tu != nullptr || tt != nullptr;
 }
 
-bool LitMapIdPreloadDepuisUe(void* ue, std::int64_t& mapPreload) {
+bool ReadPreloadMapIdFromUe(void* ue, std::int64_t& mapPreload) {
     mapPreload = 0;
-    if (!ue || !apiCartePrete || !apiCarte.champStagingTtTu) return false;
+    if (!ue || !mapApiReady || !mapApi.tuStagingTtField) return false;
     void* tu = nullptr;
-    api.fieldGetValue(ue, apiCarte.champTuRenduUe, &tu);
+    api.fieldGetValue(ue, mapApi.ueRenderedTuField, &tu);
     if (!tu) return false;
     void* stagingTt = nullptr;
-    api.fieldGetValue(tu, apiCarte.champStagingTtTu, &stagingTt);
+    api.fieldGetValue(tu, mapApi.tuStagingTtField, &stagingTt);
     if (!stagingTt) return false;
-    api.fieldGetValue(stagingTt, apiCarte.champMapIdTt, &mapPreload);
+    api.fieldGetValue(stagingTt, mapApi.ttMapIdField, &mapPreload);
     return true;
 }
 
-void CollecteAssetsAnimesScene(SceneUnity scene) {
-    if (!SceneDisponible(scene)) return;
-    void** racines = nullptr;
-    std::uint32_t nbRacines = 0;
-    if (!LitRacinesScene(scene, racines, nbRacines)) return;
-    for (std::uint32_t i = 0; i < nbRacines; ++i) {
-        void* racine = racines[i];
-        if (!vueApi.isAlive(racine, nullptr)) continue;
-        void* liste = apiMonde.objetsRendus(racine, apiCarte.typeAnimator2D, true, nullptr);
-        if (!liste) continue;
-        const auto nbAnims = apiMonde.tailleTableau(liste);
-        auto* anims = reinterpret_cast<void**>(static_cast<char*>(liste) + apiMonde.enteteTableau());
-        for (std::uint32_t j = 0; j < nbAnims; ++j) {
+void CollectSceneAnimatedAssets(UnityScene scene) {
+    if (!IsSceneAvailable(scene)) return;
+    void** rootsList = nullptr;
+    std::uint32_t rootCount = 0;
+    if (!ReadSceneRoots(scene, rootsList, rootCount)) return;
+    for (std::uint32_t i = 0; i < rootCount; ++i) {
+        void* rootNode = rootsList[i];
+        if (!viewApi.isAlive(rootNode, nullptr)) continue;
+        void* listPtr = worldApi.getRenderersInChildren(rootNode, mapApi.animator2DType, true, nullptr);
+        if (!listPtr) continue;
+        const auto animCount = worldApi.arrayLength(listPtr);
+        auto* anims = reinterpret_cast<void**>(static_cast<char*>(listPtr) + worldApi.arrayHeaderBytes());
+        for (std::uint32_t j = 0; j < animCount; ++j) {
             void* anim = anims[j];
-            if (!vueApi.isAlive(anim, nullptr)) continue;
+            if (!viewApi.isAlive(anim, nullptr)) continue;
             void* def = nullptr;
             void* skin = nullptr;
-            void* listeSkins = nullptr;
-            api.fieldGetValue(anim, apiCarte.champAnimDefinition, &def);
-            api.fieldGetValue(anim, apiCarte.champAnimSkin, &skin);
-            api.fieldGetValue(anim, apiCarte.champAnimSkinsListe, &listeSkins);
-            if (def) assetsAnimesVivants.push_back(def);
-            if (skin) assetsAnimesVivants.push_back(skin);
-            if (listeSkins) {
-                int taille = 0;
+            void* skinsList = nullptr;
+            api.fieldGetValue(anim, mapApi.animDefinitionField, &def);
+            api.fieldGetValue(anim, mapApi.animSkinField, &skin);
+            api.fieldGetValue(anim, mapApi.animSkinsListField, &skinsList);
+            if (def) liveAnimatedAssets.push_back(def);
+            if (skin) liveAnimatedAssets.push_back(skin);
+            if (skinsList) {
+                int byteSize = 0;
                 void* items = nullptr;
-                api.fieldGetValue(listeSkins, apiCarte.champListeSkinsTaille, &taille);
-                api.fieldGetValue(listeSkins, apiCarte.champListeSkinsItems, &items);
-                if (taille > 0 && items) {
-                    const auto cap = apiMonde.tailleTableau(items);
-                    const auto n = static_cast<std::uint32_t>(taille) <= cap ? static_cast<std::uint32_t>(taille) : cap;
-                    auto* elems = reinterpret_cast<void**>(static_cast<char*>(items) + apiMonde.enteteTableau());
+                api.fieldGetValue(skinsList, mapApi.skinsListSizeField, &byteSize);
+                api.fieldGetValue(skinsList, mapApi.skinsListItemsField, &items);
+                if (byteSize > 0 && items) {
+                    const auto cap = worldApi.arrayLength(items);
+                    const auto n = static_cast<std::uint32_t>(byteSize) <= cap ? static_cast<std::uint32_t>(byteSize) : cap;
+                    auto* elems = reinterpret_cast<void**>(static_cast<char*>(items) + worldApi.arrayHeaderBytes());
                     for (std::uint32_t k = 0; k < n; ++k) {
-                        if (elems[k]) assetsAnimesVivants.push_back(elems[k]);
+                        if (elems[k]) liveAnimatedAssets.push_back(elems[k]);
                     }
                 }
             }
@@ -84,43 +84,43 @@ void CollecteAssetsAnimesScene(SceneUnity scene) {
     }
 }
 
-void PrepareAssetsAnimesVivants() {
-    if (!MondeSecondaireActif() || !apiCartePrete || !apiMondePrete || !apiCarte.typeAnimator2D) {
-        assetsAnimesVivants.clear();
-        trameCacheAssetsAnimes = -1;
+void PrepareLiveAnimatedAssets() {
+    if (!IsSecondaryWorldActive() || !mapApiReady || !worldApiReady || !mapApi.animator2DType) {
+        liveAnimatedAssets.clear();
+        animatedAssetsCacheFrame = -1;
         return;
     }
     // Definitions and skins share the same live Animator2D inventory for this frame.
-    const int trame = apiMonde.trame ? apiMonde.trame() : -1;
-    if (trame >= 0 && trame == trameCacheAssetsAnimes) return;
-    assetsAnimesVivants.clear();
+    const int frameCount = worldApi.frameCount ? worldApi.frameCount() : -1;
+    if (frameCount >= 0 && frameCount == animatedAssetsCacheFrame) return;
+    liveAnimatedAssets.clear();
     for (int s = 0; s < MAX_SESSIONS; ++s) {
-        if (s == 0 || mondes[s].cree) {
-            CollecteAssetsAnimesScene(rendusSessions[s].scene);
+        if (s == 0 || worlds[s].created) {
+            CollectSceneAnimatedAssets(sessionRenders[s].scene);
         }
     }
-    std::sort(assetsAnimesVivants.begin(), assetsAnimesVivants.end());
-    assetsAnimesVivants.erase(std::unique(assetsAnimesVivants.begin(), assetsAnimesVivants.end()),
-                              assetsAnimesVivants.end());
-    trameCacheAssetsAnimes = trame;
+    std::sort(liveAnimatedAssets.begin(), liveAnimatedAssets.end());
+    liveAnimatedAssets.erase(std::unique(liveAnimatedAssets.begin(), liveAnimatedAssets.end()),
+                              liveAnimatedAssets.end());
+    animatedAssetsCacheFrame = frameCount;
 }
 
-bool TextureUtiliseeParUe(void* ue, void* texture) {
-    if (!ue || !texture || !apiCartePrete) return false;
+bool IsTextureUsedByUe(void* ue, void* texture) {
+    if (!ue || !texture || !mapApiReady) return false;
     void* tt = nullptr;
-    api.fieldGetValue(ue, apiCarte.champTtRenduUe, &tt);
+    api.fieldGetValue(ue, mapApi.ueRenderedTtField, &tt);
     if (tt) {
-        void* listeTex = nullptr;
-        api.fieldGetValue(tt, apiCarte.champTexturesTt, &listeTex);
-        if (listeTex) {
-            int taille = 0;
+        void* texList = nullptr;
+        api.fieldGetValue(tt, mapApi.ttTexturesField, &texList);
+        if (texList) {
+            int byteSize = 0;
             void* items = nullptr;
-            api.fieldGetValue(listeTex, apiCarte.champListeTexTaille, &taille);
-            api.fieldGetValue(listeTex, apiCarte.champListeTexItems, &items);
-            if (taille > 0 && items) {
-                const auto cap = apiMonde.tailleTableau(items);
-                const auto n = static_cast<std::uint32_t>(taille) <= cap ? static_cast<std::uint32_t>(taille) : cap;
-                auto* elems = reinterpret_cast<void**>(static_cast<char*>(items) + apiMonde.enteteTableau());
+            api.fieldGetValue(texList, mapApi.texListSizeField, &byteSize);
+            api.fieldGetValue(texList, mapApi.texListItemsField, &items);
+            if (byteSize > 0 && items) {
+                const auto cap = worldApi.arrayLength(items);
+                const auto n = static_cast<std::uint32_t>(byteSize) <= cap ? static_cast<std::uint32_t>(byteSize) : cap;
+                auto* elems = reinterpret_cast<void**>(static_cast<char*>(items) + worldApi.arrayHeaderBytes());
                 for (std::uint32_t i = 0; i < n; ++i) {
                     if (elems[i] == texture) return true;
                 }
@@ -128,28 +128,28 @@ bool TextureUtiliseeParUe(void* ue, void* texture) {
         }
     }
     void* tu = nullptr;
-    api.fieldGetValue(ue, apiCarte.champTuRenduUe, &tu);
+    api.fieldGetValue(ue, mapApi.ueRenderedTuField, &tu);
     if (tu) {
-        for (void* champ : apiCarte.champsTexturesTu) {
+        for (void* fieldPtr : mapApi.tuTextureFields) {
             void* tex = nullptr;
-            api.fieldGetValue(tu, champ, &tex);
+            api.fieldGetValue(tu, fieldPtr, &tex);
             if (tex == texture) return true;
         }
     }
     return false;
 }
 
-thread_local int profondeurAssetClean = 0;
-thread_local bool bypassProtectionUuCarte = false;
+thread_local int assetCleanDepth = 0;
+thread_local bool bypassUuMapGuard = false;
 
-void CollecteCartesProtegees(std::vector<std::int64_t>& out) {
+void CollectProtectedMaps(std::vector<std::int64_t>& out) {
     out.clear();
     out.reserve(MAX_SESSIONS * 2);
     for (int idx = 0; idx < MAX_SESSIONS; ++idx) {
-        void* ue = rendusSessions[idx].proprietaireCarte
-            ? vueApi.target(rendusSessions[idx].proprietaireCarte) : nullptr;
+        void* ue = sessionRenders[idx].mapOwner
+            ? viewApi.target(sessionRenders[idx].mapOwner) : nullptr;
         std::int64_t cur = 0, prev = 0;
-        if (!LitMapIdDepuisUe(ue, cur, prev)) continue;
+        if (!ReadMapIdFromUe(ue, cur, prev)) continue;
         if (cur != 0) out.push_back(cur);
         if (prev != 0) out.push_back(prev);
     }
@@ -157,147 +157,147 @@ void CollecteCartesProtegees(std::vector<std::int64_t>& out) {
 
 // A nonzero staging mapId marks an unfinished load. Once ElementAtlas textures
 // are built, the map no longer needs its raw d0 sprites.
-void CollecteCartesPreloadProtegees(std::vector<std::int64_t>& out, int sessionExclue) {
+void CollectProtectedPreloadMaps(std::vector<std::int64_t>& out, int excludedSession) {
     out.clear();
-    if (!apiCartePrete || !apiCarte.champStagingTtTu) {
-        CollecteCartesProtegees(out);
+    if (!mapApiReady || !mapApi.tuStagingTtField) {
+        CollectProtectedMaps(out);
         return;
     }
     out.reserve(MAX_SESSIONS);
     for (int idx = 0; idx < MAX_SESSIONS; ++idx) {
-        if (idx == sessionExclue) continue;
-        void* ue = rendusSessions[idx].proprietaireCarte
-            ? vueApi.target(rendusSessions[idx].proprietaireCarte) : nullptr;
+        if (idx == excludedSession) continue;
+        void* ue = sessionRenders[idx].mapOwner
+            ? viewApi.target(sessionRenders[idx].mapOwner) : nullptr;
         std::int64_t stagingMapId = 0;
-        if (!LitMapIdPreloadDepuisUe(ue, stagingMapId)) continue;
+        if (!ReadPreloadMapIdFromUe(ue, stagingMapId)) continue;
         if (stagingMapId != 0) out.push_back(stagingMapId);
     }
 }
 
-void DiffereCarteUu(int ensemble, std::int64_t mapId, void* cleChaine) {
-    const ULONGLONG maintenant = GetTickCount64();
-    for (auto& e : cartesUuDifferees) {
-        if (e.ensemble == ensemble && e.mapId == mapId) {
-            e.differeeDepuisMs = maintenant;
+void DeferUuMap(int bundle, std::int64_t mapId, void* keyString) {
+    const ULONGLONG nowTick = GetTickCount64();
+    for (auto& e : deferredUuMaps) {
+        if (e.bundle == bundle && e.mapId == mapId) {
+            e.deferredSinceMs = nowTick;
             return;
         }
     }
-    if (cleChaine) {
-        if (void* h = vueApi.keep(cleChaine, false)) {
-            cartesUuDifferees.push_back({ensemble, mapId, h, maintenant});
+    if (keyString) {
+        if (void* h = viewApi.keep(keyString, false)) {
+            deferredUuMaps.push_back({bundle, mapId, h, nowTick});
         }
     }
 }
 
-void PurgeCartesUuDifferees(const std::vector<std::int64_t>& cartesProtegees,
-                            const std::vector<std::int64_t>* cartesPreloadProtegees = nullptr,
-                            bool ignorerDelai = false) {
-    static bool enCours = false;
-    if (enCours || cartesUuDifferees.empty() || !apiCartePrete || !apiCarte.releaseCarteUu) return;
-    ScopedBoolFlag gardeEnCours(enCours);
+void PurgeDeferredUuMaps(const std::vector<std::int64_t>& protectedMaps,
+                            const std::vector<std::int64_t>* protectedPreloadMaps = nullptr,
+                            bool ignoreDelay = false) {
+    static bool inProgressFlag = false;
+    if (inProgressFlag || deferredUuMaps.empty() || !mapApiReady || !mapApi.uuReleaseMap) return;
+    ScopedBoolFlag activeGuard(inProgressFlag);
     std::vector<std::int64_t> preloadLocal;
-    const auto* preloadFiltre = cartesPreloadProtegees;
-    const bool filtrePreloadActif = apiCarte.champStagingTtTu != nullptr;
-    if (filtrePreloadActif && !preloadFiltre) {
-        for (const auto& item : cartesUuDifferees) {
-            if (item.ensemble == 0) {
-                CollecteCartesPreloadProtegees(preloadLocal, SESSION_INDETERMINEE);
-                preloadFiltre = &preloadLocal;
+    const auto* preloadFilter = protectedPreloadMaps;
+    const bool preloadFilterActive = mapApi.tuStagingTtField != nullptr;
+    if (preloadFilterActive && !preloadFilter) {
+        for (const auto& item : deferredUuMaps) {
+            if (item.bundle == 0) {
+                CollectProtectedPreloadMaps(preloadLocal, UNKNOWN_SESSION);
+                preloadFilter = &preloadLocal;
                 break;
             }
         }
     }
-    const ULONGLONG maintenant = GetTickCount64();
-    std::vector<CarteUuDifferee> aLiberer;
-    CompactDeferred(cartesUuDifferees, [&](const CarteUuDifferee& item) {
-        void* cle = item.cleHandle ? vueApi.target(item.cleHandle) : nullptr;
-        if (!cle) {
-            if (item.cleHandle) vueApi.release(item.cleHandle);
+    const ULONGLONG nowTick = GetTickCount64();
+    std::vector<DeferredUuMap> toRelease;
+    CompactDeferred(deferredUuMaps, [&](const DeferredUuMap& item) {
+        void* keyVal = item.keyHandle ? viewApi.target(item.keyHandle) : nullptr;
+        if (!keyVal) {
+            if (item.keyHandle) viewApi.release(item.keyHandle);
             return true;
         }
-        const bool estPreloadD0 = (item.ensemble == 0 && filtrePreloadActif && preloadFiltre != nullptr);
-        const auto& liste = estPreloadD0 ? *preloadFiltre : cartesProtegees;
-        const bool protegee = std::find(liste.begin(), liste.end(), item.mapId) != liste.end();
-        if (protegee || (!estPreloadD0 && !ignorerDelai && maintenant - item.differeeDepuisMs < 2000ULL)) return false;
-        aLiberer.push_back(item);
+        const bool isPreloadD0 = (item.bundle == 0 && preloadFilterActive && preloadFilter != nullptr);
+        const auto& listPtr = isPreloadD0 ? *preloadFilter : protectedMaps;
+        const bool isProtected = std::find(listPtr.begin(), listPtr.end(), item.mapId) != listPtr.end();
+        if (isProtected || (!isPreloadD0 && !ignoreDelay && nowTick - item.deferredSinceMs < 2000ULL)) return false;
+        toRelease.push_back(item);
         return true;
     });
-    TrimIdleQueue(cartesUuDifferees);
+    TrimIdleQueue(deferredUuMaps);
     {
-        ScopedBoolFlag gardeBypass(bypassProtectionUuCarte);
-        for (const auto& e : aLiberer) {
-            if (void* cle = e.cleHandle ? vueApi.target(e.cleHandle) : nullptr) {
-                apiCarte.releaseCarteUu(e.ensemble, cle, nullptr);
-                ++totalUuDifferesLiberes;
-                if (e.ensemble == 0) ++totalUuPreloadD0Liberes;
+        ScopedBoolFlag bypassGuard(bypassUuMapGuard);
+        for (const auto& e : toRelease) {
+            if (void* keyVal = e.keyHandle ? viewApi.target(e.keyHandle) : nullptr) {
+                mapApi.uuReleaseMap(e.bundle, keyVal, nullptr);
+                ++totalDeferredUuReleased;
+                if (e.bundle == 0) ++totalPreloadD0UuReleased;
             }
-            if (e.cleHandle) vueApi.release(e.cleHandle);
+            if (e.keyHandle) viewApi.release(e.keyHandle);
         }
     }
-    if (!aLiberer.empty() && !purgeUuDiffereeObservee) {
-        purgeUuDiffereeObservee = true;
+    if (!toRelease.empty() && !deferredUuPurgeObserved) {
+        deferredUuPurgeObserved = true;
         LogVerbose("world=deferred_map_purge_active");
     }
 }
 
-void PurgeTexturesCarteDifferees(const std::vector<std::int64_t>& cartesProtegees) {
-    static bool enCours = false;
-    if (enCours || texturesCarteDifferees.empty() || !apiCartePrete || !apiMondePrete) return;
-    ScopedBoolFlag gardeEnCours(enCours);
-    std::vector<TextureCarteDifferee> aDetruire;
-    CompactDeferred(texturesCarteDifferees, [&](const TextureCarteDifferee& item) {
-        void* tex = item.handle ? vueApi.target(item.handle) : nullptr;
-        if (!tex || !vueApi.isAlive(tex, nullptr)) {
-            if (item.handle) vueApi.release(item.handle);
+void PurgeDeferredMapTextures(const std::vector<std::int64_t>& protectedMaps) {
+    static bool inProgressFlag = false;
+    if (inProgressFlag || deferredMapTextures.empty() || !mapApiReady || !worldApiReady) return;
+    ScopedBoolFlag activeGuard(inProgressFlag);
+    std::vector<DeferredMapTexture> toDestroy;
+    CompactDeferred(deferredMapTextures, [&](const DeferredMapTexture& item) {
+        void* tex = item.handle ? viewApi.target(item.handle) : nullptr;
+        if (!tex || !viewApi.isAlive(tex, nullptr)) {
+            if (item.handle) viewApi.release(item.handle);
             return true;
         }
-        bool utilisee = (item.mapId != 0
-            && std::find(cartesProtegees.begin(), cartesProtegees.end(), item.mapId) != cartesProtegees.end());
-        if (!utilisee) {
+        bool isUsed = (item.mapId != 0
+            && std::find(protectedMaps.begin(), protectedMaps.end(), item.mapId) != protectedMaps.end());
+        if (!isUsed) {
             for (int i = 0; i < MAX_SESSIONS; ++i) {
-                void* ue = rendusSessions[i].proprietaireCarte
-                    ? vueApi.target(rendusSessions[i].proprietaireCarte) : nullptr;
-                if (TextureUtiliseeParUe(ue, tex)) {
-                    utilisee = true;
+                void* ue = sessionRenders[i].mapOwner
+                    ? viewApi.target(sessionRenders[i].mapOwner) : nullptr;
+                if (IsTextureUsedByUe(ue, tex)) {
+                    isUsed = true;
                     break;
                 }
             }
         }
-        if (!utilisee) aDetruire.push_back(item);
-        return !utilisee;
+        if (!isUsed) toDestroy.push_back(item);
+        return !isUsed;
     });
-    TrimIdleQueue(texturesCarteDifferees);
-    for (const auto& e : aDetruire) {
-        void* tex = e.handle ? vueApi.target(e.handle) : nullptr;
-        if (tex && vueApi.isAlive(tex, nullptr)) {
-            reinterpret_cast<void (*)(void*, bool, const void*)>(e.original)(tex, e.autoriseAssets, e.methode);
-            ++totalTexDiffereesLiberees;
+    TrimIdleQueue(deferredMapTextures);
+    for (const auto& e : toDestroy) {
+        void* tex = e.handle ? viewApi.target(e.handle) : nullptr;
+        if (tex && viewApi.isAlive(tex, nullptr)) {
+            reinterpret_cast<void (*)(void*, bool, const void*)>(e.original)(tex, e.allowAssets, e.methodInfo);
+            ++totalDeferredTexReleased;
         }
-        if (e.handle) vueApi.release(e.handle);
+        if (e.handle) viewApi.release(e.handle);
     }
-    if (!aDetruire.empty() && !purgeTexDiffereeObservee) {
-        purgeTexDiffereeObservee = true;
+    if (!toDestroy.empty() && !deferredTexPurgeObserved) {
+        deferredTexPurgeObserved = true;
         LogVerbose("world=deferred_map_texture_purge_active");
     }
 }
 
-void PurgeAssetsAnimesDifferes(bool sansBudget = false) {
-    static bool enCours = false;
-    if (enCours || assetsAnimesDifferees.empty()) return;
-    ScopedBoolFlag gardeEnCours(enCours);
-    const auto debut = PerfHorloge();
-    CompactDeferred(assetsAnimesDifferees, [](const AssetAnimeDiffere& item) {
-        void* ptr = item.handle ? vueApi.target(item.handle) : nullptr;
-        if (!ptr || !vueApi.isAlive(ptr, nullptr)) {
-            if (item.handle) vueApi.release(item.handle);
+void PurgeDeferredAnimatedAssets(bool unbudgeted = false) {
+    static bool inProgressFlag = false;
+    if (inProgressFlag || deferredAnimatedAssets.empty()) return;
+    ScopedBoolFlag activeGuard(inProgressFlag);
+    const auto start = PerfClock();
+    CompactDeferred(deferredAnimatedAssets, [](const DeferredAnimatedAsset& item) {
+        void* ptr = item.handle ? viewApi.target(item.handle) : nullptr;
+        if (!ptr || !viewApi.isAlive(ptr, nullptr)) {
+            if (item.handle) viewApi.release(item.handle);
             return true;
         }
-        if (std::binary_search(assetsAnimesVivants.begin(), assetsAnimesVivants.end(), ptr)) return false;
+        if (std::binary_search(liveAnimatedAssets.begin(), liveAnimatedAssets.end(), ptr)) return false;
         animationBatch.push_back(item);
         return true;
     });
     if (animationBatch.empty()) {
-        TrimIdleQueue(assetsAnimesDifferees);
+        TrimIdleQueue(deferredAnimatedAssets);
     } else {
         static const std::uint64_t budgetTicks = []() -> std::uint64_t {
             LARGE_INTEGER freq{};
@@ -305,21 +305,21 @@ void PurgeAssetsAnimesDifferes(bool sansBudget = false) {
             return static_cast<std::uint64_t>(freq.QuadPart) * 3ULL / 1000ULL;
         }();
         void* ptr = nullptr;
-        const auto liberesCeTour = DrainDeferred(animationBatch, assetsAnimesDifferees,
-            [&ptr](const AssetAnimeDiffere& e) {
-                if (!ptr) ptr = vueApi.target(e.handle);
-                if (!ptr || !vueApi.isAlive(ptr, nullptr)) return false;
-                reinterpret_cast<void (*)(void*, const void*)>(e.original)(ptr, e.methode);
-                ++totalMhyDifferesLiberes;
+        const auto releasedThisPass = DrainDeferred(animationBatch, deferredAnimatedAssets,
+            [&ptr](const DeferredAnimatedAsset& e) {
+                if (!ptr) ptr = viewApi.target(e.handle);
+                if (!ptr || !viewApi.isAlive(ptr, nullptr)) return false;
+                reinterpret_cast<void (*)(void*, const void*)>(e.original)(ptr, e.methodInfo);
+                ++totalDeferredMhyReleased;
                 return true;
             },
-            [&ptr](const AssetAnimeDiffere& e) {
+            [&ptr](const DeferredAnimatedAsset& e) {
                 ptr = nullptr;
-                vueApi.release(e.handle);
+                viewApi.release(e.handle);
             },
-            [=] { return !sansBudget && budgetTicks && PerfHorloge() - debut >= budgetTicks; });
-        if (liberesCeTour > 0 && !purgeMhyDiffereeObservee) {
-            purgeMhyDiffereeObservee = true;
+            [=] { return !unbudgeted && budgetTicks && PerfClock() - start >= budgetTicks; });
+        if (releasedThisPass > 0 && !deferredMhyPurgeObserved) {
+            deferredMhyPurgeObserved = true;
             LogVerbose("world=deferred_anim_purge_active");
         }
     }
@@ -328,572 +328,572 @@ void PurgeAssetsAnimesDifferes(bool sansBudget = false) {
 } // namespace
 
 
-bool ParseMapIdIl2Cpp(void* chaine, std::int64_t& outMapId) {
-    if (!chaine || !apiMondePrete || !il2cppStringChars) return false;
-    const int len = apiMonde.longueurChaine(chaine);
+bool ParseIl2CppMapId(void* str, std::int64_t& outMapId) {
+    if (!str || !worldApiReady || !il2cppStringChars) return false;
+    const int len = worldApi.getStringLength(str);
     if (len <= 0 || len > 31) return false;
-    const wchar_t* chars = il2cppStringChars(chaine);
+    const wchar_t* chars = il2cppStringChars(str);
     if (!chars) return false;
-    wchar_t tampon[32]{};
-    std::wmemcpy(tampon, chars, static_cast<size_t>(len));
-    tampon[len] = L'\0';
-    wchar_t* fin = nullptr;
-    const long long valeur = std::wcstoll(tampon, &fin, 10);
-    if (!fin || fin == tampon || *fin != L'\0') return false;
-    outMapId = static_cast<std::int64_t>(valeur);
+    wchar_t scratchBuf[32]{};
+    std::wmemcpy(scratchBuf, chars, static_cast<size_t>(len));
+    scratchBuf[len] = L'\0';
+    wchar_t* endPos = nullptr;
+    const long long fieldVal = std::wcstoll(scratchBuf, &endPos, 10);
+    if (!endPos || endPos == scratchBuf || *endPos != L'\0') return false;
+    outMapId = static_cast<std::int64_t>(fieldVal);
     return outMapId != 0;
 }
 
 
-void LibereCachesAssetsDifferes(bool fermetureTotale) {
+void ReleaseDeferredAssetCaches(bool fullShutdown) {
     if (GetCurrentThreadId() != mainThread) return;
-    if (fermetureTotale) {
-        if (apiCartePrete && apiMondePrete) {
-            PrepareAssetsAnimesVivants();
-            PurgeAssetsAnimesDifferes(true);
-            std::vector<std::int64_t> cartesProtegees;
-            CollecteCartesProtegees(cartesProtegees);
-            PurgeCartesUuDifferees(cartesProtegees, nullptr, true);
-            PurgeTexturesCarteDifferees(cartesProtegees);
+    if (fullShutdown) {
+        if (mapApiReady && worldApiReady) {
+            PrepareLiveAnimatedAssets();
+            PurgeDeferredAnimatedAssets(true);
+            std::vector<std::int64_t> protectedMaps;
+            CollectProtectedMaps(protectedMaps);
+            PurgeDeferredUuMaps(protectedMaps, nullptr, true);
+            PurgeDeferredMapTextures(protectedMaps);
         }
-        for (const auto& e : assetsAnimesDifferees) {
-            if (e.handle) vueApi.release(e.handle);
+        for (const auto& e : deferredAnimatedAssets) {
+            if (e.handle) viewApi.release(e.handle);
         }
         // A closed engine may stay loaded. Return peak storage to the allocator.
-        std::vector<AssetAnimeDiffere>().swap(assetsAnimesDifferees);
-        std::vector<AssetAnimeDiffere>().swap(animationBatch);
-        for (const auto& e : cartesUuDifferees) {
-            if (e.cleHandle) vueApi.release(e.cleHandle);
+        std::vector<DeferredAnimatedAsset>().swap(deferredAnimatedAssets);
+        std::vector<DeferredAnimatedAsset>().swap(animationBatch);
+        for (const auto& e : deferredUuMaps) {
+            if (e.keyHandle) viewApi.release(e.keyHandle);
         }
-        std::vector<CarteUuDifferee>().swap(cartesUuDifferees);
-        for (const auto& e : texturesCarteDifferees) {
-            if (e.handle) vueApi.release(e.handle);
+        std::vector<DeferredUuMap>().swap(deferredUuMaps);
+        for (const auto& e : deferredMapTextures) {
+            if (e.handle) viewApi.release(e.handle);
         }
-        std::vector<TextureCarteDifferee>().swap(texturesCarteDifferees);
-        std::vector<void*>().swap(assetsAnimesVivants);
-        trameCacheAssetsAnimes = -1;
-        tramePurgeAssetsAnimes = -1;
-        prochainNettoyageAssetsFermetureMs = 0;
-        prochainNettoyageAssetsPeriodiqueMs = 0;
-        prochainTrimMemoireFermetureMs = 0;
+        std::vector<DeferredMapTexture>().swap(deferredMapTextures);
+        std::vector<void*>().swap(liveAnimatedAssets);
+        animatedAssetsCacheFrame = -1;
+        animatedAssetsPurgeFrame = -1;
+        nextCloseAssetCleanupMs = 0;
+        nextPeriodicAssetCleanupMs = 0;
+        nextCloseMemoryTrimMs = 0;
     }
 }
 
-void PlanifieNettoyageAssetsFermeture(ULONGLONG delaiMs) {
+void ScheduleCloseAssetCleanup(ULONGLONG delayMs) {
     if (GetCurrentThreadId() != mainThread) return;
-    prochainNettoyageAssetsFermetureMs = GetTickCount64() + delaiMs;
+    nextCloseAssetCleanupMs = GetTickCount64() + delayMs;
 }
 
 namespace {
 
-constexpr ULONGLONG INTERVALLE_UNLOAD_PERIODIQUE_MS = 600'000ULL;
-constexpr ULONGLONG REPORT_UNLOAD_PERIODIQUE_MS = 15'000ULL;
+constexpr ULONGLONG kPeriodicUnloadIntervalMs = 600'000ULL;
+constexpr ULONGLONG kPeriodicUnloadDeferMs = 15'000ULL;
 
-bool SessionEnAmorcageOuPreload() {
+bool IsSessionBootstrappingOrPreloading() {
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        const auto etat = amorcages[s].etat.load(std::memory_order_acquire);
-        if (etat == EtatAmorcage::Liaison || etat == EtatAmorcage::AttenteInterface
-            || etat == EtatAmorcage::Composition) {
+        const auto stateObj = bootstraps[s].stateObj.load(std::memory_order_acquire);
+        if (stateObj == BootstrapState::Linking || stateObj == BootstrapState::WaitingForUi
+            || stateObj == BootstrapState::Composing) {
             return true;
         }
     }
-    if (apiCartePrete && apiCarte.champStagingTtTu) {
-        std::vector<std::int64_t> preloadActifs;
-        CollecteCartesPreloadProtegees(preloadActifs, SESSION_INDETERMINEE);
-        if (!preloadActifs.empty()) return true;
+    if (mapApiReady && mapApi.tuStagingTtField) {
+        std::vector<std::int64_t> activePreloads;
+        CollectProtectedPreloadMaps(activePreloads, UNKNOWN_SESSION);
+        if (!activePreloads.empty()) return true;
     }
     return false;
 }
 
 } // namespace
 
-bool PurgeAssetsInutilisesSiPlanifie(ULONGLONG maintenantMs) {
-    if (prochainNettoyageAssetsFermetureMs == 0 || GetCurrentThreadId() != mainThread) return false;
-    const ULONGLONG maintenant = maintenantMs ? maintenantMs : GetTickCount64();
-    if (maintenant < prochainNettoyageAssetsFermetureMs) return false;
-    prochainNettoyageAssetsFermetureMs = 0;
-    if (apiCartePrete && apiMondePrete && MondeSecondaireActif()) {
-        trameCacheAssetsAnimes = -1;
-        PrepareAssetsAnimesVivants();
-        PurgeAssetsAnimesDifferes(true);
-        std::vector<std::int64_t> cartesProtegees;
-        CollecteCartesProtegees(cartesProtegees);
-        PurgeCartesUuDifferees(cartesProtegees, nullptr, true);
-        PurgeTexturesCarteDifferees(cartesProtegees);
+bool PurgeUnusedAssetsIfDue(ULONGLONG nowMs) {
+    if (nextCloseAssetCleanupMs == 0 || GetCurrentThreadId() != mainThread) return false;
+    const ULONGLONG nowTick = nowMs ? nowMs : GetTickCount64();
+    if (nowTick < nextCloseAssetCleanupMs) return false;
+    nextCloseAssetCleanupMs = 0;
+    if (mapApiReady && worldApiReady && IsSecondaryWorldActive()) {
+        animatedAssetsCacheFrame = -1;
+        PrepareLiveAnimatedAssets();
+        PurgeDeferredAnimatedAssets(true);
+        std::vector<std::int64_t> protectedMaps;
+        CollectProtectedMaps(protectedMaps);
+        PurgeDeferredUuMaps(protectedMaps, nullptr, true);
+        PurgeDeferredMapTextures(protectedMaps);
     }
-    if (apiMondePrete && apiMonde.dechargeAssetsInutilises) {
+    if (worldApiReady && worldApi.unloadUnusedAssets) {
         // Collect managed wrappers before Unity checks whether native textures and meshes are still in use.
-        if (apiMonde.collecteGc) {
-            apiMonde.collecteGc(0);
+        if (worldApi.gcCollect) {
+            worldApi.gcCollect(0);
         }
-        apiMonde.dechargeAssetsInutilises(nullptr);
-        prochainNettoyageAssetsPeriodiqueMs = maintenant + INTERVALLE_UNLOAD_PERIODIQUE_MS;
-        prochainTrimMemoireFermetureMs = maintenant + 2500ULL;
+        worldApi.unloadUnusedAssets(nullptr);
+        nextPeriodicAssetCleanupMs = nowTick + kPeriodicUnloadIntervalMs;
+        nextCloseMemoryTrimMs = nowTick + 2500ULL;
         LogVerbose("session=unload_unused_assets");
         return true;
     }
     return false;
 }
 
-bool TrimMemoireApresFermetureSiPlanifie(ULONGLONG maintenantMs) {
-    if (prochainTrimMemoireFermetureMs == 0 || GetCurrentThreadId() != mainThread) return false;
-    const ULONGLONG maintenant = maintenantMs ? maintenantMs : GetTickCount64();
-    if (maintenant < prochainTrimMemoireFermetureMs) return false;
-    prochainTrimMemoireFermetureMs = 0;
-    if (apiMondePrete && apiMonde.collecteGc) {
-        apiMonde.collecteGc(0);
+bool TrimMemoryAfterCloseIfDue(ULONGLONG nowMs) {
+    if (nextCloseMemoryTrimMs == 0 || GetCurrentThreadId() != mainThread) return false;
+    const ULONGLONG nowTick = nowMs ? nowMs : GetTickCount64();
+    if (nowTick < nextCloseMemoryTrimMs) return false;
+    nextCloseMemoryTrimMs = 0;
+    if (worldApiReady && worldApi.gcCollect) {
+        worldApi.gcCollect(0);
     }
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
     LogVerbose("session=memory_trimmed");
     return true;
 }
 
-bool PurgeAssetsInutilisesPeriodiqueSiPlanifie(ULONGLONG maintenantMs) {
-    if (GetCurrentThreadId() != mainThread || !apiMondePrete || !apiMonde.dechargeAssetsInutilises) {
+bool PurgeUnusedAssetsPeriodicallyIfDue(ULONGLONG nowMs) {
+    if (GetCurrentThreadId() != mainThread || !worldApiReady || !worldApi.unloadUnusedAssets) {
         return false;
     }
-    const ULONGLONG maintenant = maintenantMs ? maintenantMs : GetTickCount64();
-    if (prochainNettoyageAssetsPeriodiqueMs == 0) {
-        prochainNettoyageAssetsPeriodiqueMs = maintenant + INTERVALLE_UNLOAD_PERIODIQUE_MS;
+    const ULONGLONG nowTick = nowMs ? nowMs : GetTickCount64();
+    if (nextPeriodicAssetCleanupMs == 0) {
+        nextPeriodicAssetCleanupMs = nowTick + kPeriodicUnloadIntervalMs;
         return false;
     }
-    if (maintenant < prochainNettoyageAssetsPeriodiqueMs) return false;
-    if (prochainNettoyageAssetsFermetureMs != 0) return false;
-    if (SessionEnAmorcageOuPreload()) {
-        prochainNettoyageAssetsPeriodiqueMs = maintenant + REPORT_UNLOAD_PERIODIQUE_MS;
+    if (nowTick < nextPeriodicAssetCleanupMs) return false;
+    if (nextCloseAssetCleanupMs != 0) return false;
+    if (IsSessionBootstrappingOrPreloading()) {
+        nextPeriodicAssetCleanupMs = nowTick + kPeriodicUnloadDeferMs;
         return false;
     }
-    prochainNettoyageAssetsPeriodiqueMs = maintenant + INTERVALLE_UNLOAD_PERIODIQUE_MS;
-    if (apiCartePrete && MondeSecondaireActif()) {
-        trameCacheAssetsAnimes = -1;
-        PrepareAssetsAnimesVivants();
-        PurgeAssetsAnimesDifferes(true);
-        std::vector<std::int64_t> cartesProtegees;
-        CollecteCartesProtegees(cartesProtegees);
-        PurgeCartesUuDifferees(cartesProtegees, nullptr, true);
-        PurgeTexturesCarteDifferees(cartesProtegees);
+    nextPeriodicAssetCleanupMs = nowTick + kPeriodicUnloadIntervalMs;
+    if (mapApiReady && IsSecondaryWorldActive()) {
+        animatedAssetsCacheFrame = -1;
+        PrepareLiveAnimatedAssets();
+        PurgeDeferredAnimatedAssets(true);
+        std::vector<std::int64_t> protectedMaps;
+        CollectProtectedMaps(protectedMaps);
+        PurgeDeferredUuMaps(protectedMaps, nullptr, true);
+        PurgeDeferredMapTextures(protectedMaps);
     }
-    apiMonde.dechargeAssetsInutilises(nullptr);
+    worldApi.unloadUnusedAssets(nullptr);
     LogVerbose("world=periodic_unload_unused_assets");
     return true;
 }
 
-void PurgeAssetsApresFermetureSession() {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif()
-        || !apiCartePrete || !apiMondePrete) {
+void PurgeAssetsAfterSessionClose() {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive()
+        || !mapApiReady || !worldApiReady) {
         return;
     }
     // Release orphaned map entries now. Batch native asset cleanup until scene unloading completes.
-    AppelUuReleaseEnsemble(1, nullptr, nullptr);
-    AppelUuReleaseEnsemble(0, nullptr, nullptr);
-    trameCacheAssetsAnimes = -1;
-    PrepareAssetsAnimesVivants();
-    PurgeAssetsAnimesDifferes(true);
-    std::vector<std::int64_t> cartesProtegees;
-    CollecteCartesProtegees(cartesProtegees);
-    PurgeCartesUuDifferees(cartesProtegees, nullptr, true);
-    PurgeTexturesCarteDifferees(cartesProtegees);
-    PlanifieNettoyageAssetsFermeture();
+    HandleUuReleaseBundle(1, nullptr, nullptr);
+    HandleUuReleaseBundle(0, nullptr, nullptr);
+    animatedAssetsCacheFrame = -1;
+    PrepareLiveAnimatedAssets();
+    PurgeDeferredAnimatedAssets(true);
+    std::vector<std::int64_t> protectedMaps;
+    CollectProtectedMaps(protectedMaps);
+    PurgeDeferredUuMaps(protectedMaps, nullptr, true);
+    PurgeDeferredMapTextures(protectedMaps);
+    ScheduleCloseAssetCleanup();
 }
 
 
-void PurgeCartesUuDiffereesEnAttente() {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif()
-        || !apiCartePrete || !apiMondePrete || cartesUuDifferees.empty()) {
+void PurgePendingDeferredUuMaps() {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive()
+        || !mapApiReady || !worldApiReady || deferredUuMaps.empty()) {
         return;
     }
-    const bool compteClean = profondeurAssetClean == 0;
-    const std::uint64_t tClean = compteClean ? PerfHorloge() : 0;
+    const bool cleanCount = assetCleanDepth == 0;
+    const std::uint64_t tClean = cleanCount ? PerfClock() : 0;
     {
-        ScopedCounter gardeClean(profondeurAssetClean);
-        std::vector<std::int64_t> cartesProtegees;
-        CollecteCartesProtegees(cartesProtegees);
-        PurgeCartesUuDifferees(cartesProtegees);
+        ScopedCounter cleanGuard(assetCleanDepth);
+        std::vector<std::int64_t> protectedMaps;
+        CollectProtectedMaps(protectedMaps);
+        PurgeDeferredUuMaps(protectedMaps);
     }
-    if (tClean) PerfAjouteSection(SectionPerf::AssetCleanup, tClean);
+    if (tClean) AddPerfSection(PerfSection::AssetCleanup, tClean);
 }
 
 
-void AppelUuReleaseEnsemble(int ensemble, const void* original, const void* methode) {
+void HandleUuReleaseBundle(int bundle, const void* original, const void* methodInfo) {
     // Protect d0 during preload, d1 while a map is displayed and d2 across all sessions.
     // An active map can release d0 once its atlas is complete.
-    if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread) {
-        if (apiCartePrete && apiMondePrete && apiCarte.champDglbUu && apiCarte.releaseCarteUu
-            && apiCarte.champEntriesDglb && apiCarte.champCountDglb
-            && apiCarte.champEntriesMapUu && apiCarte.champCountMapUu
-            && apiCarte.tailleEntreeDglb > 0 && apiCarte.tailleEntreeMapUu > 0) {
+    if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread) {
+        if (mapApiReady && worldApiReady && mapApi.uuDglbField && mapApi.uuReleaseMap
+            && mapApi.dglbEntriesField && mapApi.dglbCountField
+            && mapApi.uuMapEntriesField && mapApi.uuMapCountField
+            && mapApi.dglbEntryStride > 0 && mapApi.uuMapEntryStride > 0) {
             void* dglb = nullptr;
-            pointeurApi.litStatique(apiCarte.champDglbUu, &dglb);
-            void* dictEnsemble = nullptr;
+            pointerApi.readStatic(mapApi.uuDglbField, &dglb);
+            void* bundleDict = nullptr;
             if (dglb) {
                 void* entries = nullptr;
                 int count = 0;
-                api.fieldGetValue(dglb, apiCarte.champEntriesDglb, &entries);
-                api.fieldGetValue(dglb, apiCarte.champCountDglb, &count);
+                api.fieldGetValue(dglb, mapApi.dglbEntriesField, &entries);
+                api.fieldGetValue(dglb, mapApi.dglbCountField, &count);
                 if (entries && count > 0) {
-                    const auto cap = apiMonde.tailleTableau(entries);
+                    const auto cap = worldApi.arrayLength(entries);
                     const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-                    const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-                    const auto stride = static_cast<std::size_t>(apiCarte.tailleEntreeDglb);
+                    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                    const auto stride = static_cast<std::size_t>(mapApi.dglbEntryStride);
                     for (std::uint32_t i = 0; i < n; ++i) {
                         const char* elem = base + i * stride;
                         std::int32_t hashCode = -1;
                         std::int32_t key = -1;
-                        std::memcpy(&hashCode, elem + apiCarte.offsetHashDglb, sizeof(hashCode));
+                        std::memcpy(&hashCode, elem + mapApi.dglbHashOffset, sizeof(hashCode));
                         if (hashCode < 0) continue;
-                        std::memcpy(&key, elem + apiCarte.offsetKeyDglb, sizeof(key));
-                        if (key == ensemble) {
-                            std::memcpy(&dictEnsemble, elem + apiCarte.offsetValueDglb, sizeof(dictEnsemble));
+                        std::memcpy(&key, elem + mapApi.dglbKeyOffset, sizeof(key));
+                        if (key == bundle) {
+                            std::memcpy(&bundleDict, elem + mapApi.dglbValueOffset, sizeof(bundleDict));
                             break;
                         }
                     }
                 }
             }
-            if (dictEnsemble) {
-                const bool estEnsemblePreload = (ensemble == 0 && apiCarte.champStagingTtTu != nullptr);
-                std::vector<std::int64_t> cartesProtegees;
-                CollecteCartesProtegees(cartesProtegees);
-                std::vector<std::int64_t> cartesPreloadProtegees;
-                if (estEnsemblePreload) {
-                    CollecteCartesPreloadProtegees(cartesPreloadProtegees, sessionEnPreloadUe);
+            if (bundleDict) {
+                const bool isPreloadBundle = (bundle == 0 && mapApi.tuStagingTtField != nullptr);
+                std::vector<std::int64_t> protectedMaps;
+                CollectProtectedMaps(protectedMaps);
+                std::vector<std::int64_t> protectedPreloadMaps;
+                if (isPreloadBundle) {
+                    CollectProtectedPreloadMaps(protectedPreloadMaps, uePreloadingSession);
                 }
-                const auto& filtreProtection = estEnsemblePreload ? cartesPreloadProtegees : cartesProtegees;
+                const auto& guardFilter = isPreloadBundle ? protectedPreloadMaps : protectedMaps;
                 void* mapEntries = nullptr;
                 int mapCount = 0;
-                api.fieldGetValue(dictEnsemble, apiCarte.champEntriesMapUu, &mapEntries);
-                api.fieldGetValue(dictEnsemble, apiCarte.champCountMapUu, &mapCount);
-                std::vector<std::pair<std::int64_t, void*>> clesALiberer;
+                api.fieldGetValue(bundleDict, mapApi.uuMapEntriesField, &mapEntries);
+                api.fieldGetValue(bundleDict, mapApi.uuMapCountField, &mapCount);
+                std::vector<std::pair<std::int64_t, void*>> keysToRelease;
                 if (mapEntries && mapCount > 0) {
-                    const auto cap = apiMonde.tailleTableau(mapEntries);
+                    const auto cap = worldApi.arrayLength(mapEntries);
                     const auto n = static_cast<std::uint32_t>(mapCount) <= cap ? static_cast<std::uint32_t>(mapCount) : cap;
-                    const char* base = static_cast<const char*>(mapEntries) + apiMonde.enteteTableau();
-                    const auto stride = static_cast<std::size_t>(apiCarte.tailleEntreeMapUu);
+                    const char* base = static_cast<const char*>(mapEntries) + worldApi.arrayHeaderBytes();
+                    const auto stride = static_cast<std::size_t>(mapApi.uuMapEntryStride);
                     for (std::uint32_t i = 0; i < n; ++i) {
                         const char* elem = base + i * stride;
                         std::int32_t hashCode = -1;
-                        std::memcpy(&hashCode, elem + apiCarte.offsetHashMapUu, sizeof(hashCode));
+                        std::memcpy(&hashCode, elem + mapApi.uuMapHashOffset, sizeof(hashCode));
                         if (hashCode < 0) continue;
-                        void* cleChaine = nullptr;
-                        std::memcpy(&cleChaine, elem + apiCarte.offsetKeyMapUu, sizeof(cleChaine));
+                        void* keyString = nullptr;
+                        std::memcpy(&keyString, elem + mapApi.uuMapKeyOffset, sizeof(keyString));
                         std::int64_t mapId = 0;
-                        if (!ParseMapIdIl2Cpp(cleChaine, mapId)) continue;
-                        if (std::find(filtreProtection.begin(), filtreProtection.end(), mapId) != filtreProtection.end()) {
-                            if (estEnsemblePreload) {
-                                DiffereCarteUu(ensemble, mapId, cleChaine);
+                        if (!ParseIl2CppMapId(keyString, mapId)) continue;
+                        if (std::find(guardFilter.begin(), guardFilter.end(), mapId) != guardFilter.end()) {
+                            if (isPreloadBundle) {
+                                DeferUuMap(bundle, mapId, keyString);
                             }
                             continue;
                         }
-                        clesALiberer.emplace_back(mapId, cleChaine);
+                        keysToRelease.emplace_back(mapId, keyString);
                     }
                 }
-                if (!clesALiberer.empty() && !cartesUuDifferees.empty()) {
-                    CompactDeferred(cartesUuDifferees, [&](const CarteUuDifferee& item) {
-                        if (item.ensemble != ensemble) return false;
-                        const bool libereeMaintenant = std::any_of(clesALiberer.begin(), clesALiberer.end(),
+                if (!keysToRelease.empty() && !deferredUuMaps.empty()) {
+                    CompactDeferred(deferredUuMaps, [&](const DeferredUuMap& item) {
+                        if (item.bundle != bundle) return false;
+                        const bool releasedNow = std::any_of(keysToRelease.begin(), keysToRelease.end(),
                             [&](const auto& pair) { return pair.first == item.mapId; });
-                        if (libereeMaintenant && item.cleHandle) vueApi.release(item.cleHandle);
-                        return libereeMaintenant;
+                        if (releasedNow && item.keyHandle) viewApi.release(item.keyHandle);
+                        return releasedNow;
                     });
-                    TrimIdleQueue(cartesUuDifferees);
+                    TrimIdleQueue(deferredUuMaps);
                 }
-                const bool compteClean = profondeurAssetClean == 0;
-                const std::uint64_t tClean = compteClean ? PerfHorloge() : 0;
+                const bool cleanCount = assetCleanDepth == 0;
+                const std::uint64_t tClean = cleanCount ? PerfClock() : 0;
                 {
-                    ScopedCounter gardeClean(profondeurAssetClean);
+                    ScopedCounter cleanGuard(assetCleanDepth);
                     {
-                        ScopedBoolFlag gardeBypass(bypassProtectionUuCarte);
-                        for (const auto& [mapId, cle] : clesALiberer) {
+                        ScopedBoolFlag bypassGuard(bypassUuMapGuard);
+                        for (const auto& [mapId, keyVal] : keysToRelease) {
                             (void)mapId;
-                            apiCarte.releaseCarteUu(ensemble, cle, nullptr);
-                            if (estEnsemblePreload) ++totalUuPreloadD0Liberes;
+                            mapApi.uuReleaseMap(bundle, keyVal, nullptr);
+                            if (isPreloadBundle) ++totalPreloadD0UuReleased;
                         }
                     }
-                    PurgeCartesUuDifferees(cartesProtegees, estEnsemblePreload ? &cartesPreloadProtegees : nullptr);
-                    PurgeTexturesCarteDifferees(cartesProtegees);
+                    PurgeDeferredUuMaps(protectedMaps, isPreloadBundle ? &protectedPreloadMaps : nullptr);
+                    PurgeDeferredMapTextures(protectedMaps);
                 }
-                if (tClean) PerfAjouteSection(SectionPerf::AssetCleanup, tClean);
-                if (!clesALiberer.empty()) {
-                    if (estEnsemblePreload && !purgeUuPreloadObservee) {
-                        purgeUuPreloadObservee = true;
+                if (tClean) AddPerfSection(PerfSection::AssetCleanup, tClean);
+                if (!keysToRelease.empty()) {
+                    if (isPreloadBundle && !preloadUuPurgeObserved) {
+                        preloadUuPurgeObserved = true;
                         LogVerbose("world=preload_map_purge_active");
-                    } else if (!estEnsemblePreload && !purgeUuSelectiveObservee) {
-                        purgeUuSelectiveObservee = true;
+                    } else if (!isPreloadBundle && !selectiveUuPurgeObserved) {
+                        selectiveUuPurgeObserved = true;
                         LogVerbose("world=selective_map_purge_active");
                     }
                 }
             }
             return;
         }
-        if (!purgeUuEnsembleDiffereeObservee) {
-            purgeUuEnsembleDiffereeObservee = true;
+        if (!deferredUuBundlePurgeObserved) {
+            deferredUuBundlePurgeObserved = true;
             LogVerbose("world=map_set_purge_deferred");
         }
         return;
     }
-    reinterpret_cast<void (*)(int, const void*)>(original)(ensemble, methode);
+    reinterpret_cast<void (*)(int, const void*)>(original)(bundle, methodInfo);
 }
 
 
-void AppelUuReleaseCarte(int ensemble, void* mapIdChaine, const void* original, const void* methode) {
+void HandleUuReleaseMap(int bundle, void* mapIdString, const void* original, const void* methodInfo) {
     // Releasing a shared map destroys textures still visible in other windows.
     // Internal cleanup re-enters this callback after checking ownership, so it must
     // reach the original release without deferring the same map again.
-    if (bypassProtectionUuCarte) {
-        reinterpret_cast<void (*)(int, void*, const void*)>(original)(ensemble, mapIdChaine, methode);
+    if (bypassUuMapGuard) {
+        reinterpret_cast<void (*)(int, void*, const void*)>(original)(bundle, mapIdString, methodInfo);
         return;
     }
-    if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread && apiCartePrete) {
-        std::int64_t mapCible = 0;
-        if (ParseMapIdIl2Cpp(mapIdChaine, mapCible)) {
-            bool protegee = false;
-            if (ensemble == 0 && apiCarte.champStagingTtTu != nullptr) {
-                std::vector<std::int64_t> preloadProtegees;
-                CollecteCartesPreloadProtegees(preloadProtegees, sessionEnPreloadUe);
-                protegee = std::find(preloadProtegees.begin(), preloadProtegees.end(), mapCible) != preloadProtegees.end();
+    if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && mapApiReady) {
+        std::int64_t targetMap = 0;
+        if (ParseIl2CppMapId(mapIdString, targetMap)) {
+            bool isProtected = false;
+            if (bundle == 0 && mapApi.tuStagingTtField != nullptr) {
+                std::vector<std::int64_t> protectedPreloads;
+                CollectProtectedPreloadMaps(protectedPreloads, uePreloadingSession);
+                isProtected = std::find(protectedPreloads.begin(), protectedPreloads.end(), targetMap) != protectedPreloads.end();
             } else {
                 for (int idx = 0; idx < MAX_SESSIONS; ++idx) {
-                    void* ue = rendusSessions[idx].proprietaireCarte
-                        ? vueApi.target(rendusSessions[idx].proprietaireCarte) : nullptr;
+                    void* ue = sessionRenders[idx].mapOwner
+                        ? viewApi.target(sessionRenders[idx].mapOwner) : nullptr;
                     std::int64_t cur = 0, prev = 0;
-                    if (!LitMapIdDepuisUe(ue, cur, prev)) continue;
-                    const bool estSessionCourante = idx == sessionVisuelle;
-                    if (mapCible == cur || (!estSessionCourante && mapCible == prev)) {
-                        protegee = true;
+                    if (!ReadMapIdFromUe(ue, cur, prev)) continue;
+                    const bool isCurrentSession = idx == visualSession;
+                    if (targetMap == cur || (!isCurrentSession && targetMap == prev)) {
+                        isProtected = true;
                         break;
                     }
                 }
             }
-            if (protegee) {
+            if (isProtected) {
                 // The loader will not retry when the last window leaves this map.
-                DiffereCarteUu(ensemble, mapCible, mapIdChaine);
-                if (!purgeUuCarteProtegeeObservee) {
-                    purgeUuCarteProtegeeObservee = true;
+                DeferUuMap(bundle, targetMap, mapIdString);
+                if (!protectedUuMapPurgeObserved) {
+                    protectedUuMapPurgeObserved = true;
                     LogVerbose("world=shared_map_protected");
                 }
                 return;
             }
         }
     }
-    const bool surMain = GetCurrentThreadId() == mainThread;
-    const bool compteClean = surMain && (profondeurAssetClean == 0);
-    const std::uint64_t tClean = compteClean ? PerfHorloge() : 0;
-    if (surMain) {
-        ScopedCounter gardeClean(profondeurAssetClean);
-        reinterpret_cast<void (*)(int, void*, const void*)>(original)(ensemble, mapIdChaine, methode);
-        if (MondeSecondaireActif() && (!cartesUuDifferees.empty() || !texturesCarteDifferees.empty())) {
-            std::vector<std::int64_t> cartesProtegees;
-            CollecteCartesProtegees(cartesProtegees);
-            PurgeCartesUuDifferees(cartesProtegees);
-            PurgeTexturesCarteDifferees(cartesProtegees);
+    const bool onMain = GetCurrentThreadId() == mainThread;
+    const bool cleanCount = onMain && (assetCleanDepth == 0);
+    const std::uint64_t tClean = cleanCount ? PerfClock() : 0;
+    if (onMain) {
+        ScopedCounter cleanGuard(assetCleanDepth);
+        reinterpret_cast<void (*)(int, void*, const void*)>(original)(bundle, mapIdString, methodInfo);
+        if (IsSecondaryWorldActive() && (!deferredUuMaps.empty() || !deferredMapTextures.empty())) {
+            std::vector<std::int64_t> protectedMaps;
+            CollectProtectedMaps(protectedMaps);
+            PurgeDeferredUuMaps(protectedMaps);
+            PurgeDeferredMapTextures(protectedMaps);
         }
     } else {
-        reinterpret_cast<void (*)(int, void*, const void*)>(original)(ensemble, mapIdChaine, methode);
+        reinterpret_cast<void (*)(int, void*, const void*)>(original)(bundle, mapIdString, methodInfo);
     }
-    if (tClean) PerfAjouteSection(SectionPerf::AssetCleanup, tClean);
+    if (tClean) AddPerfSection(PerfSection::AssetCleanup, tClean);
 }
 
 
-std::uintptr_t AppelMhyNettoyage(bool definitions, const void* original, const void* methode) {
+std::uintptr_t HandleMhyCleanup(bool definitions, const void* original, const void* methodInfo) {
     // The animation cache ages globally on each map change. One window can expire
     // an animation still displayed in another.
-    const bool surThreadUnity = MondeSecondaireActif() && GetCurrentThreadId() == mainThread && apiCartePrete && apiMondePrete;
-    const bool avantProtection = protectionLiberationMhyActive;
-    const bool compteClean = surThreadUnity && !avantProtection && profondeurAssetClean == 0;
-    const std::uint64_t tClean = compteClean ? PerfHorloge() : 0;
-    if (surThreadUnity && !avantProtection) {
-        ++profondeurAssetClean;
-        PrepareAssetsAnimesVivants();
-        protectionLiberationMhyActive = true;
+    const bool onUnityThread = IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && mapApiReady && worldApiReady;
+    const bool prevGuard = mhyReleaseGuardActive;
+    const bool cleanCount = onUnityThread && !prevGuard && assetCleanDepth == 0;
+    const std::uint64_t tClean = cleanCount ? PerfClock() : 0;
+    if (onUnityThread && !prevGuard) {
+        ++assetCleanDepth;
+        PrepareLiveAnimatedAssets();
+        mhyReleaseGuardActive = true;
     }
-    std::uintptr_t resultat = 0;
+    std::uintptr_t result = 0;
     __try {
         if (definitions) {
-            resultat = reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
+            result = reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
         } else {
-            reinterpret_cast<void (*)(const void*)>(original)(methode);
+            reinterpret_cast<void (*)(const void*)>(original)(methodInfo);
         }
     } __finally {
-        protectionLiberationMhyActive = avantProtection;
+        mhyReleaseGuardActive = prevGuard;
     }
-    if (surThreadUnity && !avantProtection) {
+    if (onUnityThread && !prevGuard) {
         // Eviction removes the key even when release is deferred. Retry once no Animator2D uses the asset.
-        const int trame = apiMonde.trame ? apiMonde.trame() : -1;
-        if (!assetsAnimesDifferees.empty() && (trame < 0 || trame != tramePurgeAssetsAnimes)) {
-            tramePurgeAssetsAnimes = trame;
-            PurgeAssetsAnimesDifferes();
+        const int frameCount = worldApi.frameCount ? worldApi.frameCount() : -1;
+        if (!deferredAnimatedAssets.empty() && (frameCount < 0 || frameCount != animatedAssetsPurgeFrame)) {
+            animatedAssetsPurgeFrame = frameCount;
+            PurgeDeferredAnimatedAssets();
         }
-        if (profondeurAssetClean > 0) --profondeurAssetClean;
-        if (tClean) PerfAjouteSection(SectionPerf::AssetCleanup, tClean);
+        if (assetCleanDepth > 0) --assetCleanDepth;
+        if (tClean) AddPerfSection(PerfSection::AssetCleanup, tClean);
     }
-    return resultat;
+    return result;
 }
 
 
-void AppelMhyLibereAssetVivant(void* asset, const void* original, const void* methode) {
-    if (protectionLiberationMhyActive && asset && !assetsAnimesVivants.empty()
-        && std::binary_search(assetsAnimesVivants.begin(), assetsAnimesVivants.end(), asset)) {
+void HandleMhyReleaseLiveAsset(void* asset, const void* original, const void* methodInfo) {
+    if (mhyReleaseGuardActive && asset && !liveAnimatedAssets.empty()
+        && std::binary_search(liveAnimatedAssets.begin(), liveAnimatedAssets.end(), asset)) {
         // Each cache insertion acquires one Addressables reference. Defer one release
         // per live asset and release subsequent references immediately to keep repeated
         // evictions from accumulating ownership.
-        const bool dejaProtege = HasDeferredGuard(assetsAnimesDifferees, [&](const AssetAnimeDiffere& e) {
-            return e.methode == methode && e.handle && vueApi.target(e.handle) == asset;
+        const bool alreadyProtected = HasDeferredGuard(deferredAnimatedAssets, [&](const DeferredAnimatedAsset& e) {
+            return e.methodInfo == methodInfo && e.handle && viewApi.target(e.handle) == asset;
         });
-        if (dejaProtege) {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(asset, methode);
-            ++totalMhyExcedentairesLiberes;
+        if (alreadyProtected) {
+            reinterpret_cast<void (*)(void*, const void*)>(original)(asset, methodInfo);
+            ++totalExcessMhyReleased;
             return;
         }
-        if (void* h = vueApi.keepWeak(asset, false)) {
-            assetsAnimesDifferees.push_back({h, original, methode, 1});
+        if (void* h = viewApi.keepWeak(asset, false)) {
+            deferredAnimatedAssets.push_back({h, original, methodInfo, 1});
         }
-        if (!assetAnimeProtegeObserve) {
-            assetAnimeProtegeObserve = true;
+        if (!protectedAnimatedAssetObserved) {
+            protectedAnimatedAssetObserved = true;
             LogVerbose("world=live_anim_asset_protected");
         }
         return;
     }
-    reinterpret_cast<void (*)(void*, const void*)>(original)(asset, methode);
+    reinterpret_cast<void (*)(void*, const void*)>(original)(asset, methodInfo);
 }
 
 
-void AppelRafraichitSlotUi(void* slot, const void* original, const void* methode) {
+void HandleRefreshUiSlot(void* slot, const void* original, const void* methodInfo) {
     // ApplyRefresh resumes on the next frame outside the view context. Restore it
     // before checking spell availability against the session's casting service.
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiInterfacePrete || !slot) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(slot, methode);
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !uiApiReady || !slot) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(slot, methodInfo);
         return;
     }
-    void* panneau = apiInterface.panneauVisuel ? apiInterface.panneauVisuel(slot, nullptr) : nullptr;
-    const int session = panneau ? SessionDuPanneau(panneau) : SESSION_INDETERMINEE;
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::Autres);
+    void* panelObj = uiApi.visualElementPanel ? uiApi.visualElementPanel(slot, nullptr) : nullptr;
+    const int session = panelObj ? SessionFromPanel(panelObj) : UNKNOWN_SESSION;
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::Other);
     __try {
-        if (EstSessionSecondaire(session) && !rafraichissementSlotBObserve) {
-            rafraichissementSlotBObserve = true;
+        if (IsSecondarySession(session) && !secondarySlotRefreshObserved) {
+            secondarySlotRefreshObserved = true;
             LogVerbose("ui=slot_refresh_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(slot, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(slot, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelDemarreIconesEntites(void* service, const void* original, const void* methode) {
+void HandleStartEntityIcons(void* service, const void* original, const void* methodInfo) {
     // The icon root and initial pool start in the host scene. The secondary camera
     // can see them only after the scene and layer match its session.
-    reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !apiMondePrete || !service
-        || api.objectGetClass(service) != apiCarte.classeIconesEntitesEwm) {
+    reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !worldApiReady || !service
+        || api.objectGetClass(service) != mapApi.ewmEntityIconsClass) {
         return;
     }
     void* bus = nullptr;
-    api.fieldGetValue(service, apiCarte.champBusIconesEwm, &bus);
-    const int s = SessionDuBusVisuel(bus);
-    if (!EstSessionSecondaire(s)) return;
+    api.fieldGetValue(service, mapApi.ewmIconsBusField, &bus);
+    const int s = SessionFromVisualBus(bus);
+    if (!IsSecondarySession(s)) return;
 
-    void* racine = nullptr;
-    api.fieldGetValue(service, apiCarte.champObjetIconesEwm, &racine);
-    if (vueApi.isAlive(racine, nullptr)) {
-        RattacheRacineCarte(s, racine);
+    void* rootNode = nullptr;
+    api.fieldGetValue(service, mapApi.ewmIconsObjectField, &rootNode);
+    if (viewApi.isAlive(rootNode, nullptr)) {
+        AttachMapRoot(s, rootNode);
     }
     void* pool = nullptr;
-    api.fieldGetValue(service, apiCarte.champPoolIconesEwm, &pool);
+    api.fieldGetValue(service, mapApi.ewmIconsPoolField, &pool);
     if (pool) {
         void* objPool = nullptr;
-        api.fieldGetValue(pool, apiCarte.champObjetPoolEwk, &objPool);
-        if (vueApi.isAlive(objPool, nullptr)) {
-            RattacheRacineCarte(s, objPool);
+        api.fieldGetValue(pool, mapApi.ewkPoolObjectField, &objPool);
+        if (viewApi.isAlive(objPool, nullptr)) {
+            AttachMapRoot(s, objPool);
         }
     }
-    if (!iconesEntitesBObservees) {
-        iconesEntitesBObservees = true;
+    if (!secondaryEntityIconsObserved) {
+        secondaryEntityIconsObserved = true;
         LogVerbose("world=entity_icons_isolated");
     }
 }
 
 
-std::uintptr_t AppelCreeIconeEntite(void* parent, void* fsm, void* fnx,
-                                    const void* original, const void* methode) {
+std::uintptr_t HandleCreateEntityIcon(void* parent, void* fsm, void* fnx,
+                                    const void* original, const void* methodInfo) {
     // Icons created after pool exhaustion also need their parent's session layer.
-    void* icone = reinterpret_cast<void* (*)(void*, void*, void*, const void*)>(original)(parent, fsm, fnx, methode);
-    if (icone && parent && GetCurrentThreadId() == mainThread && MondeSecondaireActif() && apiMondePrete) {
-        void* objParent = apiMonde.objetComposant(parent, nullptr);
-        if (vueApi.isAlive(objParent, nullptr)) {
-            const int s = SessionDeScene(apiMonde.sceneObjet(objParent, nullptr));
-            if (EstSessionSecondaire(s)) {
-                void* objIcone = apiMonde.objetComposant(icone, nullptr);
-                if (vueApi.isAlive(objIcone, nullptr)) {
-                    AppliqueCoucheArbre(objIcone, CoucheSession(s));
+    void* iconObj = reinterpret_cast<void* (*)(void*, void*, void*, const void*)>(original)(parent, fsm, fnx, methodInfo);
+    if (iconObj && parent && GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && worldApiReady) {
+        void* objParent = worldApi.componentGameObject(parent, nullptr);
+        if (viewApi.isAlive(objParent, nullptr)) {
+            const int s = SessionFromScene(worldApi.objectScene(objParent, nullptr));
+            if (IsSecondarySession(s)) {
+                void* iconGameObj = worldApi.componentGameObject(iconObj, nullptr);
+                if (viewApi.isAlive(iconGameObj, nullptr)) {
+                    ApplyLayerToHierarchy(iconGameObj, SessionLayer(s));
                 }
             }
         }
     }
-    return reinterpret_cast<std::uintptr_t>(icone);
+    return reinterpret_cast<std::uintptr_t>(iconObj);
 }
 
 
-void AppelDetruitTextureCarteUe(void* objet, bool autoriseAssets,
-                                const void* original, const void* methode) {
+void HandleDestroyUeMapTexture(void* objPtr, bool allowAssets,
+                                const void* original, const void* methodInfo) {
     // Map unloading calls DestroyImmediate with allowDestroyingAssets enabled.
     // A shared texture must survive until the last view releases it.
-    if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread && objet && apiCartePrete && apiMondePrete) {
-        const int idxCourant = EstSessionValide(sessionVisuelle) ? sessionVisuelle : -1;
-        bool protegee = false;
-        std::int64_t mapDifferee = 0;
-        if (idxCourant >= 0) {
-            void* ueCourant = rendusSessions[idxCourant].proprietaireCarte
-                ? vueApi.target(rendusSessions[idxCourant].proprietaireCarte) : nullptr;
+    if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && objPtr && mapApiReady && worldApiReady) {
+        const int currentIdx = IsValidSession(visualSession) ? visualSession : -1;
+        bool isProtected = false;
+        std::int64_t deferredMap = 0;
+        if (currentIdx >= 0) {
+            void* currentUe = sessionRenders[currentIdx].mapOwner
+                ? viewApi.target(sessionRenders[currentIdx].mapOwner) : nullptr;
             std::int64_t curC = 0, prevC = 0;
-            LitMapIdDepuisUe(ueCourant, curC, prevC);
-            mapDifferee = prevC;
+            ReadMapIdFromUe(currentUe, curC, prevC);
+            deferredMap = prevC;
             for (int j = 0; j < MAX_SESSIONS; ++j) {
-                if (j == idxCourant) continue;
-                void* ueAutre = rendusSessions[j].proprietaireCarte
-                    ? vueApi.target(rendusSessions[j].proprietaireCarte) : nullptr;
-                if (!ueAutre) continue;
+                if (j == currentIdx) continue;
+                void* otherUe = sessionRenders[j].mapOwner
+                    ? viewApi.target(sessionRenders[j].mapOwner) : nullptr;
+                if (!otherUe) continue;
                 std::int64_t curA = 0, prevA = 0;
-                LitMapIdDepuisUe(ueAutre, curA, prevA);
+                ReadMapIdFromUe(otherUe, curA, prevA);
                 if ((prevC != 0 && (prevC == curA || prevC == prevA))
-                    || TextureUtiliseeParUe(ueAutre, objet)) {
-                    protegee = true;
+                    || IsTextureUsedByUe(otherUe, objPtr)) {
+                    isProtected = true;
                     break;
                 }
             }
         } else {
             for (int i = 0; i < MAX_SESSIONS; ++i) {
-                void* ue = rendusSessions[i].proprietaireCarte
-                    ? vueApi.target(rendusSessions[i].proprietaireCarte) : nullptr;
-                if (TextureUtiliseeParUe(ue, objet)) {
-                    protegee = true;
+                void* ue = sessionRenders[i].mapOwner
+                    ? viewApi.target(sessionRenders[i].mapOwner) : nullptr;
+                if (IsTextureUsedByUe(ue, objPtr)) {
+                    isProtected = true;
                     break;
                 }
             }
         }
-        if (protegee) {
-            bool dejaPresente = false;
-            for (const auto& e : texturesCarteDifferees) {
-                if (e.handle && vueApi.target(e.handle) == objet) {
-                    dejaPresente = true;
+        if (isProtected) {
+            bool alreadyPresent = false;
+            for (const auto& e : deferredMapTextures) {
+                if (e.handle && viewApi.target(e.handle) == objPtr) {
+                    alreadyPresent = true;
                     break;
                 }
             }
-            if (!dejaPresente) {
-                if (void* h = vueApi.keepWeak(objet, false)) {
-                    texturesCarteDifferees.push_back({h, original, methode, autoriseAssets, mapDifferee});
+            if (!alreadyPresent) {
+                if (void* h = viewApi.keepWeak(objPtr, false)) {
+                    deferredMapTextures.push_back({h, original, methodInfo, allowAssets, deferredMap});
                 }
             }
-            if (!textureCarteProtegeeObservee) {
-                textureCarteProtegeeObservee = true;
+            if (!protectedMapTexObserved) {
+                protectedMapTexObserved = true;
                 LogVerbose("world=shared_map_texture_protected");
             }
             return;
         }
     }
-    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(objet, autoriseAssets, methode);
-    if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread && !texturesCarteDifferees.empty()) {
-        std::vector<std::int64_t> cartesProtegees;
-        CollecteCartesProtegees(cartesProtegees);
-        PurgeTexturesCarteDifferees(cartesProtegees);
+    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(objPtr, allowAssets, methodInfo);
+    if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && !deferredMapTextures.empty()) {
+        std::vector<std::int64_t> protectedMaps;
+        CollectProtectedMaps(protectedMaps);
+        PurgeDeferredMapTextures(protectedMaps);
     }
 }
 

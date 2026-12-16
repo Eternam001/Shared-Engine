@@ -11,124 +11,124 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void ActualiseFrustum(int s) {
-    if (!EstSessionSecondaire(s) || !fbeSecondaires[s] || !apiCartePrete || !apiInstancesVuesPrete || !mondes[s].cree
-        || !InstanceVivante(amorcages[s].cameraB, vueApi.cameraClass)) {
+void UpdateFrustum(int s) {
+    if (!IsSecondarySession(s) || !secondaryFbeServices[s] || !mapApiReady || !viewInstancesApiReady || !worlds[s].created
+        || !IsInstanceAlive(bootstraps[s].secondaryCamera, viewApi.cameraClass)) {
         return;
     }
-    if (!FocusCarteSession(s) && !frustumSurvoles[s] && !frustumPresses[s]) {
+    if (!SessionMapFocus(s) && !hoveredFrustumElements[s] && !pressedFrustumElements[s]) {
         return;
     }
-    void* frustum = vueApi.target(fbeSecondaires[s]);
+    void* frustum = viewApi.target(secondaryFbeServices[s]);
     if (!frustum) return;
-    void* cameraS = amorcages[s].cameraB;
-    auto& m = mondes[s];
-    const int coucheS = CoucheSession(s);
+    void* cameraS = bootstraps[s].secondaryCamera;
+    auto& m = worlds[s];
+    const int sessionLayerIdx = SessionLayer(s);
 
-    auto quitteSurvol = [s]() {
-        if (frustumSurvoles[s]) {
-            void* precedent = vueApi.target(frustumSurvoles[s]);
-            vueApi.release(frustumSurvoles[s]);
-            frustumSurvoles[s] = nullptr;
-            if (vueApi.isAlive(precedent, nullptr)) {
-                apiCarte.frustumOnMouseExit(precedent, nullptr);
+    auto leaveHover = [s]() {
+        if (hoveredFrustumElements[s]) {
+            void* prevItem = viewApi.target(hoveredFrustumElements[s]);
+            viewApi.release(hoveredFrustumElements[s]);
+            hoveredFrustumElements[s] = nullptr;
+            if (viewApi.isAlive(prevItem, nullptr)) {
+                mapApi.frustumOnMouseExit(prevItem, nullptr);
             }
         }
-        if (frustumPresses[s]) {
-            vueApi.release(frustumPresses[s]);
-            frustumPresses[s] = nullptr;
+        if (pressedFrustumElements[s]) {
+            viewApi.release(pressedFrustumElements[s]);
+            pressedFrustumElements[s] = nullptr;
         }
         // Keep tracking a held button across UI overlays so leaving UI onto a border cannot forge a click.
-        frustumBoutonGauchePrecedent[s] = mondes[s].boutons[0].enfonce;
+        prevFrustumLeftButton[s] = worlds[s].buttons[0].isDown;
     };
 
-    void* fleche = nullptr;
-    api.fieldGetValue(frustum, apiCarte.champFrustumFleche, &fleche);
-    if (vueApi.isAlive(fleche, nullptr)) {
-        void* objFleche = apiMonde.objetComposant(fleche, nullptr);
-        if (vueApi.isAlive(objFleche, nullptr) && apiMonde.coucheObjet(objFleche, nullptr) != coucheS) {
-            AppliqueCoucheArbre(objFleche, coucheS);
+    void* arrowObj = nullptr;
+    api.fieldGetValue(frustum, mapApi.frustumArrowField, &arrowObj);
+    if (viewApi.isAlive(arrowObj, nullptr)) {
+        void* arrowElem = worldApi.componentGameObject(arrowObj, nullptr);
+        if (viewApi.isAlive(arrowElem, nullptr) && worldApi.getObjectLayer(arrowElem, nullptr) != sessionLayerIdx) {
+            ApplyLayerToHierarchy(arrowElem, sessionLayerIdx);
         }
     }
 
-    Coordonnees3 posEcran{};
-    if (!m.affiche || !FocusCarteSession(s) || m.pointeurSurInterface || !PositionCarteSession(s, posEcran)) {
-        quitteSurvol();
+    Vec3 screenPos{};
+    if (!m.show || !SessionMapFocus(s) || m.pointerOverUi || !SessionMapPosition(s, screenPos)) {
+        leaveHover();
         return;
     }
-    posEcran.z = apiInstancesVues.planProche(cameraS, nullptr);
-    const Coordonnees3 posMonde = apiCarte.ecranVersMonde(cameraS, posEcran, nullptr);
-    if (!std::isfinite(posMonde.x) || !std::isfinite(posMonde.y)) {
-        quitteSurvol();
+    screenPos.z = viewInstancesApi.nearClipPlane(cameraS, nullptr);
+    const Vec3 worldPos = mapApi.screenToWorld(cameraS, screenPos, nullptr);
+    if (!std::isfinite(worldPos.x) || !std::isfinite(worldPos.y)) {
+        leaveHover();
         return;
     }
 
-    void* cible = nullptr;
-    for (void* champ : apiCarte.champsFrustumFormes) {
-        void* forme = nullptr;
-        api.fieldGetValue(frustum, champ, &forme);
-        if (!vueApi.isAlive(forme, nullptr) || !apiCarte.comportementActif(forme, nullptr)) continue;
-        void* objet = apiMonde.objetComposant(forme, nullptr);
-        if (!vueApi.isAlive(objet, nullptr) || !apiCarte.objetActifHierarchie(objet, nullptr)) continue;
+    void* destTarget = nullptr;
+    for (void* fieldPtr : mapApi.frustumShapeFields) {
+        void* shapeObj = nullptr;
+        api.fieldGetValue(frustum, fieldPtr, &shapeObj);
+        if (!viewApi.isAlive(shapeObj, nullptr) || !mapApi.isBehaviourEnabled(shapeObj, nullptr)) continue;
+        void* objPtr = worldApi.componentGameObject(shapeObj, nullptr);
+        if (!viewApi.isAlive(objPtr, nullptr) || !mapApi.isObjectActiveInHierarchy(objPtr, nullptr)) continue;
         void* collider = nullptr;
-        api.fieldGetValue(forme, apiCarte.champColliderFrustum, &collider);
-        if (!vueApi.isAlive(collider, nullptr) || !apiCarte.comportementActif(collider, nullptr)) continue;
-        void* transform = apiInstancesVues.transformObjet(objet, nullptr);
+        api.fieldGetValue(shapeObj, mapApi.frustumColliderField, &collider);
+        if (!viewApi.isAlive(collider, nullptr) || !mapApi.isBehaviourEnabled(collider, nullptr)) continue;
+        void* transform = viewInstancesApi.objectTransform(objPtr, nullptr);
         if (!transform) continue;
-        const Coordonnees3 local = apiCarte.mondeVersLocal(transform, posMonde, nullptr);
+        const Vec3 local = mapApi.worldToLocal(transform, worldPos, nullptr);
         if (std::fabs(local.x) <= 0.5f && std::fabs(local.y) <= 0.5f) {
-            cible = forme;
+            destTarget = shapeObj;
             break;
         }
     }
 
-    void* precedent = frustumSurvoles[s] ? vueApi.target(frustumSurvoles[s]) : nullptr;
-    if (precedent != cible) {
-        if (frustumSurvoles[s]) {
-            vueApi.release(frustumSurvoles[s]);
-            frustumSurvoles[s] = nullptr;
+    void* prevItem = hoveredFrustumElements[s] ? viewApi.target(hoveredFrustumElements[s]) : nullptr;
+    if (prevItem != destTarget) {
+        if (hoveredFrustumElements[s]) {
+            viewApi.release(hoveredFrustumElements[s]);
+            hoveredFrustumElements[s] = nullptr;
         }
-        if (vueApi.isAlive(precedent, nullptr)) {
-            apiCarte.frustumOnMouseExit(precedent, nullptr);
+        if (viewApi.isAlive(prevItem, nullptr)) {
+            mapApi.frustumOnMouseExit(prevItem, nullptr);
         }
-        if (cible) {
-            frustumSurvoles[s] = vueApi.keepWeak(cible, false);
-            apiCarte.frustumOnMouseEnter(cible, nullptr);
-            if (!frustumBSurvolObserve) {
-                frustumBSurvolObserve = true;
+        if (destTarget) {
+            hoveredFrustumElements[s] = viewApi.keepWeak(destTarget, false);
+            mapApi.frustumOnMouseEnter(destTarget, nullptr);
+            if (!secondaryFrustumHoverObserved) {
+                secondaryFrustumHoverObserved = true;
                 LogVerbose("map=border_hover");
             }
         }
     }
-    if (cible) {
-        apiCarte.frustumOnMouseOver(cible, nullptr);
+    if (destTarget) {
+        mapApi.frustumOnMouseOver(destTarget, nullptr);
     }
 
-    const bool boutonGauche = m.boutons[0].enfonce;
-    if (boutonGauche && !frustumBoutonGauchePrecedent[s]) {
-        if (frustumPresses[s]) {
-            vueApi.release(frustumPresses[s]);
-            frustumPresses[s] = nullptr;
+    const bool leftButton = m.buttons[0].isDown;
+    if (leftButton && !prevFrustumLeftButton[s]) {
+        if (pressedFrustumElements[s]) {
+            viewApi.release(pressedFrustumElements[s]);
+            pressedFrustumElements[s] = nullptr;
         }
-        if (cible) {
-            frustumPresses[s] = vueApi.keepWeak(cible, false);
-            apiCarte.frustumOnMouseDown(cible, nullptr);
+        if (destTarget) {
+            pressedFrustumElements[s] = viewApi.keepWeak(destTarget, false);
+            mapApi.frustumOnMouseDown(destTarget, nullptr);
         }
-    } else if (!boutonGauche && frustumBoutonGauchePrecedent[s]) {
-        void* presse = frustumPresses[s] ? vueApi.target(frustumPresses[s]) : nullptr;
-        if (frustumPresses[s]) {
-            vueApi.release(frustumPresses[s]);
-            frustumPresses[s] = nullptr;
+    } else if (!leftButton && prevFrustumLeftButton[s]) {
+        void* pressedList = pressedFrustumElements[s] ? viewApi.target(pressedFrustumElements[s]) : nullptr;
+        if (pressedFrustumElements[s]) {
+            viewApi.release(pressedFrustumElements[s]);
+            pressedFrustumElements[s] = nullptr;
         }
-        if (cible && presse == cible) {
-            apiCarte.frustumOnMouseUpAsButton(cible, nullptr);
-            if (!frustumBClicObserve) {
-                frustumBClicObserve = true;
+        if (destTarget && pressedList == destTarget) {
+            mapApi.frustumOnMouseUpAsButton(destTarget, nullptr);
+            if (!secondaryFrustumClickObserved) {
+                secondaryFrustumClickObserved = true;
                 LogVerbose("map=border_click");
             }
         }
     }
-    frustumBoutonGauchePrecedent[s] = boutonGauche;
+    prevFrustumLeftButton[s] = leftButton;
 }
 
 #endif // DOFUS_SHARED_ENGINE

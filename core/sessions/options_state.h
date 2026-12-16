@@ -9,79 +9,79 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-enum class TypeOptionPartagee : std::uint8_t { Booleen, Entier, Slider };
+enum class SharedOptionKind : std::uint8_t { Boolean, Integer, Slider };
 
-struct ChampOptionPartagee {
-    void* champConteneur;
-    void* champValeur;
-    void* champNotify;
-    const void* methodeSet;
-    TypeOptionPartagee type;
-    bool estFps;
-    bool estAudio;
+struct SharedOptionField {
+    void* containerField;
+    void* valueField;
+    void* notifyField;
+    const void* setMethod;
+    SharedOptionKind type;
+    bool isFps;
+    bool isAudio;
 };
 
-struct ApiEtatOptions {
+struct OptionsStateApi {
     void* cache;
     void* bus;
-    std::array<void*, 2> conteneurs;
-    std::array<void*, 3> champsTemoins;
-    void* (*champSuivant)(void*, void**);
-    const void* (*typeChamp)(const void*);
-    int (*drapeauxChamp)(const void*);
-    size_t (*offsetChamp)(void*);
-    void* classeSliderValue;
-    void* champSliderMute;
-    void* champSliderValue;
-    size_t offsetSliderMute;
-    size_t offsetSliderValue;
-    const void* methodeSaveAll;
-    std::vector<ChampOptionPartagee> optionsPartagees;
+    std::array<void*, 2> containers;
+    std::array<void*, 3> mirrorFields;
+    void* (*nextField)(void*, void**);
+    const void* (*getFieldType)(const void*);
+    int (*fieldFlags)(const void*);
+    size_t (*fieldOffset)(void*);
+    void* sliderValueClass;
+    void* sliderMuteField;
+    void* sliderValueField;
+    size_t sliderMuteOffset;
+    size_t sliderValueOffset;
+    const void* saveAllMethod;
+    std::vector<SharedOptionField> sharedOptions;
 };
 
-constexpr size_t OFFSET_PORTEE_OPTION = 0x10;
+constexpr size_t OPTION_SCOPE_OFFSET = 0x10;
 
-struct ReferenceOption {
-    std::uintptr_t adresse;
+struct OptionReference {
+    std::uintptr_t address;
     void* reference;
 };
 
-struct ConteneurOptionsB {
+struct SecondaryOptionContainer {
     void* reference;
-    std::vector<ReferenceOption> options;
+    std::vector<OptionReference> options;
 };
 
-inline ApiEtatOptions apiEtatOptions{};
-inline bool apiEtatOptionsPrete = false;
-inline std::array<std::array<ConteneurOptionsB, 2>, MAX_SESSIONS> conteneursOptionsSessions{};
-inline std::array<void*, MAX_SESSIONS> cacheOptionsSessions{};
-inline std::array<std::uint8_t, 3> temoinsOptionsA{};
-inline std::array<std::uint8_t, 3> derniersTemoinsOptionsEcrits{};
-inline int temoinsOptionsActifs = 0;
-inline bool temoinsOptionsSynchronises = false;
-inline bool optionBObservee = false;
-inline bool sauvegardeConteneurBObservee = false;
-inline bool synchroOptionsPartageesObservee = false;
-inline bool synchroOptionDirecteObservee = false;
+inline OptionsStateApi optionsStateApi{};
+inline bool optionsStateApiReady = false;
+inline std::array<std::array<SecondaryOptionContainer, 2>, MAX_SESSIONS> sessionOptionContainers{};
+inline std::array<void*, MAX_SESSIONS> sessionOptionsCache{};
+inline std::array<std::uint8_t, 3> hostOptionMirrors{};
+inline std::array<std::uint8_t, 3> lastWrittenOptionMirrors{};
+inline int activeOptionMirrors = 0;
+inline bool optionMirrorsSynced = false;
+inline bool secondaryOptionObserved = false;
+inline bool secondaryContainerSaveObserved = false;
+inline bool sharedOptionsSyncObserved = false;
+inline bool directOptionSyncObserved = false;
 
-bool LieApiEtatOptions(HMODULE jeu);
-void SuitConteneurOptionsB(ConteneurOptionsB& suivi, void* conteneur);
-void SuitOptionsDeSession(void* cache);
-int SessionDeOption(void* option);
-int SessionDeConteneurOptions(void* conteneur);
-void SauvegardeOptionsSessionFermee(int s);
+bool BindOptionsStateApi(HMODULE gameModule);
+void TrackSecondaryOptionContainer(SecondaryOptionContainer& tracked, void* container);
+void TrackSessionOptions(void* cache);
+int SessionFromOption(void* option);
+int SessionFromOptionContainer(void* container);
+void SaveClosedSessionOptions(int s);
 
-void SynchroniseTemoinsOptions(int cible);
-void ReinitialiseOptionsSession(int s);
+void SyncOptionMirrors(int destTarget);
+void ResetSessionOptions(int s);
 
-std::uintptr_t AppelChargeConteneursOptions(void* cache, int portee, const void* original, const void* methode);
-void AppelSauvegardeOptions(void* cache, bool createBackup, const void* original, const void* methode);
-void AppelSauvegardeConteneurOptionsJson(void* conteneur, const void* original, const void* methode);
-void AppelEcritOptionJson(void* option, std::uintptr_t valeur, const void* original, const void* methode);
+std::uintptr_t HandleLoadOptionContainers(void* cache, int scope, const void* original, const void* methodInfo);
+void HandleSaveOptionContainers(void* cache, bool createBackup, const void* original, const void* methodInfo);
+void HandleSaveOptionContainerJson(void* container, const void* original, const void* methodInfo);
+void HandleWriteJsonOption(void* option, std::uintptr_t fieldVal, const void* original, const void* methodInfo);
 
-void AppelArretJeuOptions(void* cache, const void* original, const void* methode);
-void AppelInitOngletOptions(void* onglet, bool force, bool joueurConnecte, int categorie,
-                            const void* original, const void* methode);
+void HandleOptionsGameShutdown(void* cache, const void* original, const void* methodInfo);
+void HandleInitOptionsTab(void* tab, bool force, bool playerConnected, int category,
+                            const void* original, const void* methodInfo);
 
 #endif // DOFUS_SHARED_ENGINE
 

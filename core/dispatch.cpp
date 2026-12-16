@@ -24,543 +24,543 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-std::uintptr_t AppelOriginal(AppelSession appel, void* argument, std::uintptr_t suivant,
-                             const void* original, const void* methode) {
-    switch (appel) {
-    case AppelSession::Existe:
-    case AppelSession::Ouverte:
-        return reinterpret_cast<bool (*)(const void*)>(original)(methode);
-    case AppelSession::Deconnexion:
-    case AppelSession::EchecComposition:
-    case AppelSession::InitialiseLocalisation:
-        reinterpret_cast<void (*)(const void*)>(original)(methode);
+std::uintptr_t OriginalCall(SessionCall call, void* argument, std::uintptr_t next,
+                             const void* original, const void* methodInfo) {
+    switch (call) {
+    case SessionCall::Exists:
+    case SessionCall::IsOpen:
+        return reinterpret_cast<bool (*)(const void*)>(original)(methodInfo);
+    case SessionCall::Disconnect:
+    case SessionCall::CompositionFailed:
+    case SessionCall::InitializeLocalization:
+        reinterpret_cast<void (*)(const void*)>(original)(methodInfo);
         return 0;
-    case AppelSession::LanceChargementDefinitions:
-        reinterpret_cast<void (*)(int, const void*)>(original)(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), methode);
+    case SessionCall::StartDefinitionsLoad:
+        reinterpret_cast<void (*)(int, const void*)>(original)(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), methodInfo);
         return 0;
-    case AppelSession::ConstruitChat:
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+    case SessionCall::BuildChat:
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
         return 0;
-    case AppelSession::EcranChargement:
-        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
-    case AppelSession::Jeton:
-    case AppelSession::JetonChat:
-        return reinterpret_cast<std::uintptr_t (*)(void*, int, const void*)>(original)(argument, static_cast<int>(suivant), methode);
-    case AppelSession::Reglage:
-    case AppelSession::ChangerLangue:
-        return reinterpret_cast<std::uintptr_t (*)(void*, std::uintptr_t, const void*)>(original)(argument, suivant, methode);
+    case SessionCall::LoadingScreen:
+        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
+    case SessionCall::Token:
+    case SessionCall::ChatToken:
+        return reinterpret_cast<std::uintptr_t (*)(void*, int, const void*)>(original)(argument, static_cast<int>(next), methodInfo);
+    case SessionCall::Setting:
+    case SessionCall::ChangeLanguage:
+        return reinterpret_cast<std::uintptr_t (*)(void*, std::uintptr_t, const void*)>(original)(argument, next, methodInfo);
     default:
-        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methode);
+        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methodInfo);
     }
 }
 
 
-std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* proprietaire, AppelSession appel,
-                                const void* original, const void* methode, void* progression) {
-    switch (appel) {
-    case AppelSession::FileCheckFileExists:
-        return FileCheckFileExists(argument, original, methode);
-    case AppelSession::CycleCompositeur:
-    case AppelSession::InitialiseSessionVisuelle:
-        AppelleCycleVisuel(argument, appel == AppelSession::CycleCompositeur ? argument : proprietaire, appel, original, methode);
+std::uintptr_t ScopedCallFn(void* argument, std::uintptr_t next, void* owner, SessionCall call,
+                                const void* original, const void* methodInfo, void* progress) {
+    switch (call) {
+    case SessionCall::FileCheckFileExists:
+        return FileCheckFileExists(argument, original, methodInfo);
+    case SessionCall::CompositorCycle:
+    case SessionCall::InitializeVisualSession:
+        InvokeVisualCycle(argument, call == SessionCall::CompositorCycle ? argument : owner, call, original, methodInfo);
         return 0;
-    case AppelSession::EvenementLocal:
-    case AppelSession::EvenementLocalType:
-        AppelEvenementVisuel(argument, suivant, progression, appel, original, methode);
+    case SessionCall::LocalEvent:
+    case SessionCall::TypedLocalEvent:
+        HandleVisualEvent(argument, next, progress, call, original, methodInfo);
         return 0;
-    case AppelSession::EvenementReseau:
-        AppelEvenementReseau(argument, reinterpret_cast<void*>(suivant), progression,
-                             proprietaire, const_cast<void*>(methode), original);
+    case SessionCall::NetworkEvent:
+        HandleNetworkEvent(argument, reinterpret_cast<void*>(next), progress,
+                             owner, const_cast<void*>(methodInfo), original);
         return 0;
-    case AppelSession::MiseAJourCarte:
-        AppelMiseAJourCarte(argument, original, methode);
+    case SessionCall::UpdateMap:
+        HandleMapUpdate(argument, original, methodInfo);
         return 0;
-    case AppelSession::InitialiseConvertisseursActeurs:
-    case AppelSession::CreeInfoActeurType:
-    case AppelSession::ConvertitActeurCarte:
-    case AppelSession::EnregistreRegistreConvertisseur:
-        return AppelConvertisseursActeurs(argument, suivant, progression, appel, original, methode);
-    case AppelSession::FocusApplicationCompositeur:
-        AppelFocusApplicationCompositeur(argument, static_cast<std::uint8_t>(suivant) != 0, original, methode);
+    case SessionCall::InitializeActorConverters:
+    case SessionCall::CreateTypedActorInfo:
+    case SessionCall::ConvertMapActor:
+    case SessionCall::RegisterConverterRegistry:
+        return HandleActorConverters(argument, next, progress, call, original, methodInfo);
+    case SessionCall::CompositorAppFocus:
+        HandleCompositorAppFocus(argument, static_cast<std::uint8_t>(next) != 0, original, methodInfo);
         return 0;
-    case AppelSession::ModeArrierePlanCarte:
-        AppelModeArrierePlanCarte(argument, original, methode);
+    case SessionCall::MapBackgroundMode:
+        HandleMapBackgroundMode(argument, original, methodInfo);
         return 0;
-    case AppelSession::DistributionSourisCapture:
-    case AppelSession::DistributionSourisPanneau:
-        AppelDistributionSouris(argument, reinterpret_cast<void*>(suivant),
-                                static_cast<int>(reinterpret_cast<std::uintptr_t>(progression)),
-                                reinterpret_cast<std::uintptr_t>(proprietaire), appel, original, methode);
+    case SessionCall::CaptureMouseDispatch:
+    case SessionCall::PanelMouseDispatch:
+        HandleMouseDispatch(argument, reinterpret_cast<void*>(next),
+                                static_cast<int>(reinterpret_cast<std::uintptr_t>(progress)),
+                                reinterpret_cast<std::uintptr_t>(owner), call, original, methodInfo);
         return 0;
-    case AppelSession::DocumentUiStatique:
-        if (EstSessionSecondaire(sessionVisuelle)) {
-            if (const auto* sessionCourante = sessionsPubliees[sessionVisuelle].load(std::memory_order_acquire);
-                sessionCourante && InstanceVivante(sessionCourante->documentB, apiSession.classeDocument)) {
-                return reinterpret_cast<std::uintptr_t>(sessionCourante->documentB);
+    case SessionCall::StaticUiDocument:
+        if (IsSecondarySession(visualSession)) {
+            if (const auto* currentSession = publishedSessions[visualSession].load(std::memory_order_acquire);
+                currentSession && IsInstanceAlive(currentSession->secondaryDocument, sessionApi.documentClass)) {
+                return reinterpret_cast<std::uintptr_t>(currentSession->secondaryDocument);
             }
         }
-        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
-    case AppelSession::RacineUiStatique:
-        if (EstSessionSecondaire(sessionVisuelle) && apiMondePrete) {
-            if (const auto* sessionCourante = sessionsPubliees[sessionVisuelle].load(std::memory_order_acquire);
-                sessionCourante && InstanceVivante(sessionCourante->documentB, apiSession.classeDocument)) {
-                if (void* racine = apiMonde.racineDocument(sessionCourante->documentB, nullptr)) {
-                    static bool journalise = false;
-                    if (!journalise) {
-                        journalise = true;
+        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
+    case SessionCall::StaticUiRoot:
+        if (IsSecondarySession(visualSession) && worldApiReady) {
+            if (const auto* currentSession = publishedSessions[visualSession].load(std::memory_order_acquire);
+                currentSession && IsInstanceAlive(currentSession->secondaryDocument, sessionApi.documentClass)) {
+                if (void* rootNode = worldApi.documentRootElement(currentSession->secondaryDocument, nullptr)) {
+                    static bool log = false;
+                    if (!log) {
+                        log = true;
                         LogVerbose("ui=static_root_isolated");
                     }
-                    return reinterpret_cast<std::uintptr_t>(racine);
+                    return reinterpret_cast<std::uintptr_t>(rootNode);
                 }
             }
         }
         {
-            static bool horsContextePq = false;
-            SignaleAppelHorsContexte("sprite_cache", horsContextePq);
+            static bool outOfContextPq = false;
+            ReportOutOfContextCall("sprite_cache", outOfContextPq);
         }
-        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
-    case AppelSession::AutomateCarteEpf18:
-    case AppelSession::AutomateCarteEpf10:
-    case AppelSession::AutomateCarteUe18:
-    case AppelSession::AutomateCarteUe28:
-        AppelAutomateCarte(argument, appel, original, methode);
+        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
+    case SessionCall::MapStateMachineEpf18:
+    case SessionCall::MapStateMachineEpf10:
+    case SessionCall::MapStateMachineUe18:
+    case SessionCall::MapStateMachineUe28:
+        HandleMapStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::MiseAJourCombatInput:
-        AppelMiseAJourCombatInput(argument, original, methode);
+    case SessionCall::UpdateCombatInput:
+        HandleUpdateCombatInput(argument, original, methodInfo);
         return 0;
-    case AppelSession::FocusAudioApplication:
-        AppelFocusAudioApplication(argument, static_cast<std::uint8_t>(suivant) != 0, original, methode);
+    case SessionCall::AudioAppFocus:
+        HandleAudioAppFocus(argument, static_cast<std::uint8_t>(next) != 0, original, methodInfo);
         return 0;
-    case AppelSession::ConteneurPoolDontDestroy:
-        if (EstSessionSecondaire(sessionVisuelle) && mondes[sessionVisuelle].cree
+    case SessionCall::DontDestroyPoolContainer:
+        if (IsSecondarySession(visualSession) && worlds[visualSession].created
             && GetCurrentThreadId() == mainThread
-            && argument && InstanceVivante(argument, apiAmorcage.classeObjet)) {
-            RattacheRacineCarte(sessionVisuelle, argument);
-            static bool journalisePool = false;
-            if (!journalisePool) {
-                journalisePool = true;
+            && argument && IsInstanceAlive(argument, bootstrapApi.objectClass)) {
+            AttachMapRoot(visualSession, argument);
+            static bool loggedPool = false;
+            if (!loggedPool) {
+                loggedPool = true;
                 LogVerbose("world=pool_container_isolated");
             }
             return 0;
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
         return 0;
-    case AppelSession::SondeExceptionUnity:
-        AppelSondeExceptionUnity(argument, reinterpret_cast<void*>(suivant), progression, original, methode);
+    case SessionCall::UnityExceptionProbe:
+        HandleUnityExceptionProbe(argument, reinterpret_cast<void*>(next), progress, original, methodInfo);
         return 0;
-    case AppelSession::PositionSourisLegacy:
-        if (EstSessionSecondaire(sessionVisuelle) && argument && GetCurrentThreadId() == mainThread) {
-            Coordonnees3 pos{};
-            if (PositionFenetreSession(sessionVisuelle, pos)) {
-                *static_cast<Coordonnees3*>(argument) = pos;
+    case SessionCall::LegacyMousePosition:
+        if (IsSecondarySession(visualSession) && argument && GetCurrentThreadId() == mainThread) {
+            Vec3 pos{};
+            if (SessionWindowPosition(visualSession, pos)) {
+                *static_cast<Vec3*>(argument) = pos;
             } else {
-                *static_cast<Coordonnees3*>(argument) = {-1.0f, -1.0f, 0.0f};
+                *static_cast<Vec3*>(argument) = {-1.0f, -1.0f, 0.0f};
             }
             return reinterpret_cast<std::uintptr_t>(argument);
         }
-        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methode);
-    case AppelSession::ActivationElementSol:
-        AppelActivationElementSol(argument, original, methode);
+        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methodInfo);
+    case SessionCall::ActivateGroundElement:
+        HandleGroundElementActivation(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateFlecheBordure:
-        AppelAutomateFlecheBordure(argument, original, methode);
+    case SessionCall::BorderArrowStateMachine:
+        HandleBorderArrowStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomatePopupQuantitePosition:
-    case AppelSession::AutomatePopupQuantiteFocus:
-        AppelAutomatePopupQuantite(argument, appel == AppelSession::AutomatePopupQuantitePosition, original, methode);
+    case SessionCall::QuantityPopupPositionStateMachine:
+    case SessionCall::QuantityPopupFocusStateMachine:
+        HandleQuantityPopupStateMachine(argument, call == SessionCall::QuantityPopupPositionStateMachine, original, methodInfo);
         return 0;
-    case AppelSession::AutomatePrevisuCombat:
-    case AppelSession::AutomatePrevisuCombat18:
-    case AppelSession::AutomatePlacementCombat:
-    case AppelSession::AutomateCheminCombat:
-    case AppelSession::AutomateDelaiCombat:
-    case AppelSession::AutomateRepriseCombat:
-        AppelAutomateCombat(argument, appel, original, methode);
+    case SessionCall::CombatPreviewStateMachine:
+    case SessionCall::CombatPreviewStateMachine18:
+    case SessionCall::CombatPlacementStateMachine:
+    case SessionCall::CombatPathStateMachine:
+    case SessionCall::CombatDelayStateMachine:
+    case SessionCall::CombatResumeStateMachine:
+        HandleCombatStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::CreationSequenceurGph: {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+    case SessionCall::CreateGphSequencer: {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
         if (argument && GetCurrentThreadId() == mainThread) {
-            const int s = EstSessionSecondaire(sessionVisuelle) ? sessionVisuelle
-                : (proprietaire ? CompteDuRegistreServices(proprietaire) : 0);
-            if (EstSessionSecondaire(s)) {
-                if (gphSecondaires[s]) vueApi.release(gphSecondaires[s]);
-                gphSecondaires[s] = vueApi.keepWeak(argument, false);
+            const int s = IsSecondarySession(visualSession) ? visualSession
+                : (owner ? AccountFromServiceRegistry(owner) : 0);
+            if (IsSecondarySession(s)) {
+                if (secondaryGphServices[s]) viewApi.release(secondaryGphServices[s]);
+                secondaryGphServices[s] = viewApi.keepWeak(argument, false);
                 LogVerbose("combat=sequencer_registered");
             }
         }
         return 0;
     }
-    case AppelSession::AutomateSequenceurGph:
-        AppelAutomateSequenceurGph(argument, original, methode);
+    case SessionCall::GphSequencerStateMachine:
+        HandleGphSequencerStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::MiseAJourSelectionCellules:
-    case AppelSession::RetraitSelectionCellules:
-        AppelSelectionCellules(argument, reinterpret_cast<void*>(suivant), appel, original, methode);
+    case SessionCall::UpdateCellSelection:
+    case SessionCall::ClearCellSelection:
+        HandleCellSelection(argument, reinterpret_cast<void*>(next), call, original, methodInfo);
         return 0;
-    case AppelSession::RacineDragAndDrop:
-        return AppelRacineDragAndDrop(proprietaire, original, methode);
-    case AppelSession::RacineMenuContextuel:
-        return AppelRacineMenuContextuel(proprietaire, original, methode);
-    case AppelSession::StorageFooterCursor: {
+    case SessionCall::DragAndDropRoot:
+        return HandleDragAndDropRoot(owner, original, methodInfo);
+    case SessionCall::ContextMenuRoot:
+        return HandleContextMenuRoot(owner, original, methodInfo);
+    case SessionCall::StorageFooterCursor: {
         auto position = reinterpret_cast<std::uintptr_t>(argument);
-        if (GetCurrentThreadId() == mainThread && EstSessionSecondaire(sessionVisuelle)
-            && vues[sessionVisuelle].hasFrame) {
+        if (GetCurrentThreadId() == mainThread && IsSecondarySession(visualSession)
+            && views[visualSession].hasFrame) {
             // Moving onto the transfer arrow leaves the item grid. Its MouseLeave handler
             // needs the window cursor even though map input parks Mouse.current offscreen.
-            Coordonnees3 cursor{};
-            const Coordonnees2 screenPosition = PositionFenetreSession(sessionVisuelle, cursor)
-                ? Coordonnees2{cursor.x, cursor.y} : Coordonnees2{-1.0f, -1.0f};
+            Vec3 cursor{};
+            const Vec2 screenPosition = SessionWindowPosition(visualSession, cursor)
+                ? Vec2{cursor.x, cursor.y} : Vec2{-1.0f, -1.0f};
             static_assert(sizeof(position) == sizeof(screenPosition));
             std::memcpy(&position, &screenPosition, sizeof(position));
         }
         return reinterpret_cast<std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, const void*)>(original)(
-            position, suivant, methode);
+            position, next, methodInfo);
     }
-    case AppelSession::AutomateDragCarteUi:
-        AppelAutomateDragCarteUi(argument, original, methode);
+    case SessionCall::UiMapDragStateMachine:
+        HandleUiMapDragStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateColorPicker:
-        AppelAutomateColorPicker(argument, original, methode);
+    case SessionCall::ColorPickerStateMachine:
+        HandleColorPickerStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateFocusMenuContextuel:
-        AppelAutomateFocusMenuContextuel(argument, original, methode);
+    case SessionCall::ContextMenuFocusStateMachine:
+        HandleContextMenuFocusStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateViePersonnage:
-    case AppelSession::AutomateInfobulleCours:
-    case AppelSession::AutomatePageBoutique:
-    case AppelSession::AutomateOngletOptions10:
-    case AppelSession::AutomateOngletOptions18:
-        AppelAutomateVue(argument, appel, original, methode);
+    case SessionCall::CharacterHealthStateMachine:
+    case SessionCall::TooltipLoopStateMachine:
+    case SessionCall::ShopPageStateMachine:
+    case SessionCall::OptionsTabStateMachine10:
+    case SessionCall::OptionsTabStateMachine18:
+        HandleViewStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::SauvegardeConteneursOptions:
-        AppelSauvegardeOptions(argument, (suivant & 0xFF) != 0, original, methode);
+    case SessionCall::SaveOptionContainers:
+        HandleSaveOptionContainers(argument, (next & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::SauvegardeConteneurOptionsJson:
-        AppelSauvegardeConteneurOptionsJson(argument, original, methode);
+    case SessionCall::SaveOptionContainerJson:
+        HandleSaveOptionContainerJson(argument, original, methodInfo);
         return 0;
-    case AppelSession::GardeCurseurDofus0:
-    case AppelSession::GardeCurseurDofus1:
-    case AppelSession::GardeCurseurDofus2:
-        AppelGardeCurseurDofus(reinterpret_cast<std::uintptr_t>(argument), suivant, appel, original, methode);
+    case SessionCall::GuardDofusCursor0:
+    case SessionCall::GuardDofusCursor1:
+    case SessionCall::GuardDofusCursor2:
+        HandleDofusCursorGuard(reinterpret_cast<std::uintptr_t>(argument), next, call, original, methodInfo);
         return 0;
-    case AppelSession::FpsChargementCarteErf:
-        AppelFpsChargementCarteErf(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), original, methode);
+    case SessionCall::MapLoadingFpsErf:
+        HandleMapLoadingFpsErf(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), original, methodInfo);
         return 0;
-    case AppelSession::AutomateAttenteJetonRelogin:
-        AppelAutomateAttenteJetonRelogin(argument, original, methode);
+    case SessionCall::ReloginTokenWaitStateMachine:
+        HandleReloginTokenWaitStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::ConstructeurEcranAuthBdc:
-        AppelConstructeurEcranAuthBdc(
+    case SessionCall::AuthScreenCtorBdc:
+        HandleAuthScreenCtorBdc(
             argument,
-            (suivant & 0xFF) != 0,
-            (reinterpret_cast<std::uintptr_t>(progression) & 0xFF) != 0,
+            (next & 0xFF) != 0,
+            (reinterpret_cast<std::uintptr_t>(progress) & 0xFF) != 0,
             original,
-            methode);
+            methodInfo);
         return 0;
-    case AppelSession::AjouteElementCarteUi:
-        AppelAjouteElementCarteUi(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::AddUiMapElement:
+        HandleAddUiMapElement(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::RafraichitMarqueursCarteUi:
-        AppelRafraichitMarqueursCarteUi(argument, (suivant & 0xFF) != 0, original, methode);
+    case SessionCall::RefreshUiMapMarkers:
+        HandleRefreshUiMapMarkers(argument, (next & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::IgnoreReordonnancementCacheLru: {
+    case SessionCall::IgnoreLruCacheReorder: {
         // Core.Localization.Utils.LRUCache declares m_recentAccesses as LinkedList<LinkedListNode<CacheItem>>,
         // so TryGetValue calls Remove(T) (O(N) LinkedList.Find) + AddLast(T) (heap allocation) on every lookup.
         // Skipping the reorder keeps m_recentAccesses and m_cache in 1-to-1 bijection (FIFO eviction) in O(1).
-        static std::atomic<bool> journalise{false};
-        if (!journalise.exchange(true, std::memory_order_relaxed)) {
+        static std::atomic<bool> log{false};
+        if (!log.exchange(true, std::memory_order_relaxed)) {
             LogVerbose("lru_cache=o1_reorder_active");
         }
         return 0;
     }
-    case AppelSession::NotifieChangementPeripheriqueEntree:
-        AppelNotifieChangementPeripheriqueEntree(argument, static_cast<int>(suivant), original, methode);
+    case SessionCall::NotifyInputDeviceChange:
+        HandleInputDeviceChangeNotification(argument, static_cast<int>(next), original, methodInfo);
         return 0;
-    case AppelSession::AfficheMinimapCarteUi:
-        AppelAfficheMinimapCarteUi(argument, (suivant & 0xFF) != 0, original, methode);
+    case SessionCall::ShowUiMapMinimap:
+        HandleShowUiMapMinimap(argument, (next & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::AfficheBanniereMinimap:
-        AppelAfficheBanniereMinimap(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::ShowMinimapBanner:
+        HandleShowMinimapBanner(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::DemarreRegenVieHh:
-        AppelDemarreRegenVieHh(argument, static_cast<std::uint32_t>(suivant), original, methode);
+    case SessionCall::StartHealthRegenHh:
+        HandleStartHealthRegenHh(argument, static_cast<std::uint32_t>(next), original, methodInfo);
         return 0;
-    case AppelSession::AutomateRegenVieHh:
-        AppelAutomateRegenVieHh(argument, original, methode);
+    case SessionCall::HealthRegenStateMachineHh:
+        HandleHealthRegenStateMachineHh(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateEntitesEuz10:
-    case AppelSession::AutomateEntitesEuz20:
-    case AppelSession::AutomateEntitesEvh20:
-    case AppelSession::AutomateEntitesEvh10:
-    case AppelSession::AutomateEntitesEvh28:
-        AppelAutomateEntites(argument, appel, original, methode);
+    case SessionCall::EntityStateMachineEuz10:
+    case SessionCall::EntityStateMachineEuz20:
+    case SessionCall::EntityStateMachineEvh20:
+    case SessionCall::EntityStateMachineEvh10:
+    case SessionCall::EntityStateMachineEvh28:
+        HandleEntityStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::InitAudioManager:
-        return AppelInitAudioManager(argument, reinterpret_cast<void*>(suivant), original, methode);
-    case AppelSession::AutomateAudioInitEzn:
-        AppelAutomateAudioInitEzn(argument, original, methode);
+    case SessionCall::InitAudioManager:
+        return HandleInitAudioManager(argument, reinterpret_cast<void*>(next), original, methodInfo);
+    case SessionCall::AudioInitStateMachineEzn:
+        HandleAudioInitStateMachineEzn(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateAudioMenuEzn:
-        AppelAutomateAudioMenuEzn(argument, original, methode);
+    case SessionCall::AudioMenuStateMachineEzn:
+        HandleAudioMenuStateMachineEzn(argument, original, methodInfo);
         return 0;
-    case AppelSession::AppliqueVolumesAudioEzn:
-        AppelAppliqueVolumesAudioEzn(argument, original, methode);
+    case SessionCall::ApplyAudioVolumesEzn:
+        HandleApplyAudioVolumesEzn(argument, original, methodInfo);
         return 0;
-    case AppelSession::JoueMusiqueAudioEzn:
-        AppelJoueMusiqueAudioEzn(argument, reinterpret_cast<void*>(suivant), false, original, methode);
+    case SessionCall::PlayAudioMusicEzn:
+        HandlePlayAudioMusicEzn(argument, reinterpret_cast<void*>(next), false, original, methodInfo);
         return 0;
-    case AppelSession::JoueAmbianceAudioEzn:
-        AppelJoueMusiqueAudioEzn(argument, reinterpret_cast<void*>(suivant), true, original, methode);
+    case SessionCall::PlayAudioAmbienceEzn:
+        HandlePlayAudioMusicEzn(argument, reinterpret_cast<void*>(next), true, original, methodInfo);
         return 0;
-    case AppelSession::PlayMusicInnerEzn:
-        AppelJouePisteAudioEzn(argument, reinterpret_cast<void*>(suivant), false, original, methode);
+    case SessionCall::PlayMusicInnerEzn:
+        HandlePlayAudioTrackEzn(argument, reinterpret_cast<void*>(next), false, original, methodInfo);
         return 0;
-    case AppelSession::PlayAmbInnerEzn:
-        AppelJouePisteAudioEzn(argument, reinterpret_cast<void*>(suivant), true, original, methode);
+    case SessionCall::PlayAmbInnerEzn:
+        HandlePlayAudioTrackEzn(argument, reinterpret_cast<void*>(next), true, original, methodInfo);
         return 0;
-    case AppelSession::ReleaseMusicInstanceAudio:
-        return AppelLibereMusiqueAudio(reinterpret_cast<std::uintptr_t>(argument), original, methode);
-    case AppelSession::SonsCarteAudioEzn:
-        AppelSonsCarteAudioEzn(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::ReleaseMusicInstanceAudio:
+        return HandleReleaseAudioMusic(reinterpret_cast<std::uintptr_t>(argument), original, methodInfo);
+    case SessionCall::AudioMapSoundsEzn:
+        HandleAudioMapSoundsEzn(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::SonsPositionAudioEzn:
-        AppelSonsPositionAudioEzn(argument, reinterpret_cast<void*>(suivant), progression, original, methode);
+    case SessionCall::AudioPositionalSoundsEzn:
+        HandleAudioPositionalSoundsEzn(argument, reinterpret_cast<void*>(next), progress, original, methodInfo);
         return 0;
-    case AppelSession::AutomateSonEventEzn:
-        AppelAutomateSonEventEzn(argument, original, methode);
+    case SessionCall::SoundEventStateMachineEzn:
+        HandleSoundEventStateMachineEzn(argument, original, methodInfo);
         return 0;
-    case AppelSession::JoueSonEventBbsz:
-        return AppelJoueSonEventBbsz(argument, reinterpret_cast<void*>(suivant), progression, proprietaire,
-                                     original, methode);
-    case AppelSession::ResetEntitesEvh:
-        AppelResetEntitesEvh(argument, original, methode);
+    case SessionCall::PlaySoundEventBbsz:
+        return HandlePlaySoundEventBbsz(argument, reinterpret_cast<void*>(next), progress, owner,
+                                     original, methodInfo);
+    case SessionCall::ResetEvhEntities:
+        HandleResetEvhEntities(argument, original, methodInfo);
         return 0;
-    case AppelSession::ResetIconesEwm:
-        AppelResetIconesEwm(argument, original, methode);
+    case SessionCall::ResetEwmIcons:
+        HandleResetEwmIcons(argument, original, methodInfo);
         return 0;
-    case AppelSession::CreeConteneurIconeEntite:
-        return AppelCreeConteneurIconeEntite(argument, original, methode);
-    case AppelSession::AutomateModeCreatureExt:
-    case AppelSession::AutomateModeCreatureExt18:
-    case AppelSession::AutomateZoomCreatureExq:
-    case AppelSession::AutomateCacheCombatFxw10:
-    case AppelSession::AutomateCacheCombatFxw18:
-    case AppelSession::AutomateInfobulleCombatFyu:
-    case AppelSession::AutomateSpellListUpdate:
-    case AppelSession::AutomateZoneDeplacementCombat:
-        AppelAutomateServiceBus(argument, appel, original, methode);
+    case SessionCall::CreateEntityIconContainer:
+        return HandleCreateEntityIconContainer(argument, original, methodInfo);
+    case SessionCall::CreatureModeStateMachineExt:
+    case SessionCall::CreatureModeStateMachineExt18:
+    case SessionCall::CreatureZoomStateMachineExq:
+    case SessionCall::CombatCacheStateMachineFxw10:
+    case SessionCall::CombatCacheStateMachineFxw18:
+    case SessionCall::CombatTooltipStateMachineFyu:
+    case SessionCall::SpellListUpdateStateMachine:
+    case SessionCall::CombatMoveZoneStateMachine:
+        HandleServiceBusStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::AutomateEtapePortageCombat:
-        AppelAutomateEtapePortageCombat(argument, original, methode);
+    case SessionCall::CombatCarryStepStateMachine:
+        HandleCombatCarryStepStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AppliqueSkinsAnime:
-        AppelAppliqueSkinsAnime(argument, original, methode);
+    case SessionCall::ApplyAnimatedSkins:
+        HandleApplyAnimatedSkins(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateApplySkinList:
-        AppelAutomateApplySkinList(argument, original, methode);
+    case SessionCall::ApplySkinListStateMachine:
+        HandleApplySkinListStateMachine(argument, original, methodInfo);
         return 0;
-    case AppelSession::AjouteSkinAnimator2D:
-        AppelAjouteSkinAnimator2D(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::AddAnimator2DSkin:
+        HandleAddAnimator2DSkin(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::PrepareInfobulleManipulateur:
-        AppelPrepareInfobulleManipulateur(argument, original, methode);
+    case SessionCall::PrepareTooltipManipulator:
+        HandlePrepareTooltipManipulator(argument, original, methodInfo);
         return 0;
-    case AppelSession::EcritOptionJson:
-        AppelEcritOptionJson(argument, suivant, original, methode);
+    case SessionCall::WriteJsonOption:
+        HandleWriteJsonOption(argument, next, original, methodInfo);
         return 0;
-    case AppelSession::InfobulleBanniereTimer:
-        AppelInfobulleBanniereTimer(argument, original, methode);
+    case SessionCall::BannerTooltipTimer:
+        HandleBannerTooltipTimer(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateAudioInitEzn10:
-        AppelAutomateAudioInitEzn10(argument, original, methode);
+    case SessionCall::AudioInitStateMachineEzn10:
+        HandleAudioInitStateMachineEzn10(argument, original, methodInfo);
         return 0;
-    case AppelSession::PauseAudioApplication:
-        AppelPauseAudioApplication(argument, (suivant & 0xFF) != 0, original, methode);
+    case SessionCall::AudioAppPause:
+        HandleAudioAppPause(argument, (next & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::AutoMuteAudioInactif:
-        AppelAutoMuteAudioInactif((reinterpret_cast<std::uintptr_t>(argument) & 0xFF) != 0, original, methode);
+    case SessionCall::AudioAutoMuteInactive:
+        HandleAudioAutoMuteInactive((reinterpret_cast<std::uintptr_t>(argument) & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::VolumeGlobalAudioEzn:
-        AppelVolumeGlobalAudioEzn(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::AudioGlobalVolumeEzn:
+        HandleAudioGlobalVolumeEzn(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::AudioMasterEyo:
-        AppelAudioMasterEyo(argument, original, methode);
+    case SessionCall::AudioMasterEyo:
+        HandleAudioMasterEyo(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateSonAnimeEzn:
-        AppelAutomateSonAnimeEzn(argument, original, methode);
+    case SessionCall::AnimatedSoundStateMachineEzn:
+        HandleAnimatedSoundStateMachineEzn(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateApparitionJoueurFdn:
-        AppelAutomateApparitionJoueurFdn(argument, original, methode);
+    case SessionCall::PlayerSpawnStateMachineFdn:
+        HandlePlayerSpawnStateMachineFdn(argument, original, methodInfo);
         return 0;
-    case AppelSession::UrlVideoPartagee:
-        AppelUrlVideoPartagee(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::SharedVideoUrl:
+        HandleSharedVideoUrl(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::ArretJeuOptions:
-        AppelArretJeuOptions(argument, original, methode);
+    case SessionCall::OptionsGameShutdown:
+        HandleOptionsGameShutdown(argument, original, methodInfo);
         return 0;
-    case AppelSession::InitOngletOptions:
-        AppelInitOngletOptions(argument, (suivant & 0xFF) != 0,
-                               (reinterpret_cast<std::uintptr_t>(progression) & 0xFF) != 0,
-                               static_cast<int>(reinterpret_cast<std::uintptr_t>(proprietaire)),
-                               original, methode);
+    case SessionCall::InitOptionsTab:
+        HandleInitOptionsTab(argument, (next & 0xFF) != 0,
+                               (reinterpret_cast<std::uintptr_t>(progress) & 0xFF) != 0,
+                               static_cast<int>(reinterpret_cast<std::uintptr_t>(owner)),
+                               original, methodInfo);
         return 0;
-    case AppelSession::EffetSortEal:
-        return AppelEffetSortEal(argument, reinterpret_cast<void*>(suivant), original, methode);
-    case AppelSession::ConstruitHandlerEub:
-    case AppelSession::ConstruitHandlerHttp:
-    case AppelSession::ConstruitAccountApiEou:
-        return AppelHttpCompte(argument, suivant, proprietaire, appel, original, methode, progression);
-    case AppelSession::RequeteWebPartagee:
-        return AppelRequeteWebPartagee(argument, original, methode);
-    case AppelSession::TransitionCarteEpa1:
-    case AppelSession::TransitionCarteEpa2:
-        AppelTransitionCarteEpa(argument, suivant, appel, original, methode);
+    case SessionCall::SpellEffectEal:
+        return HandleSpellEffectEal(argument, reinterpret_cast<void*>(next), original, methodInfo);
+    case SessionCall::BuildEubHandler:
+    case SessionCall::BuildHttpHandler:
+    case SessionCall::BuildEouAccountApi:
+        return HandleAccountHttpCall(argument, next, owner, call, original, methodInfo, progress);
+    case SessionCall::SharedWebRequest:
+        return HandleSharedWebRequest(argument, original, methodInfo);
+    case SessionCall::MapTransitionEpa1:
+    case SessionCall::MapTransitionEpa2:
+        HandleEpaMapTransition(argument, next, call, original, methodInfo);
         return 0;
-    case AppelSession::FlouPanneau:
-        AppelFlouPanneau(argument, original, methode);
+    case SessionCall::PanelBlur:
+        HandlePanelBlur(argument, original, methodInfo);
         return 0;
-    case AppelSession::FenetreSessionHwnd:
-        return AppelFenetreSessionHwnd(original, methode);
-    case AppelSession::TitreFenetreEyb:
-        AppelTitreFenetreEyb(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::SessionWindowHwnd:
+        return HandleSessionWindowHwnd(original, methodInfo);
+    case SessionCall::WindowTitleEyb:
+        HandleWindowTitleEyb(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::AutomateIconeFenetreEyb:
-        AppelAutomateIconeFenetreEyb(argument, original, methode);
+    case SessionCall::WindowIconStateMachineEyb:
+        HandleWindowIconStateMachineEyb(argument, original, methodInfo);
         return 0;
-    case AppelSession::UuReleaseEnsemble:
-        AppelUuReleaseEnsemble(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), original, methode);
+    case SessionCall::UuReleaseBundle:
+        HandleUuReleaseBundle(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)), original, methodInfo);
         return 0;
-    case AppelSession::UuReleaseCarte:
-        AppelUuReleaseCarte(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)),
-                            reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::UuReleaseMap:
+        HandleUuReleaseMap(static_cast<int>(reinterpret_cast<std::uintptr_t>(argument)),
+                            reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::MhyNettoieDefinitions:
-        return AppelMhyNettoyage(true, original, methode);
-    case AppelSession::MhyNettoieSkins:
-        return AppelMhyNettoyage(false, original, methode);
-    case AppelSession::MhyLibereAssetVivant:
-        AppelMhyLibereAssetVivant(argument, original, methode);
+    case SessionCall::MhyCleanDefinitions:
+        return HandleMhyCleanup(true, original, methodInfo);
+    case SessionCall::MhyCleanSkins:
+        return HandleMhyCleanup(false, original, methodInfo);
+    case SessionCall::MhyReleaseLiveAsset:
+        HandleMhyReleaseLiveAsset(argument, original, methodInfo);
         return 0;
-    case AppelSession::RafraichitSlotUi:
-        AppelRafraichitSlotUi(argument, original, methode);
+    case SessionCall::RefreshUiSlot:
+        HandleRefreshUiSlot(argument, original, methodInfo);
         return 0;
-    case AppelSession::DemarreIconesEntites:
-        AppelDemarreIconesEntites(argument, original, methode);
+    case SessionCall::StartEntityIcons:
+        HandleStartEntityIcons(argument, original, methodInfo);
         return 0;
-    case AppelSession::CreeIconeEntite:
-        return AppelCreeIconeEntite(argument, reinterpret_cast<void*>(suivant), progression, original, methode);
-    case AppelSession::DetruitTextureCarteUe:
-        AppelDetruitTextureCarteUe(argument, (suivant & 0xFF) != 0, original, methode);
+    case SessionCall::CreateEntityIcon:
+        return HandleCreateEntityIcon(argument, reinterpret_cast<void*>(next), progress, original, methodInfo);
+    case SessionCall::DestroyUeMapTexture:
+        HandleDestroyUeMapTexture(argument, (next & 0xFF) != 0, original, methodInfo);
         return 0;
-    case AppelSession::CreationServiceTextesExu: {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
-        if (apiCartePrete && argument && GetCurrentThreadId() == mainThread) {
-            const int s = EstSessionSecondaire(sessionVisuelle) ? sessionVisuelle
-                : (proprietaire ? CompteDuRegistreServices(proprietaire) : 0);
-            if (EstSessionSecondaire(s)) {
-                if (exuSecondaires[s]) vueApi.release(exuSecondaires[s]);
-                exuSecondaires[s] = vueApi.keepWeak(argument, false);
+    case SessionCall::CreateExuTextService: {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
+        if (mapApiReady && argument && GetCurrentThreadId() == mainThread) {
+            const int s = IsSecondarySession(visualSession) ? visualSession
+                : (owner ? AccountFromServiceRegistry(owner) : 0);
+            if (IsSecondarySession(s)) {
+                if (secondaryExuServices[s]) viewApi.release(secondaryExuServices[s]);
+                secondaryExuServices[s] = viewApi.keepWeak(argument, false);
                 LogVerbose("world=floating_text_service_registered");
             }
         }
         return 0;
     }
-    case AppelSession::InitialiseServiceTextesExu:
-        AppelInitialiseServiceTextesExu(argument, original, methode);
+    case SessionCall::InitializeExuTextService:
+        HandleInitExuTextService(argument, original, methodInfo);
         return 0;
-    case AppelSession::MetAJourPostProcess:
-        AppelMetAJourPostProcess(argument, original, methode);
+    case SessionCall::UpdatePostProcess:
+        HandlePostProcessUpdate(argument, original, methodInfo);
         return 0;
-    case AppelSession::GardeTexturesGlobalesTu:
-        AppelGardeTexturesGlobalesTu(argument, proprietaire, original, methode);
+    case SessionCall::GuardTuGlobalTextures:
+        HandleGuardTuGlobalTextures(argument, owner, original, methodInfo);
         return 0;
-    case AppelSession::RecupereTexteFlottantExu:
-        return AppelRecupereTexteFlottantExu(argument, original, methode);
-    case AppelSession::AjouteComposantTexteStyle:
-        AppelAjouteComposantTexteStyle(argument, original, methode);
+    case SessionCall::AcquireExuFloatingText:
+        return HandleAcquireExuFloatingText(argument, original, methodInfo);
+    case SessionCall::AddStyledTextComponent:
+        HandleAddStyledTextComponent(argument, original, methodInfo);
         return 0;
-    case AppelSession::ResetConsoleDebugEob:
-        AppelResetConsoleDebugEob(argument, original, methode);
+    case SessionCall::ResetEobDebugConsole:
+        HandleResetEobDebugConsole(argument, original, methodInfo);
         return 0;
-    case AppelSession::AutomateReseauGzk10:
-    case AppelSession::AutomateReseauGzk18:
-    case AppelSession::TraiteFileReseauGzk:
-        AppelAutomateReseauGzk(argument, appel, original, methode);
+    case SessionCall::NetworkStateMachineGzk10:
+    case SessionCall::NetworkStateMachineGzk18:
+    case SessionCall::ProcessGzkNetworkQueue:
+        HandleGzkNetworkStateMachine(argument, call, original, methodInfo);
         return 0;
-    case AppelSession::PrevisuCombatThreadPrincipal:
-        if (EstSessionSecondaire(sessionVisuelle) && mondes[sessionVisuelle].cree
+    case SessionCall::CombatPreviewMainThread:
+        if (IsSecondarySession(visualSession) && worlds[visualSession].created
             && GetCurrentThreadId() == mainThread) {
-            if (!previsuThreadPrincipalBObserve) {
-                previsuThreadPrincipalBObserve = true;
+            if (!secondaryMainThreadPreviewObserved) {
+                secondaryMainThreadPreviewObserved = true;
                 LogVerbose("combat=preview_scoped");
             }
             return 1;
         }
-        return reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methode);
-    case AppelSession::VisibiliteEntite:
-    case AppelSession::DeplacementEntite:
-        return AppelAvecFabriqueEntite(argument, suivant, appel, original, methode);
-    case AppelSession::CameraDeSession:
-        if (EstSessionSecondaire(sessionVisuelle)) {
-            return reinterpret_cast<std::uintptr_t>(amorcages[sessionVisuelle].cameraB);
+        return reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methodInfo);
+    case SessionCall::EntityVisibility:
+    case SessionCall::EntityMove:
+        return HandleWithEntityFactory(argument, next, call, original, methodInfo);
+    case SessionCall::SessionCamera:
+        if (IsSecondarySession(visualSession)) {
+            return reinterpret_cast<std::uintptr_t>(bootstraps[visualSession].secondaryCamera);
         }
         {
-            static bool horsContexteCamera = false;
-            SignaleAppelHorsContexte("camera_main", horsContexteCamera);
+            static bool outOfContextCamera = false;
+            ReportOutOfContextCall("camera_main", outOfContextCamera);
         }
-        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
-    case AppelSession::ObjetInterfaceDeSession:
-        if (EstSessionSecondaire(sessionVisuelle) && amorcages[sessionVisuelle].objetInterface && argument
-            && apiAmorcage.chainesEgales(argument, apiAmorcage.tagInterfacePrimaire(nullptr), nullptr)) {
-            return reinterpret_cast<std::uintptr_t>(amorcages[sessionVisuelle].objetInterface);
+        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
+    case SessionCall::SessionUiObject:
+        if (IsSecondarySession(visualSession) && bootstraps[visualSession].uiObject && argument
+            && bootstrapApi.stringsEqual(argument, bootstrapApi.primaryUiTag(nullptr), nullptr)) {
+            return reinterpret_cast<std::uintptr_t>(bootstraps[visualSession].uiObject);
         }
-        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methode);
-    case AppelSession::FocusDeSession:
-        if (EstSessionSecondaire(sessionVisuelle) && vues[sessionVisuelle].window) {
-            return GetForegroundWindow() == vues[sessionVisuelle].window;
+        return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methodInfo);
+    case SessionCall::SessionFocus:
+        if (IsSecondarySession(visualSession) && views[visualSession].window) {
+            return GetForegroundWindow() == views[visualSession].window;
         }
-        return reinterpret_cast<bool (*)(const void*)>(original)(methode);
-    case AppelSession::ZoneEcranDeSession:
-    case AppelSession::LargeurEcranDeSession:
-    case AppelSession::HauteurEcranDeSession: {
-        if (EstSessionSecondaire(sessionVisuelle)) {
-            const auto zone = ZoneRenduSession(sessionVisuelle);
-            if (zone.largeur > 0.0f && zone.hauteur > 0.0f) {
-                if (appel == AppelSession::ZoneEcranDeSession) {
-                    *static_cast<RectangleUnity*>(argument) = zone;
+        return reinterpret_cast<bool (*)(const void*)>(original)(methodInfo);
+    case SessionCall::SessionScreenRect:
+    case SessionCall::SessionScreenWidth:
+    case SessionCall::SessionScreenHeight: {
+        if (IsSecondarySession(visualSession)) {
+            const auto zone = SessionRenderZone(visualSession);
+            if (zone.widthPx > 0.0f && zone.heightPx > 0.0f) {
+                if (call == SessionCall::SessionScreenRect) {
+                    *static_cast<UnityRect*>(argument) = zone;
                     return reinterpret_cast<std::uintptr_t>(argument);
                 }
-                return static_cast<std::uintptr_t>(appel == AppelSession::LargeurEcranDeSession ? zone.largeur : zone.hauteur);
+                return static_cast<std::uintptr_t>(call == SessionCall::SessionScreenWidth ? zone.widthPx : zone.heightPx);
             }
         }
-        if (appel == AppelSession::ZoneEcranDeSession) {
-            return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methode);
+        if (call == SessionCall::SessionScreenRect) {
+            return reinterpret_cast<std::uintptr_t (*)(void*, const void*)>(original)(argument, methodInfo);
         }
-        return static_cast<std::uintptr_t>(reinterpret_cast<int (*)(const void*)>(original)(methode));
+        return static_cast<std::uintptr_t>(reinterpret_cast<int (*)(const void*)>(original)(methodInfo));
     }
-    case AppelSession::LitSourisGrille:
-    case AppelSession::LitSourisCurseur:
-        AppelSourisCarte(argument, suivant, appel, original, methode);
+    case SessionCall::ReadGridMouse:
+    case SessionCall::ReadCursorMouse:
+        HandleMapMouse(argument, next, call, original, methodInfo);
         return 0;
-    case AppelSession::InitialiseRenduEntites:
-    case AppelSession::PeupleCarte:
-        AppelRenduEntites(argument, reinterpret_cast<void*>(suivant), appel, original, methode);
+    case SessionCall::InitializeEntityRendering:
+    case SessionCall::PopulateMap:
+        HandleEntityRendering(argument, reinterpret_cast<void*>(next), call, original, methodInfo);
         return 0;
-    case AppelSession::PrepareInteractionCarte:
-        PrepareInteractionAvecParent(argument, original, methode);
+    case SessionCall::PrepareMapInteraction:
+        PrepareInteractionWithParent(argument, original, methodInfo);
         return 0;
-    case AppelSession::AjouteEntiteCarte:
-        if (reinterpret_cast<bool (*)(void*, void*, const void*)>(original)(argument, reinterpret_cast<void*>(suivant), methode)) {
-            void* entite = reinterpret_cast<void*>(suivant);
-            RattacheEntiteSession(entite, proprietaire);
-            if (MondeSecondaireActif() && apiFabriqueEntitesPrete && GetCurrentThreadId() == mainThread && proprietaire
-                && SessionProprietaireSecondaire(proprietaire, apiFabriqueEntites.champBusPopulation) == 0) {
-                if (void* objet = ObjetDeLEntite(entite); vueApi.isAlive(objet, nullptr)) {
-                    const bool dansSec = EstSessionSecondaire(SessionDeScene(apiMonde.sceneObjet(objet, nullptr)));
-                    bool& journalise = dansSec ? acteurAPresentDansBObserve : creationActeurAObservee;
-                    if (!journalise) {
-                        journalise = true;
-                        LogVerbose(dansSec ? "entities=actor_registered_secondary"
+    case SessionCall::AddMapEntity:
+        if (reinterpret_cast<bool (*)(void*, void*, const void*)>(original)(argument, reinterpret_cast<void*>(next), methodInfo)) {
+            void* entity = reinterpret_cast<void*>(next);
+            AttachEntityToSession(entity, owner);
+            if (IsSecondaryWorldActive() && entityFactoryApiReady && GetCurrentThreadId() == mainThread && owner
+                && OwningSecondarySession(owner, entityFactoryApi.populationBusField) == 0) {
+                if (void* objPtr = EntityGameObject(entity); viewApi.isAlive(objPtr, nullptr)) {
+                    const bool inSecondary = IsSecondarySession(SessionFromScene(worldApi.objectScene(objPtr, nullptr)));
+                    bool& log = inSecondary ? hostActorInSecondaryObserved : hostActorCreationObserved;
+                    if (!log) {
+                        log = true;
+                        LogVerbose(inSecondary ? "entities=actor_registered_secondary"
                                            : "entities=actor_registered_primary");
                     }
                 }
@@ -568,258 +568,258 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
             return true;
         }
         return false;
-    case AppelSession::EntiteExistanteCarte:
-        return reinterpret_cast<std::uintptr_t>(GardeEntiteDeLaSession(argument, proprietaire));
-    case AppelSession::ExceptionPopulationEntite:
-        if (MondeSecondaireActif() && proprietaire && GetCurrentThreadId() == mainThread) {
+    case SessionCall::ExistingMapEntity:
+        return reinterpret_cast<std::uintptr_t>(GuardSessionEntity(argument, owner));
+    case SessionCall::EntityPopulationException:
+        if (IsSecondaryWorldActive() && owner && GetCurrentThreadId() == mainThread) {
             // At this point exx has neither created nor registered an entity.
-            if (suivant == symbols::Entities_PopulationNoEntitySite && populationEntiteEnCours && populationEntiteEnCours->service == proprietaire) {
-                populationEntiteEnCours->apparenceAbsente = true;
+            if (next == symbols::Entities_PopulationNoEntitySite && entityPopulationInProgress && entityPopulationInProgress->service == owner) {
+                entityPopulationInProgress->lookMissing = true;
             }
-            const int s = SessionProprietaireSecondaire(proprietaire, apiFabriqueEntites.champBusPopulation);
-            const bool pourSec = EstSessionSecondaire(s);
-            const int idx = EstSessionValide(s) ? s : 0;
-            if (!exceptionPopulationObservee[idx]) {
-                exceptionPopulationObservee[idx] = true;
-                Log(pourSec ? "entities=population_interrupted scope=secondary" : "entities=population_interrupted scope=primary");
+            const int s = OwningSecondarySession(owner, entityFactoryApi.populationBusField);
+            const bool forSecondary = IsSecondarySession(s);
+            const int idx = IsValidSession(s) ? s : 0;
+            if (!populationExceptionObserved[idx]) {
+                populationExceptionObserved[idx] = true;
+                Log(forSecondary ? "entities=population_interrupted scope=secondary" : "entities=population_interrupted scope=primary");
                 char message[100]{};
                 _snprintf_s(message, sizeof(message), _TRUNCATE, "entities=missing_dependency scope=%s site=0x%08x",
-                            pourSec ? "secondary" : "primary", static_cast<unsigned>(suivant));
+                            forSecondary ? "secondary" : "primary", static_cast<unsigned>(next));
                 Log(message);
             }
         }
         reinterpret_cast<void (*)()>(original)();
         return 0;
-    case AppelSession::ResoutApparenceEntite:
-        return reinterpret_cast<std::uintptr_t>(ResoutApparenceAvecCache(argument, reinterpret_cast<void*>(suivant), original, methode));
-    case AppelSession::ConstruitEntite:
-    case AppelSession::ConstruitApparenceEntite:
-        return reinterpret_cast<std::uintptr_t>(ConstruitAvecFabrique(argument, suivant, proprietaire, progression, appel, original, methode));
-    case AppelSession::ChargeVue:
-        ChargeVueAvecCalque(argument, reinterpret_cast<void*>(suivant), original, methode);
+    case SessionCall::ResolveEntityLook:
+        return reinterpret_cast<std::uintptr_t>(ResolveLookWithCache(argument, reinterpret_cast<void*>(next), original, methodInfo));
+    case SessionCall::BuildEntity:
+    case SessionCall::BuildEntityLook:
+        return reinterpret_cast<std::uintptr_t>(BuildWithFactory(argument, next, owner, progress, call, original, methodInfo));
+    case SessionCall::LoadView:
+        LoadViewWithLayer(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
-    case AppelSession::RacineEntreesJoueur: {
-        const int s = proprietaire ? SessionProprietaireSecondaire(proprietaire, apiClavier.champBus) : 0;
-        if (EstSessionSecondaire(s) && mondes[s].cree) {
-            apiMonde.deplaceObjet(argument, rendusSessions[s].scene, nullptr);
+    case SessionCall::PlayerInputRoot: {
+        const int s = owner ? OwningSecondarySession(owner, keyboardApi.busField) : 0;
+        if (IsSecondarySession(s) && worlds[s].created) {
+            worldApi.moveObjectToScene(argument, sessionRenders[s].scene, nullptr);
             LogVerbose("input=root_attached_to_scene");
         } else {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+            reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
         }
         return 0;
     }
-    case AppelSession::RaccourcisJoueur: {
+    case SessionCall::PlayerShortcuts: {
         const DWORD threadUnity = mainThread.load(std::memory_order_acquire);
-        const bool surThreadUnity = apiClavierPrete && proprietaire && (!threadUnity || GetCurrentThreadId() == threadUnity);
-        const int s = surThreadUnity ? SessionProprietaireSecondaire(proprietaire, apiClavier.champBus) : 0;
-        const bool pourSec = EstSessionSecondaire(s);
-        if (pourSec) {
-            LibereClavier(s, true);
-            apiClavier.basculeAutomatique(argument, true, nullptr);
+        const bool onUnityThread = keyboardApiReady && owner && (!threadUnity || GetCurrentThreadId() == threadUnity);
+        const int s = onUnityThread ? OwningSecondarySession(owner, keyboardApi.busField) : 0;
+        const bool forSecondary = IsSecondarySession(s);
+        if (forSecondary) {
+            ReleaseKeyboard(s, true);
+            keyboardApi.autoSwitch(argument, true, nullptr);
         }
-        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(argument, reinterpret_cast<void*>(suivant), methode);
-        if (surThreadUnity && InstanceVivante(argument, apiClavier.classeLecteur)) {
-            void*& handle = pourSec ? claviers[s].lecteurB : lecteurEntreesA;
-            if (!handle || vueApi.target(handle) != argument) {
-                if (handle) vueApi.release(handle);
-                handle = vueApi.keepWeak(argument, false);
+        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(argument, reinterpret_cast<void*>(next), methodInfo);
+        if (onUnityThread && IsInstanceAlive(argument, keyboardApi.readerClass)) {
+            void*& handle = forSecondary ? secondaryKeyboards[s].secondaryReader : hostInputReader;
+            if (!handle || viewApi.target(handle) != argument) {
+                if (handle) viewApi.release(handle);
+                handle = viewApi.keepWeak(argument, false);
             }
-            if (pourSec && (!claviers[s].serviceB || vueApi.target(claviers[s].serviceB) != proprietaire)) {
-                if (claviers[s].serviceB) vueApi.release(claviers[s].serviceB);
-                claviers[s].serviceB = vueApi.keepWeak(proprietaire, false);
+            if (forSecondary && (!secondaryKeyboards[s].secondaryService || viewApi.target(secondaryKeyboards[s].secondaryService) != owner)) {
+                if (secondaryKeyboards[s].secondaryService) viewApi.release(secondaryKeyboards[s].secondaryService);
+                secondaryKeyboards[s].secondaryService = viewApi.keepWeak(owner, false);
             }
         }
         return 0;
     }
-    case AppelSession::ValideInventaire: {
-        const bool valide = reinterpret_cast<bool (*)(void*, bool, bool, const void*)>(original)(argument,
-            static_cast<std::uint8_t>(suivant) != 0,
-            static_cast<std::uint8_t>(reinterpret_cast<std::uintptr_t>(progression)) != 0, methode);
-        if (valide && EstSessionSecondaire(traiteToucheDeSession) && proprietaire
-            && claviers[traiteToucheDeSession].serviceB) {
-            auto& clv = claviers[traiteToucheDeSession];
-            void* service = ReferenceField(proprietaire, api.objectGetClass(proprietaire), "m_inputEventsService");
-            void* serviceS = vueApi.target(clv.serviceB);
-            const bool dansS = serviceS && service == serviceS;
-            if (!clv.journaliseInventaire) {
-                clv.journaliseInventaire = true;
-                LogVerbose(dansS ? "input=inventory_shortcut_accepted"
+    case SessionCall::ValidateInventory: {
+        const bool isValid = reinterpret_cast<bool (*)(void*, bool, bool, const void*)>(original)(argument,
+            static_cast<std::uint8_t>(next) != 0,
+            static_cast<std::uint8_t>(reinterpret_cast<std::uintptr_t>(progress)) != 0, methodInfo);
+        if (isValid && IsSecondarySession(processSessionKey) && owner
+            && secondaryKeyboards[processSessionKey].secondaryService) {
+            auto& clv = secondaryKeyboards[processSessionKey];
+            void* service = ReferenceField(owner, api.objectGetClass(owner), "m_inputEventsService");
+            void* serviceS = viewApi.target(clv.secondaryService);
+            const bool inSession = serviceS && service == serviceS;
+            if (!clv.loggedInventory) {
+                clv.loggedInventory = true;
+                LogVerbose(inSession ? "input=inventory_shortcut_accepted"
                                  : "input=inventory_shortcut_filtered");
             }
-            return dansS;
+            return inSession;
         }
-        return valide;
+        return isValid;
     }
-    case AppelSession::RecycleEntite:
-        RecycleEntiteAvecFabrique(argument, original, methode);
+    case SessionCall::RecycleEntity:
+        RecycleEntityWithFactory(argument, original, methodInfo);
         return 0;
-    case AppelSession::RayonPanneauNatif:
-        if (!EcarteRayonPanneauNatif(argument)) {
+    case SessionCall::NativePanelRaycast:
+        if (!SkipNativePanelRaycast(argument)) {
             reinterpret_cast<void (*)(void*, void*, void*, const void*)>(original)(
-                argument, reinterpret_cast<void*>(suivant), progression, methode);
+                argument, reinterpret_cast<void*>(next), progress, methodInfo);
         }
         return 0;
-    case AppelSession::ChargeConteneursOptions:
-        return AppelChargeConteneursOptions(argument, static_cast<int>(suivant), original, methode);
-    case AppelSession::VerifieOptionChargee:
-        if (const int s = SessionDeOption(argument); EstSessionSecondaire(s)) {
-            unsigned portee = 0;
-            std::memcpy(&portee, static_cast<const char*>(argument) + OFFSET_PORTEE_OPTION, sizeof(portee));
-            if (!optionBObservee) {
-                optionBObservee = true;
+    case SessionCall::LoadOptionContainers:
+        return HandleLoadOptionContainers(argument, static_cast<int>(next), original, methodInfo);
+    case SessionCall::CheckOptionLoaded:
+        if (const int s = SessionFromOption(argument); IsSecondarySession(s)) {
+            unsigned scope = 0;
+            std::memcpy(&scope, static_cast<const char*>(argument) + OPTION_SCOPE_OFFSET, sizeof(scope));
+            if (!secondaryOptionObserved) {
+                secondaryOptionObserved = true;
                 LogVerbose("options=per_instance_read");
             }
-            auto* opt = OptionsDeSession(s);
-            return opt && portee < std::size(opt->chargees) && opt->chargees[portee] != 0;
+            auto* opt = SessionOptionsFor(s);
+            return opt && scope < std::size(opt->loaded) && opt->loaded[scope] != 0;
         }
-        return reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methode);
-    case AppelSession::ActiveVue:
-        ActiveVueAvecParent(argument, original, methode);
+        return reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methodInfo);
+    case SessionCall::ActivateView:
+        ActivateViewWithParent(argument, original, methodInfo);
         return 0;
-    case AppelSession::DessinePanneauHorsEcran:
+    case SessionCall::DrawOffscreenPanel:
         // Each secondary camera draws its panel after the world pass.
-        if (GetCurrentThreadId() != mainThread || !EstSessionSecondaire(SessionDuPanneau(argument))) {
-            reinterpret_cast<void (*)(void*, bool, const void*)>(original)(argument, suivant != 0, methode);
+        if (GetCurrentThreadId() != mainThread || !IsSecondarySession(SessionFromPanel(argument))) {
+            reinterpret_cast<void (*)(void*, bool, const void*)>(original)(argument, next != 0, methodInfo);
         }
         return 0;
-    case AppelSession::RendPileCamera:
-        AppelRenduCamera(argument, reinterpret_cast<void*>(suivant), reinterpret_cast<std::uintptr_t>(progression) != 0,
-                       original, methode);
+    case SessionCall::RenderCameraStack:
+        HandleCameraRender(argument, reinterpret_cast<void*>(next), reinterpret_cast<std::uintptr_t>(progress) != 0,
+                       original, methodInfo);
         return 0;
-    case AppelSession::SceneActiveDeSession:
-        if (EstSessionSecondaire(sessionVisuelle) && mondes[sessionVisuelle].cree
-            && SceneDisponible(rendusSessions[sessionVisuelle].scene)) {
-            mondes[sessionVisuelle].couchesASynchroniser = true;
-            PerfCompteSynchroCouches(OrigineSynchroCouches::SceneActive);
-            return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(rendusSessions[sessionVisuelle].scene));
+    case SessionCall::SessionActiveScene:
+        if (IsSecondarySession(visualSession) && worlds[visualSession].created
+            && IsSceneAvailable(sessionRenders[visualSession].scene)) {
+            worlds[visualSession].layersToSync = true;
+            CountPerfLayerSync(LayerSyncOrigin::ActiveScene);
+            return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(sessionRenders[visualSession].scene));
         }
         return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(
-            reinterpret_cast<SceneUnity (*)(const void*)>(original)(methode)));
-    case AppelSession::ParentTuilesCarte:
-        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(argument, suivant, methode);
-        if (MondeSecondaireActif() && apiCartePrete && GetCurrentThreadId() == mainThread && proprietaire) {
-            const int s = SessionDuServiceCarte(apiCarte.chargement, proprietaire);
-            if (EstSessionSecondaire(s) && mondes[s].cree) {
-                RattacheRacineCarte(s, argument);
-                if (!parentTuilesBObserve) {
-                    parentTuilesBObserve = true;
+            reinterpret_cast<UnityScene (*)(const void*)>(original)(methodInfo)));
+    case SessionCall::MapTilesParent:
+        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(argument, next, methodInfo);
+        if (IsSecondaryWorldActive() && mapApiReady && GetCurrentThreadId() == mainThread && owner) {
+            const int s = SessionFromMapService(mapApi.loading, owner);
+            if (IsSecondarySession(s) && worlds[s].created) {
+                AttachMapRoot(s, argument);
+                if (!secondaryTilesParentObserved) {
+                    secondaryTilesParentObserved = true;
                     LogVerbose("world=tile_parent_isolated");
                 }
             }
         }
         return 0;
-    case AppelSession::MasqueMondeSession:
-    case AppelSession::FrustumCarteSession: {
-        void* objet = nullptr;
-        if (argument && apiMondePrete && GetCurrentThreadId() == mainThread) {
-            objet = api.objectGetClass(argument) == apiAmorcage.classeObjet
-                ? argument : apiMonde.objetComposant(argument, nullptr);
+    case SessionCall::SessionWorldMask:
+    case SessionCall::SessionMapFrustum: {
+        void* objPtr = nullptr;
+        if (argument && worldApiReady && GetCurrentThreadId() == mainThread) {
+            objPtr = api.objectGetClass(argument) == bootstrapApi.objectClass
+                ? argument : worldApi.componentGameObject(argument, nullptr);
         }
-        const auto& service = appel == AppelSession::MasqueMondeSession ? apiCarte.masqueMonde : apiCarte.frustum;
-        const int s = (MondeSecondaireActif() && apiCartePrete && objet) ? SessionDuServiceCarte(service, proprietaire) : 0;
-        if (EstSessionSecondaire(s) && mondes[s].cree) {
-            RattacheRacineCarte(s, objet);
-            if (appel == AppelSession::FrustumCarteSession) {
-                if (fbeSecondaires[s]) vueApi.release(fbeSecondaires[s]);
-                fbeSecondaires[s] = vueApi.keepWeak(proprietaire, false);
+        const auto& service = call == SessionCall::SessionWorldMask ? mapApi.worldMask : mapApi.frustum;
+        const int s = (IsSecondaryWorldActive() && mapApiReady && objPtr) ? SessionFromMapService(service, owner) : 0;
+        if (IsSecondarySession(s) && worlds[s].created) {
+            AttachMapRoot(s, objPtr);
+            if (call == SessionCall::SessionMapFrustum) {
+                if (secondaryFbeServices[s]) viewApi.release(secondaryFbeServices[s]);
+                secondaryFbeServices[s] = viewApi.keepWeak(owner, false);
             }
-            if (!conteneursCarteBObserves) {
-                conteneursCarteBObserves = true;
+            if (!secondaryMapContainersObserved) {
+                secondaryMapContainersObserved = true;
                 LogVerbose("world=map_containers_isolated");
             }
             return 0;
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
         return 0;
     }
-    case AppelSession::CreationServiceCameraEow: {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
-        if (apiCartePrete && argument && GetCurrentThreadId() == mainThread) {
-            const int s = EstSessionSecondaire(sessionVisuelle) ? sessionVisuelle
-                : (proprietaire ? CompteDuRegistreServices(proprietaire) : 0);
-            if (EstSessionSecondaire(s)) {
-                if (eowSecondaires[s]) vueApi.release(eowSecondaires[s]);
-                eowSecondaires[s] = vueApi.keepWeak(argument, false);
+    case SessionCall::CreateEowCameraService: {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
+        if (mapApiReady && argument && GetCurrentThreadId() == mainThread) {
+            const int s = IsSecondarySession(visualSession) ? visualSession
+                : (owner ? AccountFromServiceRegistry(owner) : 0);
+            if (IsSecondarySession(s)) {
+                if (secondaryEowServices[s]) viewApi.release(secondaryEowServices[s]);
+                secondaryEowServices[s] = viewApi.keepWeak(argument, false);
                 LogVerbose("map=camera_service_registered");
             }
         }
         return 0;
     }
-    case AppelSession::CameraPrefabEow: {
-        const int masque = reinterpret_cast<int (*)(void*, const void*)>(original)(argument, methode);
-        if (apiCartePrete && apiMondePrete && GetCurrentThreadId() == mainThread && proprietaire) {
-            int sTrouvee = 0;
+    case SessionCall::EowPrefabCamera: {
+        const int maskVal = reinterpret_cast<int (*)(void*, const void*)>(original)(argument, methodInfo);
+        if (mapApiReady && worldApiReady && GetCurrentThreadId() == mainThread && owner) {
+            int foundSlot = 0;
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (eowSecondaires[s] && proprietaire == vueApi.target(eowSecondaires[s])) {
-                    sTrouvee = s;
+                if (secondaryEowServices[s] && owner == viewApi.target(secondaryEowServices[s])) {
+                    foundSlot = s;
                     break;
                 }
             }
-            if (EstSessionSecondaire(sTrouvee)
-                && InstanceVivante(amorcages[sTrouvee].cameraB, vueApi.cameraClass)
-                && InstanceVivante(argument, vueApi.cameraClass) && argument != amorcages[sTrouvee].cameraB) {
-                void* cameraS = amorcages[sTrouvee].cameraB;
+            if (IsSecondarySession(foundSlot)
+                && IsInstanceAlive(bootstraps[foundSlot].secondaryCamera, viewApi.cameraClass)
+                && IsInstanceAlive(argument, viewApi.cameraClass) && argument != bootstraps[foundSlot].secondaryCamera) {
+                void* cameraS = bootstraps[foundSlot].secondaryCamera;
                 // Point the camera service at the rendered camera after copying the prefab settings.
                 // Zoom, movement and ScreenToWorldPoint must all use the same transform.
                 CopyCameraPose(argument, cameraS);
-                const int masqueS = MasqueCoucheSession(sTrouvee);
-                ConfigureViewCamera(sTrouvee, argument, cameraS, amorcages[sTrouvee].texture);
-                MaintientSceneCamera(rendusSessions[sTrouvee], cameraS);
-                apiMonde.affecteMasqueCamera(cameraS, masqueS, nullptr);
-                apiAmorcage.ecritReference(proprietaire, apiCarte.champCameraEow, cameraS);
+                const int sessionMask = SessionLayerMask(foundSlot);
+                ConfigureViewCamera(foundSlot, argument, cameraS, bootstraps[foundSlot].texture);
+                MaintainCameraScene(sessionRenders[foundSlot], cameraS);
+                worldApi.setCameraCullingMask(cameraS, sessionMask, nullptr);
+                bootstrapApi.writeRefField(owner, mapApi.eowCameraField, cameraS);
                 // CopyFrom can replace the viewport even when the target size is unchanged.
-                vues[sTrouvee].viewportPending = true;
-                if (void* objPrefab = apiMonde.objetComposant(argument, nullptr); vueApi.isAlive(objPrefab, nullptr)) {
-                    apiAmorcage.activeObjet(objPrefab, false, nullptr);
-                    vueApi.detruitObjet(objPrefab, nullptr);
+                views[foundSlot].viewportPending = true;
+                if (void* objPrefab = worldApi.componentGameObject(argument, nullptr); viewApi.isAlive(objPrefab, nullptr)) {
+                    bootstrapApi.setObjectActive(objPrefab, false, nullptr);
+                    viewApi.destroyObject(objPrefab, nullptr);
                 }
-                if (!cameraEowUnifiee[sTrouvee]) {
-                    cameraEowUnifiee[sTrouvee] = true;
+                if (!unifiedEowCamera[foundSlot]) {
+                    unifiedEowCamera[foundSlot] = true;
                     LogVerbose("map=camera_service_unified");
                 }
-                return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(masqueS));
+                return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(sessionMask));
             }
         }
-        return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(masque));
+        return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(maskVal));
     }
-    case AppelSession::ParametresPrefab:
+    case SessionCall::PrefabParameters:
         reinterpret_cast<void (*)(void*, void*, bool, const void*)>(original)(
-            argument, ParentPrefab(reinterpret_cast<void*>(suivant)),
-            reinterpret_cast<std::uintptr_t>(progression) != 0, methode);
+            argument, PrefabParent(reinterpret_cast<void*>(next)),
+            reinterpret_cast<std::uintptr_t>(progress) != 0, methodInfo);
         return 0;
-    case AppelSession::CreeInstancePrefab:
-        return CreePrefabVue(static_cast<ParametresInstance*>(argument), reinterpret_cast<void*>(suivant), original, methode);
-    case AppelSession::ParametresPrefabPosition:
+    case SessionCall::CreatePrefabInstance:
+        return CreateViewPrefab(static_cast<InstanceParameters*>(argument), reinterpret_cast<void*>(next), original, methodInfo);
+    case SessionCall::PrefabPositionParameters:
         reinterpret_cast<void (*)(void*, void*, void*, void*, const void*)>(original)(
-            argument, reinterpret_cast<void*>(suivant), progression, ParentPrefab(proprietaire), methode);
+            argument, reinterpret_cast<void*>(next), progress, PrefabParent(owner), methodInfo);
         return 0;
     default:
         break;
     }
-    if (appel >= AppelSession::RacineCalques && appel <= AppelSession::CalqueRacineVue) {
-        return AppelInterface(appel, argument, proprietaire, original, methode);
+    if (call >= SessionCall::LayersRoot && call <= SessionCall::ViewRootLayer) {
+        return HandleUiCall(call, argument, owner, original, methodInfo);
     }
-    if (appel == AppelSession::OuvreLiaisonDepuisSource || appel == AppelSession::ValideParametresLiaison) {
-        return AppelParametresLiaison(argument, proprietaire, appel, original, methode);
+    if (call == SessionCall::OpenLinkFromSource || call == SessionCall::ValidateLinkParameters) {
+        return HandleLinkParameters(argument, owner, call, original, methodInfo);
     }
-    if (appel >= AppelSession::CreeConfigurationPublique && appel <= AppelSession::LitConfigurationPublique) {
-        return AppelConfiguration(argument, proprietaire, appel, original, methode);
+    if (call >= SessionCall::CreatePublicConfig && call <= SessionCall::ReadPublicConfig) {
+        return HandleConfigurationCall(argument, owner, call, original, methodInfo);
     }
-    if (appel >= AppelSession::IdentifiantCompte && appel <= AppelSession::IdentifiantChatCompte) {
-        return AppelCompte(argument, suivant, proprietaire, appel, original, methode, progression);
+    if (call >= SessionCall::AccountId && call <= SessionCall::AccountChatId) {
+        return HandleAccountCall(argument, next, owner, call, original, methodInfo, progress);
     }
-    if ((appel >= AppelSession::CameraServiceCarte && appel <= AppelSession::AppuiDroitCarte)
-        || appel == AppelSession::MaintienCarte || appel == AppelSession::RelacheCarte
-        || appel == AppelSession::RelacheDroitCarte) {
-        return AppelMonde(argument, suivant, proprietaire, appel, original, methode, progression);
+    if ((call >= SessionCall::MapServiceCamera && call <= SessionCall::MapRightPress)
+        || call == SessionCall::KeepMap || call == SessionCall::MapRelease
+        || call == SessionCall::MapRightRelease) {
+        return HandleWorldCall(argument, next, owner, call, original, methodInfo, progress);
     }
-    if (appel == AppelSession::EchecInitialisationCompositeur) {
+    if (call == SessionCall::CompositorInitFailed) {
         reinterpret_cast<void (*)(void*, int, void*, const void*)>(original)(
-            argument, static_cast<int>(suivant), progression, methode);
-        if (proprietaire && GetCurrentThreadId() == mainThread) {
+            argument, static_cast<int>(next), progress, methodInfo);
+        if (owner && GetCurrentThreadId() == mainThread) {
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (proprietaire == amorcages[s].compositeur && amorcages[s].etat == EtatAmorcage::Composition) {
-                    amorcages[s].etat = EtatAmorcage::AArreter;
+                if (owner == bootstraps[s].compObj && bootstraps[s].stateObj == BootstrapState::Composing) {
+                    bootstraps[s].stateObj = BootstrapState::Stopping;
                     Log("session=services_init_failed");
                     break;
                 }
@@ -827,139 +827,139 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
         }
         return 0;
     }
-    if (appel == AppelSession::CreeEcranChargement || appel == AppelSession::EchecComposition) {
+    if (call == SessionCall::CreateLoadingScreen || call == SessionCall::CompositionFailed) {
         int sComp = 0;
-        if (proprietaire && GetCurrentThreadId() == mainThread) {
+        if (owner && GetCurrentThreadId() == mainThread) {
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (proprietaire == amorcages[s].compositeur) {
+                if (owner == bootstraps[s].compObj) {
                     sComp = s;
                     break;
                 }
             }
         }
-        const bool secondaire = EstSessionSecondaire(sComp);
-        if (appel == AppelSession::CreeEcranChargement) {
-            if (secondaire) {
-                bool raccorde = false;
+        const bool secondaryObj = IsSecondarySession(sComp);
+        if (call == SessionCall::CreateLoadingScreen) {
+            if (secondaryObj) {
+                bool connected = false;
                 __try {
-                    raccorde = RaccordeCompositeurSecondaire(sComp, proprietaire, progression);
+                    connected = ConnectSecondaryCompositor(sComp, owner, progress);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                     Log("session=attach_exception");
                 }
-                if (!raccorde) {
-                    amorcages[sComp].etat = EtatAmorcage::AArreter;
+                if (!connected) {
+                    bootstraps[sComp].stateObj = BootstrapState::Stopping;
                     // Stop composition before the launcher service falls back to the first account's connection.
-                    apiAmorcage.leveException(vueApi.target(amorcages[sComp].referenceErreur));
+                    bootstrapApi.throwException(viewApi.target(bootstraps[sComp].errorHandle));
                     return 0;
                 }
             }
             reinterpret_cast<void (*)(void*, std::uintptr_t, void*, const void*)>(original)(
-                argument, suivant, progression, methode);
+                argument, next, progress, methodInfo);
             return 0;
         }
-        if (secondaire) {
+        if (secondaryObj) {
             // Compose retains its failure result until the next tick stops the session.
-            amorcages[sComp].etat = EtatAmorcage::AArreter;
+            bootstraps[sComp].stateObj = BootstrapState::Stopping;
             Log("session=composition_failed");
             return 0;
         }
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    if (appel == AppelSession::RacineChargement && racineChargementCourante) {
-        return reinterpret_cast<std::uintptr_t>(racineChargementCourante);
+    if (call == SessionCall::LoadingRoot && currentLoadingRoot) {
+        return reinterpret_cast<std::uintptr_t>(currentLoadingRoot);
     }
-    if ((appel == AppelSession::ConstruitChat || appel == AppelSession::FournisseurChat) && apiSessionPrete && proprietaire) {
+    if ((call == SessionCall::BuildChat || call == SessionCall::ChatProvider) && sessionApiReady && owner) {
         void* bus = nullptr;
-        if (api.objectGetClass(proprietaire) == apiSession.classeServiceChat) {
-            api.fieldGetValue(proprietaire, apiSession.champBusChat, &bus);
+        if (api.objectGetClass(owner) == sessionApi.chatServiceClass) {
+            api.fieldGetValue(owner, sessionApi.chatBusField, &bus);
         }
-        const int compte = CompteDuBus(bus);
-        const int precedent = compteChatConstruction;
-        compteChatConstruction = compte;
-        std::uintptr_t resultat = 0;
+        const int accountSlot = AccountFromBus(bus);
+        const int prevItem = buildingChatAccount;
+        buildingChatAccount = accountSlot;
+        std::uintptr_t result = 0;
         __try {
-            resultat = AppelOriginal(appel, argument, suivant, original, methode);
+            result = OriginalCall(call, argument, next, original, methodInfo);
         } __finally {
-            compteChatConstruction = precedent;
+            buildingChatAccount = prevItem;
         }
-        if (appel == AppelSession::ConstruitChat && contextesComptesDemandes) {
-            RattacheReseauChat(argument, compte);
+        if (call == SessionCall::BuildChat && requestedAccountContexts) {
+            AttachChatNetwork(argument, accountSlot);
         }
-        if (EstSessionSecondaire(compte)) {
-            if (const auto* sess = sessionsPubliees[compte].load(std::memory_order_acquire);
+        if (IsSecondarySession(accountSlot)) {
+            if (const auto* sess = publishedSessions[accountSlot].load(std::memory_order_acquire);
                 sess && bus == sess->bus) {
-                void* fournisseur = reinterpret_cast<void*>(resultat);
-                if (appel == AppelSession::ConstruitChat) api.fieldGetValue(argument, apiSession.champFournisseurChat, &fournisseur);
-                AssocieFournisseurChat(fournisseur, compte);
+                void* provider = reinterpret_cast<void*>(result);
+                if (call == SessionCall::BuildChat) api.fieldGetValue(argument, sessionApi.chatProviderField, &provider);
+                BindChatProvider(provider, accountSlot);
             }
         }
-        return resultat;
+        return result;
     }
-    if (!proprietaire) {
-        return AppelOriginal(appel, argument, suivant, original, methode);
+    if (!owner) {
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    if (appel == AppelSession::ChargeDefinitions
-        || appel == AppelSession::InitialiseLocalisation
-        || appel == AppelSession::LanceChargementDefinitions) {
+    if (call == SessionCall::LoadDefinitions
+        || call == SessionCall::InitializeLocalization
+        || call == SessionCall::StartDefinitionsLoad) {
         for (int s = 1; s < MAX_SESSIONS; ++s) {
-            const auto* sess = sessionsPubliees[s].load(std::memory_order_acquire);
-            if (sess && proprietaire == sess->compositeur) {
+            const auto* sess = publishedSessions[s].load(std::memory_order_acquire);
+            if (sess && owner == sess->compObj) {
                 // The host has already loaded the shared DataCenter and localization dictionaries.
-                if (appel == AppelSession::ChargeDefinitions) {
-                    *static_cast<TacheZaap*>(argument) = {};
+                if (call == SessionCall::LoadDefinitions) {
+                    *static_cast<ZaapTaskState*>(argument) = {};
                     return reinterpret_cast<std::uintptr_t>(argument);
                 }
                 return 0;
             }
         }
-        if (appel == AppelSession::LanceChargementDefinitions && original) {
-            static const void* fnPrechargeDataCenter = nullptr;
-            static const void* methodePrechargeDataCenter = nullptr;
-            if (!fnPrechargeDataCenter) {
-                fnPrechargeDataCenter = original;
-                methodePrechargeDataCenter = methode;
+        if (call == SessionCall::StartDefinitionsLoad && original) {
+            static const void* fnPreloadDataCenter = nullptr;
+            static const void* preloadDataCenterMethod = nullptr;
+            if (!fnPreloadDataCenter) {
+                fnPreloadDataCenter = original;
+                preloadDataCenterMethod = methodInfo;
                 // Tick can preload FromCharacterSelectionToGame during character selection.
-                extern const void* gFnPrechargeDataCenterPhase;
-                extern const void* gMethodePrechargeDataCenterPhase;
-                gFnPrechargeDataCenterPhase = fnPrechargeDataCenter;
-                gMethodePrechargeDataCenterPhase = methodePrechargeDataCenter;
+                extern const void* gFnPreloadDataCenterPhase;
+                extern const void* gPreloadDataCenterPhaseMethod;
+                gFnPreloadDataCenterPhase = fnPreloadDataCenter;
+                gPreloadDataCenterPhaseMethod = preloadDataCenterMethod;
             }
         }
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    if (appel == AppelSession::JetonChat) {
-        if (chatSansProprietaire.load(std::memory_order_acquire)) {
+    if (call == SessionCall::ChatToken) {
+        if (unownedChatCount.load(std::memory_order_acquire)) {
             // Completed UniTask<ApiToken> with a null result (3.7.14.18).
             std::memset(argument, 0, 24);
             return reinterpret_cast<std::uintptr_t>(argument);
         }
-        const int sChat = SessionFournisseurChat(proprietaire);
-        if (EstSessionSecondaire(sChat)) {
-            if (const auto* sess = sessionsPubliees[sChat].load(std::memory_order_acquire)) {
-                return reinterpret_cast<std::uintptr_t>(apiSession.jeton(argument, sess->lien, static_cast<int>(suivant), nullptr));
+        const int sChat = SessionFromChatProvider(owner);
+        if (IsSecondarySession(sChat)) {
+            if (const auto* sess = publishedSessions[sChat].load(std::memory_order_acquire)) {
+                return reinterpret_cast<std::uintptr_t>(sessionApi.token(argument, sess->link, static_cast<int>(next), nullptr));
             }
         }
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    if (appel == AppelSession::EcranChargement) {
+    if (call == SessionCall::LoadingScreen) {
         for (int s = 1; s < MAX_SESSIONS; ++s) {
-            const auto* sess = sessionsPubliees[s].load(std::memory_order_acquire);
-            if (sess && sess->bus == proprietaire) {
-                const auto fonction = reinterpret_cast<void* (*)(const void*)>(original);
-                return reinterpret_cast<std::uintptr_t>(EcranAvecRacine(fonction, methode, sess->racine));
+            const auto* sess = publishedSessions[s].load(std::memory_order_acquire);
+            if (sess && sess->bus == owner) {
+                const auto func = reinterpret_cast<void* (*)(const void*)>(original);
+                return reinterpret_cast<std::uintptr_t>(ScreenWithRoot(func, methodInfo, sess->rootNode));
             }
         }
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    if (!apiSessionPrete || api.objectGetClass(proprietaire) != apiSession.classeSecondaireConnexion) {
-        return AppelOriginal(appel, argument, suivant, original, methode);
+    if (!sessionApiReady || api.objectGetClass(owner) != sessionApi.secondaryConnectionClass) {
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
     void* bus = nullptr;
-    api.fieldGetValue(proprietaire, apiSession.champBusConnexion, &bus);
+    api.fieldGetValue(owner, sessionApi.connectionBusField, &bus);
     int sMatch = 0;
-    const SessionSecondaire* session = nullptr;
+    const SecondarySession* session = nullptr;
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        const auto* candidate = sessionsPubliees[s].load(std::memory_order_acquire);
+        const auto* candidate = publishedSessions[s].load(std::memory_order_acquire);
         if (candidate && candidate->bus == bus) {
             sMatch = s;
             session = candidate;
@@ -967,56 +967,56 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
         }
     }
     if (!session) {
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
-    void* lien = session->lien;
+    void* link = session->link;
     // IL2CPP returns UniTask through a caller-owned buffer on Windows x64.
     // Preserve its size and use the result from this connection.
-    switch (appel) {
-    case AppelSession::Existe:
+    switch (call) {
+    case SessionCall::Exists:
         return true;
-    case AppelSession::Ouverte:
-        return apiSession.lienOuvert(lien, nullptr);
-    case AppelSession::Connexion:
-        if (void* erreur = erreursSessionFermee[sMatch].load(std::memory_order_acquire)) {
-            apiAmorcage.leveException(erreur);
+    case SessionCall::IsOpen:
+        return sessionApi.isLinkOpen(link, nullptr);
+    case SessionCall::Connect:
+        if (void* error = closedSessionErrors[sMatch].load(std::memory_order_acquire)) {
+            bootstrapApi.throwException(error);
             return 0;
         }
-        if (apiSession.lienOuvert(lien, nullptr)) {
+        if (sessionApi.isLinkOpen(link, nullptr)) {
             // UniTask.CompletedTask has neither a source object nor a pending token.
             std::memset(argument, 0, 16);
             return reinterpret_cast<std::uintptr_t>(argument);
         }
-        return reinterpret_cast<std::uintptr_t>(apiSession.ouvreLien(argument, lien, nullptr));
-    case AppelSession::Deconnexion:
-        apiSession.fermeLien(lien, nullptr);
+        return reinterpret_cast<std::uintptr_t>(sessionApi.openLink(argument, link, nullptr));
+    case SessionCall::Disconnect:
+        sessionApi.closeLink(link, nullptr);
         return 0;
-    case AppelSession::Jeton:
-        return reinterpret_cast<std::uintptr_t>(apiSession.jeton(argument, lien, static_cast<int>(suivant), nullptr));
-    case AppelSession::Reglage:
-        return reinterpret_cast<std::uintptr_t>(apiSession.reglage(argument, lien, reinterpret_cast<void*>(suivant), nullptr));
-    case AppelSession::ChangerLangue:
-        return reinterpret_cast<std::uintptr_t>(apiSession.changeLangue(argument, lien, reinterpret_cast<void*>(suivant), nullptr));
-    case AppelSession::Identite:
-        return reinterpret_cast<std::uintptr_t>(apiSession.identite(argument, lien, nullptr));
-    case AppelSession::Langue:
-        return reinterpret_cast<std::uintptr_t>(apiSession.langue(argument, lien, nullptr));
-    case AppelSession::MiseAJour:
-        return reinterpret_cast<std::uintptr_t>(apiSession.miseAJour(argument, lien, nullptr));
+    case SessionCall::Token:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.token(argument, link, static_cast<int>(next), nullptr));
+    case SessionCall::Setting:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.setting(argument, link, reinterpret_cast<void*>(next), nullptr));
+    case SessionCall::ChangeLanguage:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.changeLanguage(argument, link, reinterpret_cast<void*>(next), nullptr));
+    case SessionCall::Identity:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.identityObj(argument, link, nullptr));
+    case SessionCall::Language:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.language(argument, link, nullptr));
+    case SessionCall::Update:
+        return reinterpret_cast<std::uintptr_t>(sessionApi.update(argument, link, nullptr));
     default:
-        return AppelOriginal(appel, argument, suivant, original, methode);
+        return OriginalCall(call, argument, next, original, methodInfo);
     }
 }
 
 #endif // DOFUS_SHARED_ENGINE
 
-void Start(HMODULE game, OptionsSecondaires* options) {
+void Start(HMODULE game, SecondaryOptions* options) {
     if (ready) {
         return;
     }
     OpenJournal();
     ConfigureBoehmMaxHeapExpansion(game);
-    if (!vehHandle) vehHandle = AddVectoredExceptionHandler(0, DiagnosticCrashVeh);
+    if (!vehHandle) vehHandle = AddVectoredExceptionHandler(0, VehCrashDiagnostic);
     if (!BindApi(game)) {
         Log("runtime=il2cpp_api_incomplete");
         return;
@@ -1035,38 +1035,38 @@ void Start(HMODULE game, OptionsSecondaires* options) {
                  compositorFound ? "found" : "missing");
     Log(message);
 #ifdef DOFUS_SHARED_ENGINE
-    optionsSecondaires = options;
-    if (HoteUnityNeutre()) PrepareSurfaceHoteUnity();
-    vueApiReady = BindVueApi(game);
-    pointeurApiPret = vueApiReady && LiePointeurApi(game);
-    apiSessionPrete = pointeurApiPret && LieApiSession();
-    apiAmorcagePrete = apiSessionPrete && LieApiAmorcage(game);
-    apiInterfacePrete = apiAmorcagePrete && optionsSecondaires && LieApiInterface(game);
-    apiCartePrete = apiAmorcagePrete && LieApiCarte(game);
-    apiMondePrete = apiCartePrete && LieApiMonde(game);
-    apiInstancesVuesPrete = apiMondePrete && optionsSecondaires && LieApiInstancesVues(game);
-    apiEtatOptionsPrete = apiInterfacePrete && LieApiEtatOptions(game);
-    apiCompositionVuePrete = apiInstancesVuesPrete && LieApiCompositionVue(game);
-    apiFabriqueEntitesPrete = apiCompositionVuePrete && apiEtatOptionsPrete && LieApiFabriqueEntites(game);
-    apiStatiquesGeneriquesPrete = apiFabriqueEntitesPrete && LieApiStatiquesGeneriques(game);
-    reprisePopulationPrete = apiFabriqueEntitesPrete && LieReprisePopulation();
-    apiClavierPrete = apiMondePrete && LieApiClavier(game);
-    apiSourisPrete = apiClavierPrete && LieApiSouris(game);
-    apiAudioPrete = apiFabriqueEntitesPrete && LieApiAudio(game);
-    const bool animatorPoolPrete = LieApiPoolAnimator2D(game);
-    const bool skinsDifferesPrets = LieApiSkinsDifferes(game);
-    const bool contextesLus = apiAmorcagePrete && ChargeContextesComptes();
-    apiComptesPrete = apiMondePrete && LieApiComptes(game) && contextesLus;
+    secondaryOptions = options;
+    if (IsNeutralUnityHost()) PrepareUnityHostSurface();
+    viewApiReady = BindViewApi(game);
+    pointerApiReady = viewApiReady && BindPointerApi(game);
+    sessionApiReady = pointerApiReady && BindSessionApi();
+    bootstrapApiReady = sessionApiReady && BindBootstrapApi(game);
+    uiApiReady = bootstrapApiReady && secondaryOptions && BindUiApi(game);
+    mapApiReady = bootstrapApiReady && BindMapApi(game);
+    worldApiReady = mapApiReady && BindWorldApi(game);
+    viewInstancesApiReady = worldApiReady && secondaryOptions && BindViewInstancesApi(game);
+    optionsStateApiReady = uiApiReady && BindOptionsStateApi(game);
+    viewCompositionApiReady = viewInstancesApiReady && BindViewCompositionApi(game);
+    entityFactoryApiReady = viewCompositionApiReady && optionsStateApiReady && BindEntityFactoryApi(game);
+    genericStaticsApiReady = entityFactoryApiReady && BindGenericStaticsApi(game);
+    populationResumeReady = entityFactoryApiReady && BindPopulationResume();
+    keyboardApiReady = worldApiReady && BindKeyboardApi(game);
+    mouseApiReady = keyboardApiReady && BindMouseApi(game);
+    audioApiReady = entityFactoryApiReady && BindAudioApi(game);
+    const bool animatorPoolReady = BindAnimator2DPoolApi(game);
+    const bool deferredSkinsReady = BindSkinDeferralApi(game);
+    const bool contextsLoaded = bootstrapApiReady && LoadAccountContexts();
+    accountsApiReady = worldApiReady && BindAccountsApi(game) && contextsLoaded;
     {
         struct ApiCheck { const char* name; bool ok; };
         const ApiCheck checks[]{
-            {"view", vueApiReady}, {"pointer", pointeurApiPret}, {"session", apiSessionPrete},
-            {"bootstrap", apiAmorcagePrete}, {"ui", apiInterfacePrete}, {"map", apiCartePrete},
-            {"world", apiMondePrete}, {"view_instances", apiInstancesVuesPrete}, {"options", apiEtatOptionsPrete},
-            {"view_composition", apiCompositionVuePrete}, {"entities", apiFabriqueEntitesPrete},
-            {"statics", apiStatiquesGeneriquesPrete}, {"deferred_pop", reprisePopulationPrete},
-            {"keyboard", apiClavierPrete}, {"mouse", apiSourisPrete}, {"audio", apiAudioPrete},
-            {"animator2d", animatorPoolPrete}, {"skin_deferral", skinsDifferesPrets}, {"accounts", apiComptesPrete},
+            {"view", viewApiReady}, {"pointer", pointerApiReady}, {"session", sessionApiReady},
+            {"bootstrap", bootstrapApiReady}, {"ui", uiApiReady}, {"map", mapApiReady},
+            {"world", worldApiReady}, {"view_instances", viewInstancesApiReady}, {"options", optionsStateApiReady},
+            {"view_composition", viewCompositionApiReady}, {"entities", entityFactoryApiReady},
+            {"statics", genericStaticsApiReady}, {"deferred_pop", populationResumeReady},
+            {"keyboard", keyboardApiReady}, {"mouse", mouseApiReady}, {"audio", audioApiReady},
+            {"animator2d", animatorPoolReady}, {"skin_deferral", deferredSkinsReady}, {"accounts", accountsApiReady},
         };
         char missing[256]{};
         std::size_t pos = 0;
@@ -1089,8 +1089,8 @@ void Start(HMODULE game, OptionsSecondaires* options) {
         }
         Log(apiMsg);
     }
-    if (apiAmorcagePrete) DemarreServeurHotAttach();
-    PerfInitialise();
+    if (bootstrapApiReady) StartHotAttachServer();
+    InitializePerf();
     NeutralizeManagedSentry(game);
 #else
     (void)options;
@@ -1098,15 +1098,15 @@ void Start(HMODULE game, OptionsSecondaires* options) {
     ready.store(true, std::memory_order_release);
 }
 
-const void* gFnPrechargeDataCenterPhase = nullptr;
-const void* gMethodePrechargeDataCenterPhase = nullptr;
+const void* gFnPreloadDataCenterPhase = nullptr;
+const void* gPreloadDataCenterPhaseMethod = nullptr;
 
-static void* TrouveClasseParNom(HMODULE jeu, const char* nomClasse) {
-    if (!jeu || !nomClasse) return nullptr;
+static void* FindClassByName(HMODULE gameModule, const char* clsName) {
+    if (!gameModule || !clsName) return nullptr;
     size_t (*imageGetClassCount)(const void*) = nullptr;
     void* (*imageGetClass)(const void*, size_t) = nullptr;
-    if (!Resolve(jeu, "il2cpp_image_get_class_count", imageGetClassCount)
-        || !Resolve(jeu, "il2cpp_image_get_class", imageGetClass)) {
+    if (!Resolve(gameModule, "il2cpp_image_get_class_count", imageGetClassCount)
+        || !Resolve(gameModule, "il2cpp_image_get_class", imageGetClass)) {
         return nullptr;
     }
     void* domain = api.domainGet ? api.domainGet() : nullptr;
@@ -1121,7 +1121,7 @@ static void* TrouveClasseParNom(HMODULE jeu, const char* nomClasse) {
             void* klass = imageGetClass(image, j);
             if (!klass) continue;
             const char* name = api.classGetName(klass);
-            if (name && std::strcmp(name, nomClasse) == 0) {
+            if (name && std::strcmp(name, clsName) == 0) {
                 return klass;
             }
         }
@@ -1129,14 +1129,14 @@ static void* TrouveClasseParNom(HMODULE jeu, const char* nomClasse) {
     return nullptr;
 }
 
-static void PrechargeDataCenterPhase2SiPret() {
-    static bool lance = false;
-    if (lance || !gFnPrechargeDataCenterPhase || compteurTramesRendu < 1) return;
-    lance = true;
+static void PreloadDataCenterPhase2IfReady() {
+    static bool launched = false;
+    if (launched || !gFnPreloadDataCenterPhase || renderedFrameCount < 1) return;
+    launched = true;
     __try {
-        constexpr int kPhaseSelectionVersJeu = 2; // LoadPhase.FromCharacterSelectionToGame
-        reinterpret_cast<void (*)(int, const void*)>(gFnPrechargeDataCenterPhase)(
-            kPhaseSelectionVersJeu, gMethodePrechargeDataCenterPhase);
+        constexpr int kSelectToGamePhase = 2; // LoadPhase.FromCharacterSelectionToGame
+        reinterpret_cast<void (*)(int, const void*)>(gFnPreloadDataCenterPhase)(
+            kSelectToGamePhase, gPreloadDataCenterPhaseMethod);
         LogVerbose("datacenter=preload_phase2_started");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         LogVerbose("datacenter=preload_phase2_skipped");
@@ -1151,180 +1151,180 @@ struct AsyncOperationHandleUnity {
 };
 static_assert(sizeof(AsyncOperationHandleUnity) == 24);
 
-static void PrechargeDataCenterRacinesManquantesSiPret() {
-    static bool tente = false;
-    if (tente || !gFnPrechargeDataCenterPhase || !vueApiReady || !pointeurApiPret
-        || !pointeurApi.appelle || !apiAmorcagePrete || !apiAmorcage.chaine
-        || compteurTramesRendu < 1) {
+static void PreloadMissingDataCenterRootsIfReady() {
+    static bool attempted = false;
+    if (attempted || !gFnPreloadDataCenterPhase || !viewApiReady || !pointerApiReady
+        || !pointerApi.invoke || !bootstrapApiReady || !bootstrapApi.str
+        || renderedFrameCount < 1) {
         return;
     }
-    tente = true;
+    attempted = true;
     __try {
-        HMODULE jeu = GetModuleHandleW(L"GameAssembly.dll");
+        HMODULE gameModule = GetModuleHandleW(L"GameAssembly.dll");
         void (*fieldStaticGet)(void*, void*) = nullptr;
         void* (*objectUnbox)(void*) = nullptr;
-        if (!Resolve(jeu, "il2cpp_field_static_get_value", fieldStaticGet)
-            || !Resolve(jeu, "il2cpp_object_unbox", objectUnbox)) {
+        if (!Resolve(gameModule, "il2cpp_field_static_get_value", fieldStaticGet)
+            || !Resolve(gameModule, "il2cpp_object_unbox", objectUnbox)) {
             return;
         }
-        void* classeDataCenter = FindClass("Core.DataCenter", "DataCenterModule");
-        if (!classeDataCenter) classeDataCenter = TrouveClasseParNom(jeu, "DataCenterModule");
-        if (!classeDataCenter) return;
+        void* dataCenterClass = FindClass("Core.DataCenter", "DataCenterModule");
+        if (!dataCenterClass) dataCenterClass = FindClassByName(gameModule, "DataCenterModule");
+        if (!dataCenterClass) return;
 
-        void* champModules = api.classGetFieldFromName(classeDataCenter, "s_modules");
-        void* champInFlight = api.classGetFieldFromName(classeDataCenter, "s_inFlightLoads");
-        if (!champModules || !champInFlight) return;
+        void* modulesField = api.classGetFieldFromName(dataCenterClass, "s_modules");
+        void* inFlightField = api.classGetFieldFromName(dataCenterClass, "s_inFlightLoads");
+        if (!modulesField || !inFlightField) return;
         void* modules = nullptr;
         void* inFlightLoads = nullptr;
-        fieldStaticGet(champModules, &modules);
-        fieldStaticGet(champInFlight, &inFlightLoads);
+        fieldStaticGet(modulesField, &modules);
+        fieldStaticGet(inFlightField, &inFlightLoads);
         if (!modules || !inFlightLoads) return;
 
-        void* classeAddr = FindClass("UnityEngine.AddressableAssets", "Addressables");
-        if (!classeAddr) return;
-        const void* methodeGetInstance = vueApi.method(classeAddr, "get_Instance", 0);
-        const void* methodeGetResMgr = vueApi.method(classeAddr, "get_ResourceManager", 0);
-        if (!methodeGetInstance || !methodeGetResMgr) return;
+        void* addrClass = FindClass("UnityEngine.AddressableAssets", "Addressables");
+        if (!addrClass) return;
+        const void* getInstanceMethod = viewApi.method(addrClass, "get_Instance", 0);
+        const void* getResMgrMethod = viewApi.method(addrClass, "get_ResourceManager", 0);
+        if (!getInstanceMethod || !getResMgrMethod) return;
         void* exc = nullptr;
-        void* addrImpl = pointeurApi.appelle(methodeGetInstance, nullptr, nullptr, &exc);
+        void* addrImpl = pointerApi.invoke(getInstanceMethod, nullptr, nullptr, &exc);
         if (exc || !addrImpl) return;
         exc = nullptr;
-        void* resMgr = pointeurApi.appelle(methodeGetResMgr, nullptr, nullptr, &exc);
+        void* resMgr = pointerApi.invoke(getResMgrMethod, nullptr, nullptr, &exc);
         if (exc || !resMgr) return;
 
-        const void* methodeGetLocs = vueApi.method(api.objectGetClass(addrImpl), "GetResourceLocations", 3);
-        const void* methodeProvide = vueApi.method(api.objectGetClass(resMgr), "ProvideResource", 3);
+        const void* getLocsMethod = viewApi.method(api.objectGetClass(addrImpl), "GetResourceLocations", 3);
+        const void* provideMethod = viewApi.method(api.objectGetClass(resMgr), "ProvideResource", 3);
         bool (*fnGetLocs)(void*, void*, void*, void**, const void*) = nullptr;
-        if (!methodeProvide || !BindMethod(methodeGetLocs, fnGetLocs)) return;
+        if (!provideMethod || !BindMethod(getLocsMethod, fnGetLocs)) return;
 
-        const void* methodeModulesContains = vueApi.method(api.objectGetClass(modules), "ContainsKey", 1);
-        const void* methodeInFlightContains = vueApi.method(api.objectGetClass(inFlightLoads), "ContainsKey", 1);
-        const void* methodeInFlightAdd = vueApi.method(api.objectGetClass(inFlightLoads), "Add", 2);
-        if (!methodeModulesContains || !methodeInFlightContains || !methodeInFlightAdd) return;
+        const void* modulesContainsMethod = viewApi.method(api.objectGetClass(modules), "ContainsKey", 1);
+        const void* inFlightContainsMethod = viewApi.method(api.objectGetClass(inFlightLoads), "ContainsKey", 1);
+        const void* inFlightAddMethod = viewApi.method(api.objectGetClass(inFlightLoads), "Add", 2);
+        if (!modulesContainsMethod || !inFlightContainsMethod || !inFlightAddMethod) return;
 
-        constexpr const char* kRacinesManquantes[] = {
+        constexpr const char* kMissingRoots[] = {
             "ItemSetsDataRoot",
             "AlterationsDataRoot",
             "HintCategoriesDataRoot",
         };
-        int precharges = 0;
-        for (const char* nomRacine : kRacinesManquantes) {
-            void* classeRacine = TrouveClasseParNom(jeu, nomRacine);
-            void* typeRacine = classeRacine ? TypeUnity(classeRacine) : nullptr;
-            if (!typeRacine) continue;
+        int preloadedCount = 0;
+        for (const char* rootName : kMissingRoots) {
+            void* rootClass = FindClassByName(gameModule, rootName);
+            void* rootType = rootClass ? UnityType(rootClass) : nullptr;
+            if (!rootType) continue;
 
-            void* keyArg[1] = {typeRacine};
+            void* keyArg[1] = {rootType};
             exc = nullptr;
-            void* dejaCharge = pointeurApi.appelle(methodeModulesContains, modules, keyArg, &exc);
-            if (exc || (dejaCharge && *static_cast<const std::uint8_t*>(objectUnbox(dejaCharge)) != 0)) continue;
+            void* alreadyLoaded = pointerApi.invoke(modulesContainsMethod, modules, keyArg, &exc);
+            if (exc || (alreadyLoaded && *static_cast<const std::uint8_t*>(objectUnbox(alreadyLoaded)) != 0)) continue;
 
             exc = nullptr;
-            void* dejaEnCours = pointeurApi.appelle(methodeInFlightContains, inFlightLoads, keyArg, &exc);
-            if (exc || (dejaEnCours && *static_cast<const std::uint8_t*>(objectUnbox(dejaEnCours)) != 0)) continue;
+            void* alreadyRunning = pointerApi.invoke(inFlightContainsMethod, inFlightLoads, keyArg, &exc);
+            if (exc || (alreadyRunning && *static_cast<const std::uint8_t*>(objectUnbox(alreadyRunning)) != 0)) continue;
 
-            char cle[96]{};
-            _snprintf_s(cle, sizeof(cle), _TRUNCATE, "%s.asset", nomRacine);
-            void* cleUnity = apiAmorcage.chaine(cle);
-            if (!cleUnity) continue;
+            char keyVal[96]{};
+            _snprintf_s(keyVal, sizeof(keyVal), _TRUNCATE, "%s.asset", rootName);
+            void* unityKey = bootstrapApi.str(keyVal);
+            if (!unityKey) continue;
 
             void* locations = nullptr;
-            if (!fnGetLocs(addrImpl, cleUnity, typeRacine, &locations, methodeGetLocs) || !locations) continue;
-            void* classeLocs = api.objectGetClass(locations);
-            const void* methodeCount = vueApi.method(classeLocs, "get_Count", 0);
-            const void* methodeItem = vueApi.method(classeLocs, "get_Item", 1);
-            if (!methodeCount || !methodeItem) continue;
+            if (!fnGetLocs(addrImpl, unityKey, rootType, &locations, getLocsMethod) || !locations) continue;
+            void* locsClass = api.objectGetClass(locations);
+            const void* countMethod = viewApi.method(locsClass, "get_Count", 0);
+            const void* itemMethod = viewApi.method(locsClass, "get_Item", 1);
+            if (!countMethod || !itemMethod) continue;
 
             exc = nullptr;
-            void* boxedCount = pointeurApi.appelle(methodeCount, locations, nullptr, &exc);
+            void* boxedCount = pointerApi.invoke(countMethod, locations, nullptr, &exc);
             if (exc || !boxedCount || *static_cast<const std::int32_t*>(objectUnbox(boxedCount)) <= 0) continue;
 
             std::int32_t zero = 0;
             void* idxArg[1] = {&zero};
             exc = nullptr;
-            void* loc0 = pointeurApi.appelle(methodeItem, locations, idxArg, &exc);
+            void* loc0 = pointerApi.invoke(itemMethod, locations, idxArg, &exc);
             if (exc || !loc0) continue;
 
             std::uint8_t releaseOnFail = 1;
-            void* provideArgs[3] = {loc0, typeRacine, &releaseOnFail};
+            void* provideArgs[3] = {loc0, rootType, &releaseOnFail};
             exc = nullptr;
-            void* boxedHandle = pointeurApi.appelle(methodeProvide, resMgr, provideArgs, &exc);
+            void* boxedHandle = pointerApi.invoke(provideMethod, resMgr, provideArgs, &exc);
             if (exc || !boxedHandle) continue;
 
             void* unboxedHandle = objectUnbox(boxedHandle);
             if (!unboxedHandle || !static_cast<const AsyncOperationHandleUnity*>(unboxedHandle)->internalOp) continue;
 
-            void* addArgs[2] = {typeRacine, unboxedHandle};
+            void* addArgs[2] = {rootType, unboxedHandle};
             exc = nullptr;
-            pointeurApi.appelle(methodeInFlightAdd, inFlightLoads, addArgs, &exc);
-            if (!exc) ++precharges;
+            pointerApi.invoke(inFlightAddMethod, inFlightLoads, addArgs, &exc);
+            if (!exc) ++preloadedCount;
         }
         char msg[96]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
-                    "datacenter=preload_missing_roots count=%d", precharges);
+                    "datacenter=preload_missing_roots count=%d", preloadedCount);
         LogVerbose(msg);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         LogVerbose("datacenter=preload_missing_roots_skipped");
     }
 }
 
-static void PrechargeUiSettingsPopUpQueueSiPret() {
-    static bool tente = false;
-    if (tente || !vueApiReady || !pointeurApiPret || !pointeurApi.appelle || compteurTramesRendu < 1) return;
-    tente = true;
+static void PreloadUiSettingsPopupQueueIfReady() {
+    static bool attempted = false;
+    if (attempted || !viewApiReady || !pointerApiReady || !pointerApi.invoke || renderedFrameCount < 1) return;
+    attempted = true;
     __try {
-        HMODULE jeu = GetModuleHandleW(L"GameAssembly.dll");
-        void* classeSettings = FindClass("Core.UILogic", "DofusUISettings");
-        if (!classeSettings) classeSettings = FindClass("Core.UILogic.Settings", "DofusUISettings");
-        if (!classeSettings) classeSettings = TrouveClasseParNom(jeu, "DofusUISettings");
-        if (!classeSettings) return;
+        HMODULE gameModule = GetModuleHandleW(L"GameAssembly.dll");
+        void* settingsClass = FindClass("Core.UILogic", "DofusUISettings");
+        if (!settingsClass) settingsClass = FindClass("Core.UILogic.Settings", "DofusUISettings");
+        if (!settingsClass) settingsClass = FindClassByName(gameModule, "DofusUISettings");
+        if (!settingsClass) return;
 
-        const void* methodeGetSettings = vueApi.method(classeSettings, "GetSettings", 0);
-        if (!methodeGetSettings) return;
+        const void* getSettingsMethod = viewApi.method(settingsClass, "GetSettings", 0);
+        if (!getSettingsMethod) return;
         void* exc = nullptr;
-        void* settings = pointeurApi.appelle(methodeGetSettings, nullptr, nullptr, &exc);
+        void* settings = pointerApi.invoke(getSettingsMethod, nullptr, nullptr, &exc);
         if (exc || !settings) return;
 
-        constexpr const char* kChampsRefsUi[] = {
+        constexpr const char* kUiRefFields[] = {
             "popUpQueueRef",
             "mapGroupElementRef",
         };
-        int precharges = 0;
-        for (const char* nomChamp : kChampsRefsUi) {
-            void* champRef = api.classGetFieldFromName(classeSettings, nomChamp);
-            if (!champRef) continue;
+        int preloadedCount = 0;
+        for (const char* getFieldName : kUiRefFields) {
+            void* refField = api.classGetFieldFromName(settingsClass, getFieldName);
+            if (!refField) continue;
             void* assetRef = nullptr;
-            api.fieldGetValue(settings, champRef, &assetRef);
+            api.fieldGetValue(settings, refField, &assetRef);
             if (!assetRef) continue;
 
-            const void* methodeRuntimeKeyValid = nullptr;
-            const void* methodeIsValid = nullptr;
-            const void* methodeLoadAsync = nullptr;
+            const void* runtimeKeyValidMethod = nullptr;
+            const void* isValidMethod = nullptr;
+            const void* loadAsyncMethod = nullptr;
             for (void* c = api.objectGetClass(assetRef); c; c = api.classGetParent(c)) {
-                const char* nom = api.classGetName(c);
-                if (!methodeLoadAsync && (!nom || std::strcmp(nom, "AssetReference") != 0)) {
-                    methodeLoadAsync = vueApi.method(c, "LoadAssetAsync", 0);
+                const char* nameStr = api.classGetName(c);
+                if (!loadAsyncMethod && (!nameStr || std::strcmp(nameStr, "AssetReference") != 0)) {
+                    loadAsyncMethod = viewApi.method(c, "LoadAssetAsync", 0);
                 }
-                if (!methodeIsValid) methodeIsValid = vueApi.method(c, "IsValid", 0);
-                if (!methodeRuntimeKeyValid) methodeRuntimeKeyValid = vueApi.method(c, "RuntimeKeyIsValid", 0);
+                if (!isValidMethod) isValidMethod = viewApi.method(c, "IsValid", 0);
+                if (!runtimeKeyValidMethod) runtimeKeyValidMethod = viewApi.method(c, "RuntimeKeyIsValid", 0);
             }
             bool (*fnRuntimeKeyValid)(void*, const void*) = nullptr;
             bool (*fnIsValid)(void*, const void*) = nullptr;
-            if (!methodeLoadAsync
-                || !BindMethod(methodeRuntimeKeyValid, fnRuntimeKeyValid)
-                || !BindMethod(methodeIsValid, fnIsValid)) {
+            if (!loadAsyncMethod
+                || !BindMethod(runtimeKeyValidMethod, fnRuntimeKeyValid)
+                || !BindMethod(isValidMethod, fnIsValid)) {
                 continue;
             }
-            const bool keyValid = fnRuntimeKeyValid(assetRef, methodeRuntimeKeyValid);
-            const bool opValid = fnIsValid(assetRef, methodeIsValid);
+            const bool keyValid = fnRuntimeKeyValid(assetRef, runtimeKeyValidMethod);
+            const bool opValid = fnIsValid(assetRef, isValidMethod);
             if (!ShouldPreloadAsyncUiAssetRef(keyValid, opValid)) continue;
 
             exc = nullptr;
-            pointeurApi.appelle(methodeLoadAsync, assetRef, nullptr, &exc);
-            if (!exc) ++precharges;
+            pointerApi.invoke(loadAsyncMethod, assetRef, nullptr, &exc);
+            if (!exc) ++preloadedCount;
         }
         char msg[96]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
-                    "ui=preload_settings_started count=%d", precharges);
+                    "ui=preload_settings_started count=%d", preloadedCount);
         LogVerbose(msg);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         LogVerbose("ui=preload_settings_skipped");
@@ -1343,146 +1343,146 @@ void Tick(void* compositor) {
         return;
     }
 #ifdef DOFUS_SHARED_ENGINE
-    if (HoteUnityNeutre() && !PrepareSurfaceHoteUnity()) return;
-    ObserveDemarrageMoteurNeutre();
-    if (vueApiReady) {
-        const bool estPrimaire = primaryHandle && compositor == vueApi.target(primaryHandle);
+    if (IsNeutralUnityHost() && !PrepareUnityHostSurface()) return;
+    ObserveNeutralEngineStartup();
+    if (viewApiReady) {
+        const bool isPrimary = primaryHandle && compositor == viewApi.target(primaryHandle);
         int sComp = 0;
         for (int s = 1; s < MAX_SESSIONS; ++s) {
-            if (vues[s].compositorHandle && compositor == vueApi.target(vues[s].compositorHandle)) {
+            if (views[s].compositorHandle && compositor == viewApi.target(views[s].compositorHandle)) {
                 sComp = s;
                 break;
             }
         }
-        if (estPrimaire) {
-            const std::uint64_t tPreFrame = PerfHorloge();
-            ++compteurTramesRendu;
-            PrechargeDataCenterPhase2SiPret();
-            PrechargeDataCenterRacinesManquantesSiPret();
-            PrechargeUiSettingsPopUpQueueSiPret();
-            DraineAffichagesMinimapCarteUi();
-            DraineRafraichissementsCarteUi();
+        if (isPrimary) {
+            const std::uint64_t tPreFrame = PerfClock();
+            ++renderedFrameCount;
+            PreloadDataCenterPhase2IfReady();
+            PreloadMissingDataCenterRootsIfReady();
+            PreloadUiSettingsPopupQueueIfReady();
+            DrainUiMapMinimapDisplays();
+            DrainUiMapRefreshes();
             ReleaseCompletedD3D11Presenters();
-            const auto viewFrame = PrepareViewFrame(compteurTramesRendu);
+            const auto viewFrame = PrepareViewFrame(renderedFrameCount);
             if (viewFrame.hasViews) {
-                MaintientCadencePremierPlan(
+                MaintainForegroundFrameRate(
                     viewFrame.focusedSession, viewFrame.hasFirstFrame, viewFrame.presentation.visibleCount > 0);
-                std::uint32_t masqueSessionsAnimees = 0;
-                std::uint32_t masqueSessionsVisibles = 0;
-                for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-                    const std::size_t idx = static_cast<std::size_t>(s - PREMIERE_SESSION_SECONDAIRE);
+                std::uint32_t animatedSessionsMask = 0;
+                std::uint32_t visibleSessionsMask = 0;
+                for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+                    const std::size_t idx = static_cast<std::size_t>(s - FIRST_SECONDARY_SESSION);
                     if (viewFrame.presentation.visible.test(idx)) {
-                        masqueSessionsVisibles |= (1u << s);
+                        visibleSessionsMask |= (1u << s);
                     }
                     // Covered taskbar previews do not need Animator2D loops to advance or flood workers.
                     if (viewFrame.presentation.render.test(idx) && viewFrame.presentation.visible.test(idx)) {
-                        masqueSessionsAnimees |= (1u << s);
+                        animatedSessionsMask |= (1u << s);
                     }
                 }
                 __try {
-                    MaintientPoolAnimator2D();
-                    CadenceAnimators2D(masqueSessionsAnimees);
-                    ActualiseSkinsDifferes(masqueSessionsVisibles, viewFrame.focusedSession);
+                    MaintainAnimator2DPool();
+                    PaceAnimators2D(animatedSessionsMask);
+                    FlushDeferredSkins(visibleSessionsMask, viewFrame.focusedSession);
                 } __except (EXCEPTION_EXECUTE_HANDLER) {
                 }
-                DraineFilesReseauDifferees();
-                if (apiClavierPrete) {
+                DrainDeferredNetworkQueues();
+                if (keyboardApiReady) {
                     __try {
-                        SynchroniseFocusClavierPartage();
+                        SyncSharedKeyboardFocus();
                     } __except (EXCEPTION_EXECUTE_HANDLER) {
                     }
                 }
             }
-            PerfAjouteSection(SectionPerf::PreFrame, tPreFrame);
+            AddPerfSection(PerfSection::PreFrame, tPreFrame);
             PresentViewFrame(viewFrame);
-            if (prochainNettoyageAssetsFermetureMs != 0 && GetTickCount64() >= prochainNettoyageAssetsFermetureMs) {
-                PurgeCacheSpritesPvSiPlanifie(0, true);
+            if (nextCloseAssetCleanupMs != 0 && GetTickCount64() >= nextCloseAssetCleanupMs) {
+                PurgePvSpriteCacheIfDue(0, true);
             }
-            PurgeAssetsInutilisesSiPlanifie();
-            TrimMemoireApresFermetureSiPlanifie();
-            PurgeAssetsInutilisesPeriodiqueSiPlanifie();
-            PurgeCacheSpritesPvSiPlanifie();
+            PurgeUnusedAssetsIfDue();
+            TrimMemoryAfterCloseIfDue();
+            PurgeUnusedAssetsPeriodicallyIfDue();
+            PurgePvSpriteCacheIfDue();
         }
-        if (EstSessionSecondaire(sComp) && vues[sComp].textureHandle) {
-            const std::uint64_t tTickB = PerfHorloge();
+        if (IsSecondarySession(sComp) && views[sComp].textureHandle) {
+            const std::uint64_t tTickB = PerfClock();
             __try {
-                ActualiseMondeSecondaire(sComp);
+                UpdateSecondaryWorld(sComp);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
-                ArreteVueSurException(sComp);
+                StopViewOnException(sComp);
             }
             __try {
-                ActualiseSaisieClavierUi(sComp);
+                UpdateUiKeyboardInput(sComp);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
-                vues[sComp].nombreEntreesClavierUi = 0;
-                vues[sComp].champTexteActif = false;
+                views[sComp].uiKeyEventCount = 0;
+                views[sComp].textFieldActive = false;
                 Log("ui=keyboard_input_interrupted");
             }
             {
-                DWORD codeExceptionEntrees = 0;
+                DWORD inputExceptionCode = 0;
                 __try {
-                    ActualiseEntreesFenetre(sComp);
-                    if (apiClavierPrete) ActualiseSouris(sComp);
-                } __except (codeExceptionEntrees = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
-                    char msgEntrees[96]{};
-                    _snprintf_s(msgEntrees, sizeof(msgEntrees), _TRUNCATE,
+                    UpdateWindowInput(sComp);
+                    if (keyboardApiReady) UpdateMouse(sComp);
+                } __except (inputExceptionCode = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+                    char inputErrMsg[96]{};
+                    _snprintf_s(inputErrMsg, sizeof(inputErrMsg), _TRUNCATE,
                                 "input=window_input_dispatch_interrupted code=0x%08lx session=%c",
-                                static_cast<unsigned long>(codeExceptionEntrees), LettreSession(sComp));
-                    Log(msgEntrees);
-                    if (apiClavierPrete) LibereClavier(sComp, true);
+                                static_cast<unsigned long>(inputExceptionCode), SessionLetter(sComp));
+                    Log(inputErrMsg);
+                    if (keyboardApiReady) ReleaseKeyboard(sComp, true);
                 }
             }
             __try {
-                ActualiseFrustum(sComp);
+                UpdateFrustum(sComp);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
-                LibereFrustumSecondaire(sComp);
+                ReleaseSecondaryFrustum(sComp);
                 Log("map=frustum_dispatch_interrupted");
             }
-            PerfAjouteSection(SectionPerf::TickB, tTickB);
+            AddPerfSection(PerfSection::TickB, tTickB);
         }
     }
     if (primaryHandle) {
-        if (reprisePopulationPrete && compositor == vueApi.target(primaryHandle)) {
+        if (populationResumeReady && compositor == viewApi.target(primaryHandle)) {
             __try {
-                ActualisePopulationEnAttente();
+                FlushPendingPopulation();
             } __except (EXCEPTION_EXECUTE_HANDLER) {
-                reprisePopulationPrete = false;
-                for (const auto& entree : entitesEnAttente) LibereEntiteEnAttente(entree);
-                entitesEnAttente.clear();
+                populationResumeReady = false;
+                for (const auto& entryItem : pendingEntities) ReleasePendingEntity(entryItem);
+                pendingEntities.clear();
                 Log("entities=deferred_population_interrupted");
             }
         }
         __try {
-            const bool passeMoteur = compositor == vueApi.target(primaryHandle);
-            if (passeMoteur) DemarreDepuisLanceur();
-            AvanceAmorcage(compositor);
-            if (passeMoteur && HoteUnityNeutre()) AvanceHoteUnityNeutre();
+            const bool enginePass = compositor == viewApi.target(primaryHandle);
+            if (enginePass) StartFromLauncher();
+            AdvanceBootstrap(compositor);
+            if (enginePass && IsNeutralUnityHost()) TickNeutralUnityHost();
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            int sFaute = 0;
+            int faultSession = 0;
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (amorcages[s].compositeur == compositor && amorcages[s].etat != EtatAmorcage::Termine) {
-                    sFaute = s;
+                if (bootstraps[s].compObj == compositor && bootstraps[s].stateObj != BootstrapState::Stopped) {
+                    faultSession = s;
                     break;
                 }
             }
-            if (!EstSessionSecondaire(sFaute)) {
+            if (!IsSecondarySession(faultSession)) {
                 for (int s = 1; s < MAX_SESSIONS; ++s) {
-                    const auto e = amorcages[s].etat.load(std::memory_order_acquire);
-                    if (e != EtatAmorcage::Disponible && e != EtatAmorcage::EnService && e != EtatAmorcage::Termine) {
-                        sFaute = s;
+                    const auto e = bootstraps[s].stateObj.load(std::memory_order_acquire);
+                    if (e != BootstrapState::Available && e != BootstrapState::Running && e != BootstrapState::Stopped) {
+                        faultSession = s;
                         break;
                     }
                 }
             }
-            const char* etape = "startup";
-            if (EstSessionSecondaire(sFaute)) {
-                amorcages[sFaute].etat = EtatAmorcage::AArreter;
-                if (amorcages[sFaute].etape) etape = amorcages[sFaute].etape;
+            const char* step = "startup";
+            if (IsSecondarySession(faultSession)) {
+                bootstraps[faultSession].stateObj = BootstrapState::Stopping;
+                if (bootstraps[faultSession].step) step = bootstraps[faultSession].step;
             }
             char message[192]{};
             _snprintf_s(message, sizeof(message), _TRUNCATE,
                          "session=startup_exception session=%c stage=%s code=0x%08lX",
-                         EstSessionSecondaire(sFaute) ? LettreSession(sFaute) : '?',
-                         etape, GetExceptionCode());
+                         IsSecondarySession(faultSession) ? SessionLetter(faultSession) : '?',
+                         step, GetExceptionCode());
             Log(message);
         }
         return;
@@ -1524,12 +1524,12 @@ void Tick(void* compositor) {
     void* registry = ReferenceField(compositor, base, symbols::Compositor_RegistryField);
     if (!registry) Log("compositor=service_registry_missing");
 #ifdef DOFUS_SHARED_ENGINE
-    if (vueApiReady && !primaryHandle && registry
+    if (viewApiReady && !primaryHandle && registry
         && std::strcmp(api.classGetName(klass), "GameCompositor") == 0
         && ReferenceField(compositor, klass, symbols::Compositor_BusField)) {
-        primaryHandle = vueApi.keepWeak(compositor, false);
-        if (contextesComptesDemandes && CompteDuBus(ReferenceField(compositor, klass, symbols::Compositor_BusField)) != 0) {
-            apiComptesPrete = false;
+        primaryHandle = viewApi.keepWeak(compositor, false);
+        if (requestedAccountContexts && AccountFromBus(ReferenceField(compositor, klass, symbols::Compositor_BusField)) != 0) {
+            accountsApiReady = false;
             Log("accounts=primary_bus_mismatch");
         }
     }
@@ -1538,7 +1538,7 @@ void Tick(void* compositor) {
 }
 
 
-void SafeStart(HMODULE game, OptionsSecondaires* options) {
+void SafeStart(HMODULE game, SecondaryOptions* options) {
     __try {
         Start(game, options);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1558,9 +1558,9 @@ void SafeTick(void* compositor) {
 
 #ifdef DOFUS_SHARED_ENGINE
 std::uintptr_t SafeScopedCall(
-    void* argument, std::uintptr_t suivant, void* proprietaire, unsigned appel,
-    const void* original, const void* methode, void* progression) {
-    return AppelAvecSession(argument, suivant, proprietaire, static_cast<AppelSession>(appel), original, methode, progression);
+    void* argument, std::uintptr_t next, void* owner, unsigned call,
+    const void* original, const void* methodInfo, void* progress) {
+    return ScopedCallFn(argument, next, owner, static_cast<SessionCall>(call), original, methodInfo, progress);
 }
 #endif
 

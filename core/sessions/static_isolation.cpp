@@ -16,230 +16,230 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void** DonneesReferencesFabrique(void* tableau) {
-    return reinterpret_cast<void**>(static_cast<char*>(tableau) + apiMonde.enteteTableau());
+void** FactoryReferenceSlots(void* arrObj) {
+    return reinterpret_cast<void**>(static_cast<char*>(arrObj) + worldApi.arrayHeaderBytes());
 }
 
 
-void LibereEntiteEnAttente(const EntiteEnAttente& entree) {
-    for (void* handle : {entree.population, entree.entite, entree.apparences}) {
-        if (handle) vueApi.release(handle);
+void ReleasePendingEntity(const PendingEntity& entryItem) {
+    for (void* handle : {entryItem.population, entryItem.entity, entryItem.looks}) {
+        if (handle) viewApi.release(handle);
     }
 }
 
 
-void LibereEtatCarteStatique() {
-    if (etatCarteStatiqueActif != 0 && parentsTuilesSessions) ChangeEtatCarteStatique(0);
-    if (parentsTuilesSessions) {
-        vueApi.release(parentsTuilesSessions);
-        parentsTuilesSessions = nullptr;
+void ReleaseStaticMapState() {
+    if (activeStaticMapSession != 0 && sessionTileParents) SwitchStaticMapState(0);
+    if (sessionTileParents) {
+        viewApi.release(sessionTileParents);
+        sessionTileParents = nullptr;
     }
-    dragCameraSessions = {};
-    etatCarteStatiqueActif = 0;
+    sessionCameraDrag = {};
+    activeStaticMapSession = 0;
 }
 
 
-bool PrepareEtatCarteStatique(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    if (parentsTuilesSessions) return true;
-    if (!apiCartePrete || !apiCompositionVuePrete || !apiFabriqueEntitesPrete
-        || !apiCarte.champParentTuilesStatique || !apiCarte.champDragCameraStatique) return false;
-    pointeurApi.initialiseClasse(apiCarte.chargement.classe);
-    pointeurApi.initialiseClasse(apiCarte.classeCameraDragTj);
-    void* tableau = apiCompositionVue.alloueTableau(apiFabriqueEntites.classeObjet, MAX_SESSIONS);
-    parentsTuilesSessions = tableau ? vueApi.keep(tableau, false) : nullptr;
-    if (!parentsTuilesSessions) return false;
-    dragCameraSessions = {};
-    etatCarteStatiqueActif = 0;
+bool PrepareStaticMapState(int s) {
+    if (!IsSecondarySession(s)) return false;
+    if (sessionTileParents) return true;
+    if (!mapApiReady || !viewCompositionApiReady || !entityFactoryApiReady
+        || !mapApi.staticTilesParentField || !mapApi.staticCameraDragField) return false;
+    pointerApi.initClass(mapApi.loading.clsPtr);
+    pointerApi.initClass(mapApi.tjCameraDragClass);
+    void* arrObj = viewCompositionApi.allocArray(entityFactoryApi.objectClass, MAX_SESSIONS);
+    sessionTileParents = arrObj ? viewApi.keep(arrObj, false) : nullptr;
+    if (!sessionTileParents) return false;
+    sessionCameraDrag = {};
+    activeStaticMapSession = 0;
     return true;
 }
 
 
-void ChangeEtatCarteStatique(int compte) {
-    if (!parentsTuilesSessions || !EstSessionValide(compte) || compte == etatCarteStatiqueActif) return;
-    void* tableau = vueApi.target(parentsTuilesSessions);
-    void** refs = DonneesReferencesFabrique(tableau);
-    void* parentTuiles = nullptr;
-    pointeurApi.litStatique(apiCarte.champParentTuilesStatique, &parentTuiles);
-    apiCompositionVue.ecritElement(tableau, &refs[etatCarteStatiqueActif], parentTuiles);
-    apiInterface.ecritStatique(apiCarte.champParentTuilesStatique, refs[compte]);
-    pointeurApi.litStatique(apiCarte.champDragCameraStatique, &dragCameraSessions[etatCarteStatiqueActif]);
-    std::uint8_t valeurDrag = dragCameraSessions[compte];
-    apiInterface.ecritStatique(apiCarte.champDragCameraStatique, &valeurDrag);
-    etatCarteStatiqueActif = compte;
+void SwitchStaticMapState(int accountSlot) {
+    if (!sessionTileParents || !IsValidSession(accountSlot) || accountSlot == activeStaticMapSession) return;
+    void* arrObj = viewApi.target(sessionTileParents);
+    void** refs = FactoryReferenceSlots(arrObj);
+    void* tilesParent = nullptr;
+    pointerApi.readStatic(mapApi.staticTilesParentField, &tilesParent);
+    viewCompositionApi.writeArrayElement(arrObj, &refs[activeStaticMapSession], tilesParent);
+    uiApi.writeStatic(mapApi.staticTilesParentField, refs[accountSlot]);
+    pointerApi.readStatic(mapApi.staticCameraDragField, &sessionCameraDrag[activeStaticMapSession]);
+    std::uint8_t dragValue = sessionCameraDrag[accountSlot];
+    uiApi.writeStatic(mapApi.staticCameraDragField, &dragValue);
+    activeStaticMapSession = accountSlot;
 }
 
 
-void LibereConvertisseursActeurs(int s) {
+void ReleaseActorConverters(int s) {
     if (s < 0) {
-        if (convertisseursActeursActif != 0 && convertisseursActeurs[0]) ChangeConvertisseursActeurs(0);
-        for (auto& handle : convertisseursActeurs) {
-            if (handle) vueApi.release(handle);
+        if (activeActorConvertersSession != 0 && actorConverters[0]) SwitchActorConverters(0);
+        for (auto& handle : actorConverters) {
+            if (handle) viewApi.release(handle);
             handle = nullptr;
         }
         return;
     }
-    if (!EstSessionSecondaire(s)) return;
-    if (convertisseursActeursActif == s && convertisseursActeurs[0]) ChangeConvertisseursActeurs(0);
-    if (convertisseursActeurs[s]) {
-        vueApi.release(convertisseursActeurs[s]);
-        convertisseursActeurs[s] = nullptr;
+    if (!IsSecondarySession(s)) return;
+    if (activeActorConvertersSession == s && actorConverters[0]) SwitchActorConverters(0);
+    if (actorConverters[s]) {
+        viewApi.release(actorConverters[s]);
+        actorConverters[s] = nullptr;
     }
 }
 
 
-bool PrepareConvertisseursActeurs(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    if (convertisseursActeurs[s]) return true;
-    if (!apiFabriqueEntitesPrete) return false;
-    auto& apiFabrique = apiFabriqueEntites;
-    if (!convertisseursActeurs[0]) {
-        for (void* classe : {apiFabrique.classeGwn, apiFabrique.classeGwm}) {
-            pointeurApi.initialiseClasse(classe);
+bool PrepareActorConverters(int s) {
+    if (!IsSecondarySession(s)) return false;
+    if (actorConverters[s]) return true;
+    if (!entityFactoryApiReady) return false;
+    auto& factoryApi = entityFactoryApi;
+    if (!actorConverters[0]) {
+        for (void* clsPtr : {factoryApi.gwnClass, factoryApi.gwmClass}) {
+            pointerApi.initClass(clsPtr);
         }
-        void* tableauA = apiCompositionVue.alloueTableau(apiFabrique.classeObjet, apiFabrique.convertisseurs.size());
-        convertisseursActeurs[0] = tableauA ? vueApi.keep(tableauA, false) : nullptr;
-        if (!convertisseursActeurs[0]) return false;
+        void* hostArray = viewCompositionApi.allocArray(factoryApi.objectClass, factoryApi.previousConverters.size());
+        actorConverters[0] = hostArray ? viewApi.keep(hostArray, false) : nullptr;
+        if (!actorConverters[0]) return false;
     }
-    void* tableauS = apiCompositionVue.alloueTableau(apiFabrique.classeObjet, apiFabrique.convertisseurs.size());
-    convertisseursActeurs[s] = tableauS ? vueApi.keep(tableauS, false) : nullptr;
-    if (!convertisseursActeurs[s]) return false;
+    void* sessionArray = viewCompositionApi.allocArray(factoryApi.objectClass, factoryApi.previousConverters.size());
+    actorConverters[s] = sessionArray ? viewApi.keep(sessionArray, false) : nullptr;
+    if (!actorConverters[s]) return false;
 
-    void** refsS = DonneesReferencesFabrique(tableauS);
+    void** refsS = FactoryReferenceSlots(sessionArray);
     // Actor converters capture account state, so each session needs its own dictionary.
-    void* classeDict = vueApi.classFromType(apiEtatOptions.typeChamp(apiFabrique.convertisseurs[0]));
-    const void* constructeur = classeDict ? vueApi.method(classeDict, ".ctor", 0) : nullptr;
-    void* dictionnaireS = constructeur ? pointeurApi.alloueObjet(classeDict) : nullptr;
+    void* dictClass = viewApi.classFromType(optionsStateApi.getFieldType(factoryApi.previousConverters[0]));
+    const void* ctorMethod = dictClass ? viewApi.method(dictClass, ".ctor", 0) : nullptr;
+    void* secondaryDict = ctorMethod ? pointerApi.allocObject(dictClass) : nullptr;
     void* exception = nullptr;
-    if (dictionnaireS) pointeurApi.appelle(constructeur, dictionnaireS, nullptr, &exception);
-    if (!dictionnaireS || exception) {
-        LibereConvertisseursActeurs(s);
+    if (secondaryDict) pointerApi.invoke(ctorMethod, secondaryDict, nullptr, &exception);
+    if (!secondaryDict || exception) {
+        ReleaseActorConverters(s);
         return false;
     }
-    apiCompositionVue.ecritElement(tableauS, &refsS[0], dictionnaireS);
-    void* registreS = nullptr;
-    void* compS = (amorcages[s].compositeur && amorcages[s].etat != EtatAmorcage::Termine) ? amorcages[s].compositeur : nullptr;
+    viewCompositionApi.writeArrayElement(sessionArray, &refsS[0], secondaryDict);
+    void* registryS = nullptr;
+    void* compS = (bootstraps[s].compObj && bootstraps[s].stateObj != BootstrapState::Stopped) ? bootstraps[s].compObj : nullptr;
     if (!compS) {
-        if (const auto* session = sessionsPubliees[s].load(std::memory_order_acquire)) compS = session->compositeur;
+        if (const auto* session = publishedSessions[s].load(std::memory_order_acquire)) compS = session->compObj;
     }
     if (compS) {
-        api.fieldGetValue(compS, apiFabrique.champRegistreCompositeur, &registreS);
+        api.fieldGetValue(compS, factoryApi.compositorRegistryField, &registryS);
     }
-    apiCompositionVue.ecritElement(tableauS, &refsS[1], registreS);
+    viewCompositionApi.writeArrayElement(sessionArray, &refsS[1], registryS);
     return true;
 }
 
 
-void ChangeConvertisseursActeurs(int compte) {
-    if (!EstSessionValide(compte) || !convertisseursActeurs[0] || !convertisseursActeurs[compte]
-        || compte == convertisseursActeursActif) return;
-    void* tableauSortie = vueApi.target(convertisseursActeurs[convertisseursActeursActif]);
-    void** refsSortie = DonneesReferencesFabrique(tableauSortie);
-    void** refsEntree = DonneesReferencesFabrique(vueApi.target(convertisseursActeurs[compte]));
-    const auto& apiFabrique = apiFabriqueEntites;
-    for (size_t i = 0; i < apiFabrique.convertisseurs.size(); ++i) {
-        void* champ = apiFabrique.convertisseurs[i];
-        void* valeur = nullptr;
-        pointeurApi.litStatique(champ, &valeur);
-        apiCompositionVue.ecritElement(tableauSortie, &refsSortie[i], valeur);
-        apiFabrique.ecritStatique(champ, refsEntree[i]);
+void SwitchActorConverters(int accountSlot) {
+    if (!IsValidSession(accountSlot) || !actorConverters[0] || !actorConverters[accountSlot]
+        || accountSlot == activeActorConvertersSession) return;
+    void* exitArray = viewApi.target(actorConverters[activeActorConvertersSession]);
+    void** outRefs = FactoryReferenceSlots(exitArray);
+    void** inRefs = FactoryReferenceSlots(viewApi.target(actorConverters[accountSlot]));
+    const auto& factoryApi = entityFactoryApi;
+    for (size_t i = 0; i < factoryApi.previousConverters.size(); ++i) {
+        void* fieldPtr = factoryApi.previousConverters[i];
+        void* fieldVal = nullptr;
+        pointerApi.readStatic(fieldPtr, &fieldVal);
+        viewCompositionApi.writeArrayElement(exitArray, &outRefs[i], fieldVal);
+        factoryApi.writeStatic(fieldPtr, inRefs[i]);
     }
-    convertisseursActeursActif = compte;
+    activeActorConvertersSession = accountSlot;
 }
 
 
-void LibereFabriquesEntites(int s) {
+void ReleaseEntityFactories(int s) {
     if (s < 0) {
-        if (fabriqueEntitesActive != 0 && fabriquesEntites[0].references) ChangeFabriqueEntites(0);
-        LibereStatiquesGeneriques(-1);
-        LibereConvertisseursActeurs(-1);
-        for (const auto& entree : entitesEnAttente) LibereEntiteEnAttente(entree);
-        entitesEnAttente.clear();
-        for (auto& fabrique : fabriquesEntites) {
-            if (fabrique.references) vueApi.release(fabrique.references);
-            fabrique = {};
+        if (activeEntityFactorySession != 0 && entityFactories[0].references) SwitchEntityFactory(0);
+        ReleaseGenericStatics(-1);
+        ReleaseActorConverters(-1);
+        for (const auto& entryItem : pendingEntities) ReleasePendingEntity(entryItem);
+        pendingEntities.clear();
+        for (auto& previousFactory : entityFactories) {
+            if (previousFactory.references) viewApi.release(previousFactory.references);
+            previousFactory = {};
         }
-        fabriqueInitialisee = {};
+        factoryInitialized = {};
         return;
     }
-    if (!EstSessionSecondaire(s)) return;
-    if (fabriqueEntitesActive == s && fabriquesEntites[0].references) ChangeFabriqueEntites(0);
-    LibereStatiquesGeneriques(s);
-    LibereConvertisseursActeurs(s);
-    for (size_t i = 0; i < entitesEnAttente.size();) {
-        if (entitesEnAttente[i].session == s) {
-            LibereEntiteEnAttente(entitesEnAttente[i]);
-            entitesEnAttente[i] = entitesEnAttente.back();
-            entitesEnAttente.pop_back();
+    if (!IsSecondarySession(s)) return;
+    if (activeEntityFactorySession == s && entityFactories[0].references) SwitchEntityFactory(0);
+    ReleaseGenericStatics(s);
+    ReleaseActorConverters(s);
+    for (size_t i = 0; i < pendingEntities.size();) {
+        if (pendingEntities[i].session == s) {
+            ReleasePendingEntity(pendingEntities[i]);
+            pendingEntities[i] = pendingEntities.back();
+            pendingEntities.pop_back();
         } else {
             ++i;
         }
     }
-    if (fabriquesEntites[s].references) vueApi.release(fabriquesEntites[s].references);
-    fabriquesEntites[s] = {};
-    fabriqueInitialisee[s] = false;
+    if (entityFactories[s].references) viewApi.release(entityFactories[s].references);
+    entityFactories[s] = {};
+    factoryInitialized[s] = false;
 }
 
 
-bool PrepareFabriqueEntites(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    if (fabriquesEntites[s].references) return true;
-    auto& apiFabrique = apiFabriqueEntites;
-    if (!fabriquesEntites[0].references) {
-        for (void* classe : {apiFabrique.classeEntites, apiFabrique.classeSolvers, apiFabrique.classeOptions,
-                             apiFabrique.classeWs, apiFabrique.classeYh, apiFabrique.classeTn,
-                             apiFabrique.classeApparences}) {
-            if (classe) pointeurApi.initialiseClasse(classe);
+bool PrepareEntityFactory(int s) {
+    if (!IsSecondarySession(s)) return false;
+    if (entityFactories[s].references) return true;
+    auto& factoryApi = entityFactoryApi;
+    if (!entityFactories[0].references) {
+        for (void* clsPtr : {factoryApi.entitiesClass, factoryApi.solversClass, factoryApi.optionsClass,
+                             factoryApi.wsClass, factoryApi.yhClass, factoryApi.tnClass,
+                             factoryApi.looksClass}) {
+            if (clsPtr) pointerApi.initClass(clsPtr);
         }
-        void* tableauA = apiCompositionVue.alloueTableau(apiFabrique.classeObjet, apiFabrique.references.size());
-        fabriquesEntites[0].references = tableauA ? vueApi.keep(tableauA, false) : nullptr;
-        if (!fabriquesEntites[0].references) return false;
+        void* hostArray = viewCompositionApi.allocArray(factoryApi.objectClass, factoryApi.references.size());
+        entityFactories[0].references = hostArray ? viewApi.keep(hostArray, false) : nullptr;
+        if (!entityFactories[0].references) return false;
     }
-    void* tableauS = apiCompositionVue.alloueTableau(apiFabrique.classeObjet, apiFabrique.references.size());
-    fabriquesEntites[s].references = tableauS ? vueApi.keep(tableauS, false) : nullptr;
-    if (!fabriquesEntites[s].references) return false;
+    void* sessionArray = viewCompositionApi.allocArray(factoryApi.objectClass, factoryApi.references.size());
+    entityFactories[s].references = sessionArray ? viewApi.keep(sessionArray, false) : nullptr;
+    if (!entityFactories[s].references) return false;
 
-    void** referencesS = DonneesReferencesFabrique(tableauS);
+    void** sessionRefs = FactoryReferenceSlots(sessionArray);
     // The reusable entity queue and solver registry hold mutable session state.
     for (size_t index : {5u, 9u}) {
-        void* classe = vueApi.classFromType(apiEtatOptions.typeChamp(apiFabrique.references[index]));
-        const void* constructeur = classe ? vueApi.method(classe, ".ctor", 0) : nullptr;
-        void* objet = constructeur ? pointeurApi.alloueObjet(classe) : nullptr;
+        void* clsPtr = viewApi.classFromType(optionsStateApi.getFieldType(factoryApi.references[index]));
+        const void* ctorMethod = clsPtr ? viewApi.method(clsPtr, ".ctor", 0) : nullptr;
+        void* objPtr = ctorMethod ? pointerApi.allocObject(clsPtr) : nullptr;
         void* exception = nullptr;
-        if (objet) pointeurApi.appelle(constructeur, objet, nullptr, &exception);
-        if (!objet || exception) {
-            LibereFabriquesEntites(s);
+        if (objPtr) pointerApi.invoke(ctorMethod, objPtr, nullptr, &exception);
+        if (!objPtr || exception) {
+            ReleaseEntityFactories(s);
             return false;
         }
-        apiCompositionVue.ecritElement(tableauS, &referencesS[index], objet);
+        viewCompositionApi.writeArrayElement(sessionArray, &sessionRefs[index], objPtr);
     }
-    fabriquesEntites[s].bornes = {INT32_MAX, INT32_MIN};
+    entityFactories[s].tileBounds = {INT32_MAX, INT32_MIN};
     return true;
 }
 
 
-void ChangeFabriqueEntites(int compte) {
-    if (!EstSessionValide(compte) || !fabriquesEntites[0].references || !fabriquesEntites[compte].references
-        || compte == fabriqueEntitesActive) return;
-    auto& sortie = fabriquesEntites[fabriqueEntitesActive];
-    const auto& entree = fabriquesEntites[compte];
-    void* tableauSortie = vueApi.target(sortie.references);
-    void** referencesSortie = DonneesReferencesFabrique(tableauSortie);
-    void** referencesEntree = DonneesReferencesFabrique(vueApi.target(entree.references));
-    const auto& apiFabrique = apiFabriqueEntites;
-    for (size_t i = 0; i < apiFabrique.references.size(); ++i) {
-        void* champ = apiFabrique.references[i];
-        void* valeur = nullptr;
-        pointeurApi.litStatique(champ, &valeur);
-        apiCompositionVue.ecritElement(tableauSortie, &referencesSortie[i], valeur);
-        apiFabrique.ecritStatique(champ, referencesEntree[i]);
+void SwitchEntityFactory(int accountSlot) {
+    if (!IsValidSession(accountSlot) || !entityFactories[0].references || !entityFactories[accountSlot].references
+        || accountSlot == activeEntityFactorySession) return;
+    auto& output = entityFactories[activeEntityFactorySession];
+    const auto& entryItem = entityFactories[accountSlot];
+    void* exitArray = viewApi.target(output.references);
+    void** exitRefs = FactoryReferenceSlots(exitArray);
+    void** enterRefs = FactoryReferenceSlots(viewApi.target(entryItem.references));
+    const auto& factoryApi = entityFactoryApi;
+    for (size_t i = 0; i < factoryApi.references.size(); ++i) {
+        void* fieldPtr = factoryApi.references[i];
+        void* fieldVal = nullptr;
+        pointerApi.readStatic(fieldPtr, &fieldVal);
+        viewCompositionApi.writeArrayElement(exitArray, &exitRefs[i], fieldVal);
+        factoryApi.writeStatic(fieldPtr, enterRefs[i]);
     }
-    for (size_t i = 0; i < apiFabrique.bornes.size(); ++i) {
-        pointeurApi.litStatique(apiFabrique.bornes[i], &sortie.bornes[i]);
-        auto valeur = entree.bornes[i];
-        apiFabrique.ecritStatique(apiFabrique.bornes[i], &valeur);
+    for (size_t i = 0; i < factoryApi.tileBounds.size(); ++i) {
+        pointerApi.readStatic(factoryApi.tileBounds[i], &output.tileBounds[i]);
+        auto fieldVal = entryItem.tileBounds[i];
+        factoryApi.writeStatic(factoryApi.tileBounds[i], &fieldVal);
     }
-    fabriqueEntitesActive = compte;
+    activeEntityFactorySession = accountSlot;
 }
 
 
@@ -248,19 +248,19 @@ namespace {
 // symbols::StaticIsolationClasses comes from the versioned symbol catalog.
 // InputCustomEvent, Slot and ShopUi intentionally remain shared.
 
-bool EstCollectionConstructible(void* classeType) {
-    if (!classeType || !vueApi.method(classeType, ".ctor", 0)) return false;
-    const char* nom = api.classGetName(classeType);
-    if (!nom) return false;
-    return std::strstr(nom, "Dictionary") != nullptr
-        || std::strstr(nom, "List`") != nullptr
-        || std::strstr(nom, "HashSet") != nullptr
-        || std::strstr(nom, "Queue`") != nullptr
-        || std::strcmp(nom, "va`1") == 0;
+bool IsConstructibleCollection(void* typeClass) {
+    if (!typeClass || !viewApi.method(typeClass, ".ctor", 0)) return false;
+    const char* nameStr = api.classGetName(typeClass);
+    if (!nameStr) return false;
+    return std::strstr(nameStr, "Dictionary") != nullptr
+        || std::strstr(nameStr, "List`") != nullptr
+        || std::strstr(nameStr, "HashSet") != nullptr
+        || std::strstr(nameStr, "Queue`") != nullptr
+        || std::strcmp(nameStr, "va`1") == 0;
 }
 
 bool SeedActionBarLines(void* listClass, void* lines) {
-    const void* add = vueApi.method(listClass, "Add", 1);
+    const void* add = viewApi.method(listClass, "Add", 1);
     if (!add) return false;
 
     // UIActionBar..cctor seeds rows 1 through 12 in 3.7.14.18. Other sessions' pools
@@ -269,145 +269,145 @@ bool SeedActionBarLines(void* listClass, void* lines) {
     for (std::int32_t row = 1; row <= rowCount; ++row) {
         void* args[]{&row};
         void* exception = nullptr;
-        pointeurApi.appelle(add, lines, args, &exception);
+        pointerApi.invoke(add, lines, args, &exception);
         if (exception) return false;
     }
     return true;
 }
 
-void ResoutCompteursCollection(void* classeType, void*& champCount, void*& champFreeCount) {
-    champCount = nullptr;
-    champFreeCount = nullptr;
-    if (!classeType) return;
-    if (void* cnt = api.classGetFieldFromName(classeType, "_count")) {
-        champCount = cnt;
-        champFreeCount = api.classGetFieldFromName(classeType, "_freeCount");
+void ResolveCollectionCounters(void* typeClass, void*& countField, void*& freeCountField) {
+    countField = nullptr;
+    freeCountField = nullptr;
+    if (!typeClass) return;
+    if (void* cnt = api.classGetFieldFromName(typeClass, "_count")) {
+        countField = cnt;
+        freeCountField = api.classGetFieldFromName(typeClass, "_freeCount");
         return;
     }
-    if (void* sz = api.classGetFieldFromName(classeType, "_size")) {
-        champCount = sz;
+    if (void* sz = api.classGetFieldFromName(typeClass, "_size")) {
+        countField = sz;
     }
 }
 
-std::array<char, 48> FormateLabelChamp(const char* classeNom, const char* champNom) {
+std::array<char, 48> FormatFieldLabel(const char* className, const char* layerNameField) {
     std::array<char, 48> label{};
     _snprintf_s(label.data(), label.size(), _TRUNCATE, "%s.%s",
-        classeNom ? classeNom : "?", champNom ? champNom : "?");
+        className ? className : "?", layerNameField ? layerNameField : "?");
     return label;
 }
 
-UnusedAssetRetentionTracker suiviSpritesPvInutilises;
-std::uint64_t prochainBalayageSpritesPvMs = 0;
+UnusedAssetRetentionTracker unusedPvSpritesTracker;
+std::uint64_t nextPvSpriteSweepMs = 0;
 
-bool LitChaineIl2Cpp(void* chaine, std::wstring& out) {
+bool ReadIl2CppString(void* str, std::wstring& out) {
     out.clear();
-    if (!chaine || !apiMondePrete || !il2cppStringChars) return false;
-    const int len = apiMonde.longueurChaine(chaine);
+    if (!str || !worldApiReady || !il2cppStringChars) return false;
+    const int len = worldApi.getStringLength(str);
     if (len <= 0 || len > 1024) return false;
-    const wchar_t* chars = il2cppStringChars(chaine);
+    const wchar_t* chars = il2cppStringChars(str);
     if (!chars) return false;
     out.assign(chars, static_cast<std::size_t>(len));
     return true;
 }
 
-bool EstSousClasseDe(void* classe, void* cible) {
-    for (void* cur = classe; cur; cur = api.classGetParent(cur)) {
-        if (cur == cible) return true;
+bool IsSubclassOf(void* clsPtr, void* destTarget) {
+    for (void* cur = clsPtr; cur; cur = api.classGetParent(cur)) {
+        if (cur == destTarget) return true;
     }
     return false;
 }
 
-void CollecteSpritesVisualElement(void* ve, const InspecteurSpritesUi& insp, std::vector<void*>& outSprites) {
+void CollectVisualElementSprites(void* ve, const UiSpriteInspector& insp, std::vector<void*>& outSprites) {
     if (!ve) return;
     const auto* baseVe = static_cast<const char*>(ve);
-    if (insp.styleDirectPret) {
+    if (insp.directStyleReady) {
         void* refVisualData = nullptr;
-        std::memcpy(&refVisualData, baseVe + insp.offsetVeVisualDataRef, sizeof(refVisualData));
+        std::memcpy(&refVisualData, baseVe + insp.veVisualDataRefOffset, sizeof(refVisualData));
         if (refVisualData) {
             void* sprite = nullptr;
-            std::memcpy(&sprite, static_cast<const char*>(refVisualData) + insp.offsetRefVisualDataSprite, sizeof(sprite));
+            std::memcpy(&sprite, static_cast<const char*>(refVisualData) + insp.refVisualDataSpriteOffset, sizeof(sprite));
             if (sprite) outSprites.push_back(sprite);
         }
     }
-    if (insp.inlineStylePret) {
+    if (insp.inlineStyleReady) {
         void* inlineStyle = nullptr;
-        api.fieldGetValue(ve, insp.champVeInlineStyle, &inlineStyle);
+        api.fieldGetValue(ve, insp.veInlineStyleField, &inlineStyle);
         if (inlineStyle) {
             void* list = nullptr;
-            api.fieldGetValue(inlineStyle, insp.champInlineValuesManaged, &list);
+            api.fieldGetValue(inlineStyle, insp.inlineValuesManagedField, &list);
             if (list) {
                 void* items = nullptr;
                 int size = 0;
-                api.fieldGetValue(list, insp.champListeSvmItems, &items);
-                api.fieldGetValue(list, insp.champListeSvmSize, &size);
+                api.fieldGetValue(list, insp.svmItemsField, &items);
+                api.fieldGetValue(list, insp.svmSizeField, &size);
                 if (items && size > 0) {
-                    const auto cap = apiMonde.tailleTableau(items);
+                    const auto cap = worldApi.arrayLength(items);
                     const auto n = static_cast<std::uint32_t>(size) <= cap ? static_cast<std::uint32_t>(size) : cap;
-                    const char* arrBase = static_cast<const char*>(items) + apiMonde.enteteTableau();
-                    const auto stride = static_cast<std::size_t>(insp.strideSvm);
+                    const char* arrBase = static_cast<const char*>(items) + worldApi.arrayHeaderBytes();
+                    const auto stride = static_cast<std::size_t>(insp.svmStride);
                     for (std::uint32_t i = 0; i < n; ++i) {
                         void* val = nullptr;
-                        std::memcpy(&val, arrBase + static_cast<std::size_t>(i) * stride + insp.offsetSvmValue, sizeof(val));
+                        std::memcpy(&val, arrBase + static_cast<std::size_t>(i) * stride + insp.svmValueOffset, sizeof(val));
                         if (val) outSprites.push_back(val);
                     }
                 }
             }
         }
     }
-    if (insp.classeImageUi && insp.champImageUiSprite) {
-        if (EstSousClasseDe(api.objectGetClass(ve), insp.classeImageUi)) {
+    if (insp.uiImageClass && insp.uiImageSpriteField) {
+        if (IsSubclassOf(api.objectGetClass(ve), insp.uiImageClass)) {
             void* img = nullptr;
-            api.fieldGetValue(ve, insp.champImageUiSprite, &img);
+            api.fieldGetValue(ve, insp.uiImageSpriteField, &img);
             if (img) outSprites.push_back(img);
         }
     }
 }
 
-bool CollecteSpritesArbreUi(void* racine, const InspecteurSpritesUi& insp,
-                            std::vector<void*>& outSprites, std::size_t& visites, std::size_t maxNoeuds) {
-    if (!racine) return true;
-    std::vector<void*> pile;
-    pile.reserve(256);
-    pile.push_back(racine);
-    while (!pile.empty()) {
-        void* ve = pile.back();
-        pile.pop_back();
+bool CollectUiTreeSprites(void* rootNode, const UiSpriteInspector& insp,
+                            std::vector<void*>& outSprites, std::size_t& visitedCount, std::size_t maxNodes) {
+    if (!rootNode) return true;
+    std::vector<void*> stackVec;
+    stackVec.reserve(256);
+    stackVec.push_back(rootNode);
+    while (!stackVec.empty()) {
+        void* ve = stackVec.back();
+        stackVec.pop_back();
         if (!ve) continue;
-        if (++visites > maxNoeuds) return false;
-        CollecteSpritesVisualElement(ve, insp, outSprites);
-        void* enfants = nullptr;
-        api.fieldGetValue(ve, insp.champVeChildren, &enfants);
-        if (!enfants) continue;
+        if (++visitedCount > maxNodes) return false;
+        CollectVisualElementSprites(ve, insp, outSprites);
+        void* childrenList = nullptr;
+        api.fieldGetValue(ve, insp.veChildrenField, &childrenList);
+        if (!childrenList) continue;
         void* items = nullptr;
         int size = 0;
-        api.fieldGetValue(enfants, insp.champListeChildrenItems, &items);
-        api.fieldGetValue(enfants, insp.champListeChildrenSize, &size);
+        api.fieldGetValue(childrenList, insp.childrenItemsField, &items);
+        api.fieldGetValue(childrenList, insp.childrenSizeField, &size);
         if (!items || size <= 0) continue;
-        const auto cap = apiMonde.tailleTableau(items);
+        const auto cap = worldApi.arrayLength(items);
         const auto n = static_cast<std::uint32_t>(size) <= cap ? static_cast<std::uint32_t>(size) : cap;
-        auto** elems = reinterpret_cast<void**>(static_cast<char*>(items) + apiMonde.enteteTableau());
+        auto** elems = reinterpret_cast<void**>(static_cast<char*>(items) + worldApi.arrayHeaderBytes());
         for (std::uint32_t i = 0; i < n; ++i) {
-            if (elems[i]) pile.push_back(elems[i]);
+            if (elems[i]) stackVec.push_back(elems[i]);
         }
     }
     return true;
 }
 
-void CollecteSpritesScene(SceneUnity scene, const InspecteurSpritesUi& insp, std::vector<void*>& outSprites) {
-    if (!insp.typeSpriteRenderer || !insp.spriteRendererSprite || !SceneDisponible(scene)) return;
-    void** racines = nullptr;
-    std::uint32_t nbRacines = 0;
-    if (!LitRacinesScene(scene, racines, nbRacines)) return;
-    for (std::uint32_t i = 0; i < nbRacines; ++i) {
-        void* racine = racines[i];
-        if (!vueApi.isAlive(racine, nullptr)) continue;
-        void* liste = apiMonde.objetsRendus(racine, insp.typeSpriteRenderer, true, nullptr);
-        if (!liste) continue;
-        const auto nb = apiMonde.tailleTableau(liste);
-        auto** srs = reinterpret_cast<void**>(static_cast<char*>(liste) + apiMonde.enteteTableau());
+void CollectSceneSprites(UnityScene scene, const UiSpriteInspector& insp, std::vector<void*>& outSprites) {
+    if (!insp.spriteRendererType || !insp.spriteRendererSprite || !IsSceneAvailable(scene)) return;
+    void** rootsList = nullptr;
+    std::uint32_t rootCount = 0;
+    if (!ReadSceneRoots(scene, rootsList, rootCount)) return;
+    for (std::uint32_t i = 0; i < rootCount; ++i) {
+        void* rootNode = rootsList[i];
+        if (!viewApi.isAlive(rootNode, nullptr)) continue;
+        void* listPtr = worldApi.getRenderersInChildren(rootNode, insp.spriteRendererType, true, nullptr);
+        if (!listPtr) continue;
+        const auto nb = worldApi.arrayLength(listPtr);
+        auto** srs = reinterpret_cast<void**>(static_cast<char*>(listPtr) + worldApi.arrayHeaderBytes());
         for (std::uint32_t j = 0; j < nb; ++j) {
             void* sr = srs[j];
-            if (!vueApi.isAlive(sr, nullptr)) continue;
+            if (!viewApi.isAlive(sr, nullptr)) continue;
             if (void* sp = insp.spriteRendererSprite(sr, nullptr)) {
                 outSprites.push_back(sp);
             }
@@ -415,45 +415,45 @@ void CollecteSpritesScene(SceneUnity scene, const InspecteurSpritesUi& insp, std
     }
 }
 
-bool LibereHandleAddressables(void* ressource) {
-    if (!ressource || !apiCartePrete || !apiMondePrete || !pointeurApiPret
-        || !apiCarte.champAddrInstance || !apiCarte.champAddrRes2Handle
-        || !apiCarte.champAddrRes2HandleEntries || !apiCarte.champAddrRes2HandleCount
-        || !apiCarte.methodeAddrReleaseHandle
-        || apiCarte.tailleEntreeRes2Handle <= 0
-        || apiCarte.tailleValueRes2Handle <= 0
-        || apiCarte.tailleValueRes2Handle > 64) {
+bool ReleaseAddressablesHandle(void* resourceObj) {
+    if (!resourceObj || !mapApiReady || !worldApiReady || !pointerApiReady
+        || !mapApi.addrInstanceField || !mapApi.addrRes2HandleField
+        || !mapApi.addrRes2HandleEntriesField || !mapApi.addrRes2HandleCountField
+        || !mapApi.addrReleaseHandleMethod
+        || mapApi.res2HandleEntryStride <= 0
+        || mapApi.res2HandleValueSize <= 0
+        || mapApi.res2HandleValueSize > 64) {
         return false;
     }
     void* addrImpl = nullptr;
-    pointeurApi.litStatique(apiCarte.champAddrInstance, &addrImpl);
+    pointerApi.readStatic(mapApi.addrInstanceField, &addrImpl);
     if (!addrImpl) return false;
     void* dict = nullptr;
-    api.fieldGetValue(addrImpl, apiCarte.champAddrRes2Handle, &dict);
+    api.fieldGetValue(addrImpl, mapApi.addrRes2HandleField, &dict);
     if (!dict) return false;
     void* entries = nullptr;
     int count = 0;
-    api.fieldGetValue(dict, apiCarte.champAddrRes2HandleEntries, &entries);
-    api.fieldGetValue(dict, apiCarte.champAddrRes2HandleCount, &count);
+    api.fieldGetValue(dict, mapApi.addrRes2HandleEntriesField, &entries);
+    api.fieldGetValue(dict, mapApi.addrRes2HandleCountField, &count);
     if (!entries || count <= 0) return false;
-    const auto cap = apiMonde.tailleTableau(entries);
+    const auto cap = worldApi.arrayLength(entries);
     const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-    const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-    const auto stride = static_cast<std::size_t>(apiCarte.tailleEntreeRes2Handle);
+    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+    const auto stride = static_cast<std::size_t>(mapApi.res2HandleEntryStride);
     for (std::uint32_t i = 0; i < n; ++i) {
         const char* elem = base + static_cast<std::size_t>(i) * stride;
         std::int32_t hashCode = -1;
-        std::memcpy(&hashCode, elem + apiCarte.offsetHashRes2Handle, sizeof(hashCode));
+        std::memcpy(&hashCode, elem + mapApi.res2HandleHashOffset, sizeof(hashCode));
         if (hashCode < 0) continue;
         void* key = nullptr;
-        std::memcpy(&key, elem + apiCarte.offsetKeyRes2Handle, sizeof(key));
-        if (key != ressource) continue;
+        std::memcpy(&key, elem + mapApi.res2HandleKeyOffset, sizeof(key));
+        if (key != resourceObj) continue;
         alignas(8) std::uint8_t handleBuf[64]{};
-        std::memcpy(handleBuf, elem + apiCarte.offsetValueRes2Handle,
-                    static_cast<std::size_t>(apiCarte.tailleValueRes2Handle));
+        std::memcpy(handleBuf, elem + mapApi.res2HandleValueOffset,
+                    static_cast<std::size_t>(mapApi.res2HandleValueSize));
         void* args[1] = {handleBuf};
         void* exception = nullptr;
-        pointeurApi.appelle(apiCarte.methodeAddrReleaseHandle, addrImpl, args, &exception);
+        pointerApi.invoke(mapApi.addrReleaseHandleMethod, addrImpl, args, &exception);
         return exception == nullptr;
     }
     return false;
@@ -466,120 +466,120 @@ void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList,
     constexpr int kFieldStatic = 0x0010;
     constexpr int kFieldLiteral = 0x0040;
     void* cursor = nullptr;
-    while (void* field = apiEtatOptions.champSuivant(clsTradeHub, &cursor)) {
-        const int flags = apiEtatOptions.drapeauxChamp(field);
+    while (void* field = optionsStateApi.nextField(clsTradeHub, &cursor)) {
+        const int flags = optionsStateApi.fieldFlags(field);
         if (!(flags & kFieldStatic) || (flags & kFieldLiteral)) continue;
-        const void* fieldType = apiEtatOptions.typeChamp(field);
-        void* clsField = fieldType ? vueApi.classFromType(fieldType) : nullptr;
-        if (!clsField || !EstCollectionConstructible(clsField)) continue;
+        const void* fieldType = optionsStateApi.getFieldType(field);
+        void* clsField = fieldType ? viewApi.classFromType(fieldType) : nullptr;
+        if (!clsField || !IsConstructibleCollection(clsField)) continue;
         void* itemsField = api.classGetFieldFromName(clsField, "_items");
-        void* clsArr = itemsField ? vueApi.classFromType(apiEtatOptions.typeChamp(itemsField)) : nullptr;
+        void* clsArr = itemsField ? viewApi.classFromType(optionsStateApi.getFieldType(itemsField)) : nullptr;
         void* clsElem = clsArr ? getElementClass(clsArr) : nullptr;
         if (clsElem == clsAuctionItemsList) return field;
     }
     return nullptr;
 }
 
-bool LieApiStatiquesGeneriques(HMODULE jeu) {
-    auto& etat = apiStatiquesGeneriques;
-    etat.classes.clear();
-    etat.refs.clear();
-    etat.vals.clear();
-    etat.globauxObserves.clear();
-    etat.dictsVisualElementPv.clear();
-    etat.cacheSpritesPv = {};
-    etat.dictsSpritesEnCoursPv.clear();
-    etat.inspecteurSprites = {};
-    if (!Resolve(jeu, "il2cpp_class_is_valuetype", etat.estTypeValeur)
-        || !Resolve(jeu, "il2cpp_class_value_size", etat.tailleValeur)) {
+bool BindGenericStaticsApi(HMODULE gameModule) {
+    auto& stateObj = genericStaticsApi;
+    stateObj.classes.clear();
+    stateObj.refs.clear();
+    stateObj.vals.clear();
+    stateObj.observedGlobals.clear();
+    stateObj.pvVisualElementDicts.clear();
+    stateObj.pvSpriteCache = {};
+    stateObj.pvInFlightSpriteDicts.clear();
+    stateObj.spriteInspector = {};
+    if (!Resolve(gameModule, "il2cpp_class_is_valuetype", stateObj.isValueType)
+        || !Resolve(gameModule, "il2cpp_class_value_size", stateObj.valueSize)) {
         return false;
     }
-    const char* (*nomChamp)(void*) = nullptr;
-    Resolve(jeu, "il2cpp_field_get_name", nomChamp);
-    constexpr int CHAMP_STATIQUE = 0x0010;
-    constexpr int CHAMP_INITONLY = 0x0020;
-    constexpr int CHAMP_CONST = 0x0040;
+    const char* (*getFieldName)(void*) = nullptr;
+    Resolve(gameModule, "il2cpp_field_get_name", getFieldName);
+    constexpr int kFieldStaticFlag = 0x0010;
+    constexpr int kFieldInitOnly = 0x0020;
+    constexpr int kFieldConst = 0x0040;
     void* actionBarClass = FindClass("Core.UILogic.GameUICore", "UIActionBar");
     void* actionBarLinePool = actionBarClass ? api.classGetFieldFromName(actionBarClass, "s_availableLines") : nullptr;
 
     for (const auto& desc : symbols::StaticIsolationClasses) {
-        void* classe = FindClass(desc.space, desc.name);
-        if (!classe) continue;
-        etat.classes.push_back(classe);
-        void* curseur = nullptr;
-        while (void* champ = apiEtatOptions.champSuivant(classe, &curseur)) {
-            const int drapeaux = apiEtatOptions.drapeauxChamp(champ);
-            if (!(drapeaux & CHAMP_STATIQUE) || (drapeaux & CHAMP_CONST)) continue;
-            const bool lectureSeule = (drapeaux & CHAMP_INITONLY) != 0;
-            const void* typeChamp = apiEtatOptions.typeChamp(champ);
-            void* classeType = typeChamp ? vueApi.classFromType(typeChamp) : nullptr;
-            if (!classeType) continue;
-            if (etat.estTypeValeur(classeType)) {
-                if (lectureSeule) continue;
-                std::uint32_t alignement = 0;
-                const std::int32_t taille = etat.tailleValeur(classeType, &alignement);
-                if (taille == 1 || taille == 2 || taille == 4 || taille == 8) {
-                    etat.vals.push_back({champ, static_cast<std::uint8_t>(taille), {}, {}});
+        void* clsPtr = FindClass(desc.space, desc.name);
+        if (!clsPtr) continue;
+        stateObj.classes.push_back(clsPtr);
+        void* iterCursor = nullptr;
+        while (void* fieldPtr = optionsStateApi.nextField(clsPtr, &iterCursor)) {
+            const int fieldFlagsVal = optionsStateApi.fieldFlags(fieldPtr);
+            if (!(fieldFlagsVal & kFieldStaticFlag) || (fieldFlagsVal & kFieldConst)) continue;
+            const bool isReadOnly = (fieldFlagsVal & kFieldInitOnly) != 0;
+            const void* getFieldType = optionsStateApi.getFieldType(fieldPtr);
+            void* typeClass = getFieldType ? viewApi.classFromType(getFieldType) : nullptr;
+            if (!typeClass) continue;
+            if (stateObj.isValueType(typeClass)) {
+                if (isReadOnly) continue;
+                std::uint32_t alignBytes = 0;
+                const std::int32_t byteSize = stateObj.valueSize(typeClass, &alignBytes);
+                if (byteSize == 1 || byteSize == 2 || byteSize == 4 || byteSize == 8) {
+                    stateObj.vals.push_back({fieldPtr, static_cast<std::uint8_t>(byteSize), {}, {}});
                 }
             } else {
-                if (lectureSeule && (desc.mode != symbols::StaticIsolationMode::MutableAndReadonlyCollections
-                    || !EstCollectionConstructible(classeType))) continue;
-                ChampRefStatique entree{champ, classeType, lectureSeule, champ == actionBarLinePool};
-                ResoutCompteursCollection(classeType, entree.champCount, entree.champFreeCount);
-                if (entree.champCount) {
-                    entree.label = FormateLabelChamp(desc.name, nomChamp ? nomChamp(champ) : nullptr);
+                if (isReadOnly && (desc.mode != symbols::StaticIsolationMode::MutableAndReadonlyCollections
+                    || !IsConstructibleCollection(typeClass))) continue;
+                StaticRefField entryItem{fieldPtr, typeClass, isReadOnly, fieldPtr == actionBarLinePool};
+                ResolveCollectionCounters(typeClass, entryItem.countField, entryItem.freeCountField);
+                if (entryItem.countField) {
+                    entryItem.label = FormatFieldLabel(desc.name, getFieldName ? getFieldName(fieldPtr) : nullptr);
                 }
-                etat.refs.push_back(entree);
+                stateObj.refs.push_back(entryItem);
             }
         }
     }
 
     // Isolate the active VisualElement while keeping the per-element dictionaries
     // shared for heap diagnostics and selective cleanup.
-    void* (*elementClasse)(void*) = nullptr;
-    std::int32_t (*tailleElemTableau)(const void*) = nullptr;
-    size_t (*offsetChamp)(void*) = nullptr;
-    const bool hasElementClass = Resolve(jeu, "il2cpp_class_get_element_class", elementClasse);
+    void* (*getElemClass)(void*) = nullptr;
+    std::int32_t (*arrayElemSize)(const void*) = nullptr;
+    size_t (*fieldOffset)(void*) = nullptr;
+    const bool hasElementClass = Resolve(gameModule, "il2cpp_class_get_element_class", getElemClass);
     const bool infosDictOk = hasElementClass
-        && Resolve(jeu, "il2cpp_class_array_element_size", tailleElemTableau)
-        && Resolve(jeu, "il2cpp_field_get_offset", offsetChamp);
-    void* classeVisualElement = FindClass("UnityEngine.UIElements", "VisualElement");
-    void* classeSprite = FindClass("UnityEngine", "Sprite");
+        && Resolve(gameModule, "il2cpp_class_array_element_size", arrayElemSize)
+        && Resolve(gameModule, "il2cpp_field_get_offset", fieldOffset);
+    void* visualElementClass = FindClass("UnityEngine.UIElements", "VisualElement");
+    void* spriteClass = FindClass("UnityEngine", "Sprite");
 
-    auto scanneClasseStatiqueObservee = [&](void* cls, const char* clsLabel, bool inclureDictsVe) {
+    auto scanObservedStaticClass = [&](void* cls, const char* clsLabel, bool includeVeDicts) {
         if (!cls) return;
-        void* curseur = nullptr;
-        while (void* champ = apiEtatOptions.champSuivant(cls, &curseur)) {
-            const int drapeaux = apiEtatOptions.drapeauxChamp(champ);
-            if (!(drapeaux & CHAMP_STATIQUE) || (drapeaux & CHAMP_CONST)) continue;
-            const void* typeField = apiEtatOptions.typeChamp(champ);
-            void* clsField = typeField ? vueApi.classFromType(typeField) : nullptr;
+        void* iterCursor = nullptr;
+        while (void* fieldPtr = optionsStateApi.nextField(cls, &iterCursor)) {
+            const int fieldFlagsVal = optionsStateApi.fieldFlags(fieldPtr);
+            if (!(fieldFlagsVal & kFieldStaticFlag) || (fieldFlagsVal & kFieldConst)) continue;
+            const void* typeField = optionsStateApi.getFieldType(fieldPtr);
+            void* clsField = typeField ? viewApi.classFromType(typeField) : nullptr;
             void* cnt = nullptr;
             void* freeCnt = nullptr;
-            ResoutCompteursCollection(clsField, cnt, freeCnt);
+            ResolveCollectionCounters(clsField, cnt, freeCnt);
             if (cnt) {
-                etat.globauxObserves.push_back({
-                    champ, cnt, freeCnt,
-                    FormateLabelChamp(clsLabel, nomChamp ? nomChamp(champ) : nullptr)
+                stateObj.observedGlobals.push_back({
+                    fieldPtr, cnt, freeCnt,
+                    FormatFieldLabel(clsLabel, getFieldName ? getFieldName(fieldPtr) : nullptr)
                 });
             }
-            if (inclureDictsVe && infosDictOk && clsField && classeVisualElement) {
+            if (includeVeDicts && infosDictOk && clsField && visualElementClass) {
                 void* chEntries = api.classGetFieldFromName(clsField, "_entries");
                 void* chCount = api.classGetFieldFromName(clsField, "_count");
-                const void* methodeRemove = vueApi.method(clsField, "Remove", 1);
-                void* clsTab = chEntries ? vueApi.classFromType(apiEtatOptions.typeChamp(chEntries)) : nullptr;
-                void* clsEnt = clsTab ? elementClasse(clsTab) : nullptr;
+                const void* removeMethod = viewApi.method(clsField, "Remove", 1);
+                void* clsTab = chEntries ? viewApi.classFromType(optionsStateApi.getFieldType(chEntries)) : nullptr;
+                void* clsEnt = clsTab ? getElemClass(clsTab) : nullptr;
                 void* chHash = clsEnt ? api.classGetFieldFromName(clsEnt, "hashCode") : nullptr;
                 void* chKey = clsEnt ? api.classGetFieldFromName(clsEnt, "key") : nullptr;
-                void* clsKey = chKey ? vueApi.classFromType(apiEtatOptions.typeChamp(chKey)) : nullptr;
-                if (chEntries && chCount && methodeRemove && clsEnt && chHash && chKey
-                    && clsKey == classeVisualElement) {
-                    const size_t offH = offsetChamp(chHash);
-                    const size_t offK = offsetChamp(chKey);
-                    const std::int32_t stride = tailleElemTableau(clsEnt);
+                void* clsKey = chKey ? viewApi.classFromType(optionsStateApi.getFieldType(chKey)) : nullptr;
+                if (chEntries && chCount && removeMethod && clsEnt && chHash && chKey
+                    && clsKey == visualElementClass) {
+                    const size_t offH = fieldOffset(chHash);
+                    const size_t offK = fieldOffset(chKey);
+                    const std::int32_t stride = arrayElemSize(clsEnt);
                     if (offH >= 16 && offK >= 16 && stride > 0) {
-                        etat.dictsVisualElementPv.push_back({
-                            champ, chEntries, chCount, stride, offH - 16, offK - 16, methodeRemove
+                        stateObj.pvVisualElementDicts.push_back({
+                            fieldPtr, chEntries, chCount, stride, offH - 16, offK - 16, removeMethod
                         });
                     }
                 }
@@ -595,14 +595,14 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
         void* field = base ? api.classGetFieldFromName(base, "s_playedCharacterService") : nullptr;
         bool valid = false;
         if (field) {
-            const int flags = apiEtatOptions.drapeauxChamp(field);
-            if ((flags & CHAMP_STATIQUE) && !(flags & CHAMP_CONST)) {
-                const void* type = apiEtatOptions.typeChamp(field);
-                void* fieldClass = type ? vueApi.classFromType(type) : nullptr;
-                const bool isRef = fieldClass && !etat.estTypeValeur(fieldClass);
+            const int flags = optionsStateApi.fieldFlags(field);
+            if ((flags & kFieldStaticFlag) && !(flags & kFieldConst)) {
+                const void* type = optionsStateApi.getFieldType(field);
+                void* fieldClass = type ? viewApi.classFromType(type) : nullptr;
+                const bool isRef = fieldClass && !stateObj.isValueType(fieldClass);
                 if (isRef) {
-                    etat.classes.push_back(base);
-                    etat.refs.push_back({field, fieldClass, false});
+                    stateObj.classes.push_back(base);
+                    stateObj.refs.push_back({field, fieldClass, false});
                     valid = true;
                 }
             }
@@ -623,20 +623,20 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
         void* clsTradeHub = FindClass("", symbols::Ui_ViewHubClass);
         void* clsAuctionItemsList = FindClass("Core.UILogic.TradeCenter.Buy", "AuctionHouseItemsList");
         void* field = hasElementClass
-            ? FindTradeHubAuctionListField(clsTradeHub, clsAuctionItemsList, elementClasse)
+            ? FindTradeHubAuctionListField(clsTradeHub, clsAuctionItemsList, getElemClass)
             : nullptr;
         bool isolated = false;
         if (field) {
-            const void* fieldType = apiEtatOptions.typeChamp(field);
-            void* clsField = fieldType ? vueApi.classFromType(fieldType) : nullptr;
+            const void* fieldType = optionsStateApi.getFieldType(field);
+            void* clsField = fieldType ? viewApi.classFromType(fieldType) : nullptr;
             if (clsField) {
-                etat.classes.push_back(clsTradeHub);
-                ChampRefStatique entry{field, clsField, true};
-                ResoutCompteursCollection(clsField, entry.champCount, entry.champFreeCount);
-                if (entry.champCount) {
-                    entry.label = FormateLabelChamp(symbols::Ui_ViewHubClass, nomChamp ? nomChamp(field) : nullptr);
+                stateObj.classes.push_back(clsTradeHub);
+                StaticRefField entry{field, clsField, true};
+                ResolveCollectionCounters(clsField, entry.countField, entry.freeCountField);
+                if (entry.countField) {
+                    entry.label = FormatFieldLabel(symbols::Ui_ViewHubClass, getFieldName ? getFieldName(field) : nullptr);
                 }
-                etat.refs.push_back(entry);
+                stateObj.refs.push_back(entry);
                 isolated = true;
             }
         }
@@ -646,87 +646,87 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
         else Log(msg);
     }
 
-    if (void* classePq = FindClass("", symbols::Ui_VisualElementTrackerClass)) {
-        if (void* champDejn = api.classGetFieldFromName(classePq, symbols::Ui_VisualElementTrackerActiveField)) {
-            etat.classes.push_back(classePq);
-            etat.refs.push_back({champDejn, nullptr, false});
+    if (void* pqClass = FindClass("", symbols::Ui_VisualElementTrackerClass)) {
+        if (void* activeVeField = api.classGetFieldFromName(pqClass, symbols::Ui_VisualElementTrackerActiveField)) {
+            stateObj.classes.push_back(pqClass);
+            stateObj.refs.push_back({activeVeField, nullptr, false});
         }
-        scanneClasseStatiqueObservee(classePq, symbols::Ui_VisualElementTrackerClass, true);
+        scanObservedStaticClass(pqClass, symbols::Ui_VisualElementTrackerClass, true);
 
         // Identify the sprite cache and pending loads by their types. Field names vary by build.
-        if (infosDictOk && classeSprite) {
-            void* curseurPq = nullptr;
-            while (void* champPq = apiEtatOptions.champSuivant(classePq, &curseurPq)) {
-                const int drapeauxPq = apiEtatOptions.drapeauxChamp(champPq);
-                if (!(drapeauxPq & CHAMP_STATIQUE) || (drapeauxPq & CHAMP_CONST)) continue;
-                const void* typePq = apiEtatOptions.typeChamp(champPq);
-                void* clsPq = typePq ? vueApi.classFromType(typePq) : nullptr;
+        if (infosDictOk && spriteClass) {
+            void* pqCursor = nullptr;
+            while (void* pqField = optionsStateApi.nextField(pqClass, &pqCursor)) {
+                const int pqFieldFlags = optionsStateApi.fieldFlags(pqField);
+                if (!(pqFieldFlags & kFieldStaticFlag) || (pqFieldFlags & kFieldConst)) continue;
+                const void* typePq = optionsStateApi.getFieldType(pqField);
+                void* clsPq = typePq ? viewApi.classFromType(typePq) : nullptr;
                 if (!clsPq) continue;
                 void* chEntries = api.classGetFieldFromName(clsPq, "_entries");
                 void* chCount = api.classGetFieldFromName(clsPq, "_count");
                 void* chFree = api.classGetFieldFromName(clsPq, "_freeCount");
-                const void* methodeRemove = vueApi.method(clsPq, "Remove", 1);
-                void* clsTab = chEntries ? vueApi.classFromType(apiEtatOptions.typeChamp(chEntries)) : nullptr;
-                void* clsEnt = clsTab ? elementClasse(clsTab) : nullptr;
+                const void* removeMethod = viewApi.method(clsPq, "Remove", 1);
+                void* clsTab = chEntries ? viewApi.classFromType(optionsStateApi.getFieldType(chEntries)) : nullptr;
+                void* clsEnt = clsTab ? getElemClass(clsTab) : nullptr;
                 void* chHash = clsEnt ? api.classGetFieldFromName(clsEnt, "hashCode") : nullptr;
                 void* chKey = clsEnt ? api.classGetFieldFromName(clsEnt, "key") : nullptr;
                 void* chVal = clsEnt ? api.classGetFieldFromName(clsEnt, "value") : nullptr;
-                void* clsKey = chKey ? vueApi.classFromType(apiEtatOptions.typeChamp(chKey)) : nullptr;
-                void* clsVal = chVal ? vueApi.classFromType(apiEtatOptions.typeChamp(chVal)) : nullptr;
-                if (!chEntries || !chCount || !methodeRemove || !clsEnt || !chHash || !chKey || !chVal
-                    || !clsKey || clsVal != classeSprite || !etat.estTypeValeur(clsKey)) {
+                void* clsKey = chKey ? viewApi.classFromType(optionsStateApi.getFieldType(chKey)) : nullptr;
+                void* clsVal = chVal ? viewApi.classFromType(optionsStateApi.getFieldType(chVal)) : nullptr;
+                if (!chEntries || !chCount || !removeMethod || !clsEnt || !chHash || !chKey || !chVal
+                    || !clsKey || clsVal != spriteClass || !stateObj.isValueType(clsKey)) {
                     continue;
                 }
-                const size_t offH = offsetChamp(chHash);
-                const size_t offK = offsetChamp(chKey);
-                const size_t offV = offsetChamp(chVal);
-                const std::int32_t stride = tailleElemTableau(clsEnt);
+                const size_t offH = fieldOffset(chHash);
+                const size_t offK = fieldOffset(chKey);
+                const size_t offV = fieldOffset(chVal);
+                const std::int32_t stride = arrayElemSize(clsEnt);
                 std::uint32_t alignKey = 0;
-                const std::int32_t szKey = etat.tailleValeur(clsKey, &alignKey);
+                const std::int32_t szKey = stateObj.valueSize(clsKey, &alignKey);
                 if (offH >= 16 && offK >= 16 && offV >= 16 && stride > 0 && szKey > 0 && szKey <= 32
                     && static_cast<std::int32_t>((offK - 16) + static_cast<size_t>(szKey)) <= stride
                     && static_cast<std::int32_t>((offV - 16) + sizeof(void*)) <= stride) {
-                    etat.cacheSpritesPv = {
-                        champPq, chEntries, chCount, chFree, clsKey,
-                        stride, szKey, offH - 16, offK - 16, offV - 16, 0, false, methodeRemove
+                    stateObj.pvSpriteCache = {
+                        pqField, chEntries, chCount, chFree, clsKey,
+                        stride, szKey, offH - 16, offK - 16, offV - 16, 0, false, removeMethod
                     };
                     if (void* chItem1 = api.classGetFieldFromName(clsKey, "Item1")) {
-                        const size_t offI1 = offsetChamp(chItem1);
+                        const size_t offI1 = fieldOffset(chItem1);
                         if (offI1 >= 16 && static_cast<std::int32_t>((offI1 - 16) + sizeof(void*)) <= szKey) {
-                            etat.cacheSpritesPv.offsetKeyItem1 = offI1 - 16;
-                            etat.cacheSpritesPv.hasKeyItem1 = true;
+                            stateObj.pvSpriteCache.keyItem1Offset = offI1 - 16;
+                            stateObj.pvSpriteCache.hasKeyItem1 = true;
                         }
                     }
                     break;
                 }
             }
-            if (etat.cacheSpritesPv.champ && etat.cacheSpritesPv.classeCle) {
-                void* curseurEnCours = nullptr;
-                while (void* champPq = apiEtatOptions.champSuivant(classePq, &curseurEnCours)) {
-                    if (champPq == etat.cacheSpritesPv.champ) continue;
-                    const int drapeauxPq = apiEtatOptions.drapeauxChamp(champPq);
-                    if (!(drapeauxPq & CHAMP_STATIQUE) || (drapeauxPq & CHAMP_CONST)) continue;
-                    const void* typePq = apiEtatOptions.typeChamp(champPq);
-                    void* clsPq = typePq ? vueApi.classFromType(typePq) : nullptr;
+            if (stateObj.pvSpriteCache.fieldPtr && stateObj.pvSpriteCache.keyClass) {
+                void* inFlightCursor = nullptr;
+                while (void* pqField = optionsStateApi.nextField(pqClass, &inFlightCursor)) {
+                    if (pqField == stateObj.pvSpriteCache.fieldPtr) continue;
+                    const int pqFieldFlags = optionsStateApi.fieldFlags(pqField);
+                    if (!(pqFieldFlags & kFieldStaticFlag) || (pqFieldFlags & kFieldConst)) continue;
+                    const void* typePq = optionsStateApi.getFieldType(pqField);
+                    void* clsPq = typePq ? viewApi.classFromType(typePq) : nullptr;
                     if (!clsPq) continue;
                     void* chEntries = api.classGetFieldFromName(clsPq, "_entries");
                     void* chCount = api.classGetFieldFromName(clsPq, "_count");
-                    void* clsTab = chEntries ? vueApi.classFromType(apiEtatOptions.typeChamp(chEntries)) : nullptr;
-                    void* clsEnt = clsTab ? elementClasse(clsTab) : nullptr;
+                    void* clsTab = chEntries ? viewApi.classFromType(optionsStateApi.getFieldType(chEntries)) : nullptr;
+                    void* clsEnt = clsTab ? getElemClass(clsTab) : nullptr;
                     void* chHash = clsEnt ? api.classGetFieldFromName(clsEnt, "hashCode") : nullptr;
                     void* chKey = clsEnt ? api.classGetFieldFromName(clsEnt, "key") : nullptr;
-                    void* clsKey = chKey ? vueApi.classFromType(apiEtatOptions.typeChamp(chKey)) : nullptr;
+                    void* clsKey = chKey ? viewApi.classFromType(optionsStateApi.getFieldType(chKey)) : nullptr;
                     if (!chEntries || !chCount || !clsEnt || !chHash || !chKey
-                        || clsKey != etat.cacheSpritesPv.classeCle) {
+                        || clsKey != stateObj.pvSpriteCache.keyClass) {
                         continue;
                     }
-                    const size_t offH = offsetChamp(chHash);
-                    const size_t offK = offsetChamp(chKey);
-                    const std::int32_t stride = tailleElemTableau(clsEnt);
+                    const size_t offH = fieldOffset(chHash);
+                    const size_t offK = fieldOffset(chKey);
+                    const std::int32_t stride = arrayElemSize(clsEnt);
                     if (offH >= 16 && offK >= 16 && stride > 0
-                        && static_cast<std::int32_t>((offK - 16) + static_cast<size_t>(etat.cacheSpritesPv.tailleCle)) <= stride) {
-                        etat.dictsSpritesEnCoursPv.push_back({
-                            champPq, chEntries, chCount, stride, offH - 16, offK - 16
+                        && static_cast<std::int32_t>((offK - 16) + static_cast<size_t>(stateObj.pvSpriteCache.keySize)) <= stride) {
+                        stateObj.pvInFlightSpriteDicts.push_back({
+                            pqField, chEntries, chCount, stride, offH - 16, offK - 16
                         });
                     }
                 }
@@ -735,83 +735,83 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
     }
 
     // Include shared UI and asset caches in heap diagnostics and detached-key cleanup.
-    scanneClasseStatiqueObservee(FindClass("Core.UILogic", "DofusCursor"), "DofusCursor", true);
-    scanneClasseStatiqueObservee(FindClass("Core.UILogic.TradeCenter", "ItemDetails"), "ItemDetails", true);
-    scanneClasseStatiqueObservee(FindClass("Core.UILogic.InfiniteDream", "MapRoomData"), "MapRoomData", true);
-    scanneClasseStatiqueObservee(FindClass("Core.UILogic.Grimoire.AchievementItems", "AchievementItem"), "AchievementItem", true);
-    scanneClasseStatiqueObservee(FindClass("", symbols::Ui_MapUiClass), symbols::Ui_MapUiClass, false);
+    scanObservedStaticClass(FindClass("Core.UILogic", "DofusCursor"), "DofusCursor", true);
+    scanObservedStaticClass(FindClass("Core.UILogic.TradeCenter", "ItemDetails"), "ItemDetails", true);
+    scanObservedStaticClass(FindClass("Core.UILogic.InfiniteDream", "MapRoomData"), "MapRoomData", true);
+    scanObservedStaticClass(FindClass("Core.UILogic.Grimoire.AchievementItems", "AchievementItem"), "AchievementItem", true);
+    scanObservedStaticClass(FindClass("", symbols::Ui_MapUiClass), symbols::Ui_MapUiClass, false);
 
     // Check UI trees and scene renderers before evicting cached sprites.
-    if (infosDictOk && classeVisualElement) {
-        auto& insp = etat.inspecteurSprites;
-        if (void* chChildren = api.classGetFieldFromName(classeVisualElement, "m_Children")) {
-            void* clsChildren = vueApi.classFromType(apiEtatOptions.typeChamp(chChildren));
+    if (infosDictOk && visualElementClass) {
+        auto& insp = stateObj.spriteInspector;
+        if (void* chChildren = api.classGetFieldFromName(visualElementClass, "m_Children")) {
+            void* clsChildren = viewApi.classFromType(optionsStateApi.getFieldType(chChildren));
             void* chItems = clsChildren ? api.classGetFieldFromName(clsChildren, "_items") : nullptr;
             void* chSize = clsChildren ? api.classGetFieldFromName(clsChildren, "_size") : nullptr;
             if (chItems && chSize) {
-                insp.champVeChildren = chChildren;
-                insp.champListeChildrenItems = chItems;
-                insp.champListeChildrenSize = chSize;
+                insp.veChildrenField = chChildren;
+                insp.childrenItemsField = chItems;
+                insp.childrenSizeField = chSize;
             }
         }
-        if (void* chStyle = api.classGetFieldFromName(classeVisualElement, "m_Style")) {
-            void* clsComputed = vueApi.classFromType(apiEtatOptions.typeChamp(chStyle));
+        if (void* chStyle = api.classGetFieldFromName(visualElementClass, "m_Style")) {
+            void* clsComputed = viewApi.classFromType(optionsStateApi.getFieldType(chStyle));
             void* chVisualData = clsComputed ? api.classGetFieldFromName(clsComputed, "visualData") : nullptr;
-            void* clsDataRef = chVisualData ? vueApi.classFromType(apiEtatOptions.typeChamp(chVisualData)) : nullptr;
+            void* clsDataRef = chVisualData ? viewApi.classFromType(optionsStateApi.getFieldType(chVisualData)) : nullptr;
             void* chMRef = clsDataRef ? api.classGetFieldFromName(clsDataRef, "m_Ref") : nullptr;
-            void* clsRefCounted = chMRef ? vueApi.classFromType(apiEtatOptions.typeChamp(chMRef)) : nullptr;
+            void* clsRefCounted = chMRef ? viewApi.classFromType(optionsStateApi.getFieldType(chMRef)) : nullptr;
             void* chRefVal = clsRefCounted ? api.classGetFieldFromName(clsRefCounted, "value") : nullptr;
-            void* clsVisualData = chRefVal ? vueApi.classFromType(apiEtatOptions.typeChamp(chRefVal)) : nullptr;
+            void* clsVisualData = chRefVal ? viewApi.classFromType(optionsStateApi.getFieldType(chRefVal)) : nullptr;
             void* chBg = clsVisualData ? api.classGetFieldFromName(clsVisualData, "backgroundImage") : nullptr;
-            void* clsBg = chBg ? vueApi.classFromType(apiEtatOptions.typeChamp(chBg)) : nullptr;
+            void* clsBg = chBg ? viewApi.classFromType(optionsStateApi.getFieldType(chBg)) : nullptr;
             void* chSprite = clsBg ? api.classGetFieldFromName(clsBg, "m_Sprite") : nullptr;
             if (chVisualData && chMRef && chRefVal && chBg && chSprite) {
-                const size_t offStyle = offsetChamp(chStyle);
-                const size_t offVd = offsetChamp(chVisualData);
-                const size_t offMRef = offsetChamp(chMRef);
-                const size_t offRefVal = offsetChamp(chRefVal);
-                const size_t offBg = offsetChamp(chBg);
-                const size_t offSp = offsetChamp(chSprite);
+                const size_t offStyle = fieldOffset(chStyle);
+                const size_t offVd = fieldOffset(chVisualData);
+                const size_t offMRef = fieldOffset(chMRef);
+                const size_t offRefVal = fieldOffset(chRefVal);
+                const size_t offBg = fieldOffset(chBg);
+                const size_t offSp = fieldOffset(chSprite);
                 if (offStyle >= 16 && offVd >= 16 && offMRef >= 16
                     && offRefVal >= 16 && offBg >= 16 && offSp >= 16) {
-                    insp.offsetVeVisualDataRef = offStyle + (offVd - 16) + (offMRef - 16);
-                    insp.offsetRefVisualDataSprite = offRefVal + (offBg - 16) + (offSp - 16);
-                    insp.styleDirectPret = true;
+                    insp.veVisualDataRefOffset = offStyle + (offVd - 16) + (offMRef - 16);
+                    insp.refVisualDataSpriteOffset = offRefVal + (offBg - 16) + (offSp - 16);
+                    insp.directStyleReady = true;
                 }
             }
         }
-        if (void* chInline = api.classGetFieldFromName(classeVisualElement, "inlineStyleAccess")) {
-            void* clsInline = vueApi.classFromType(apiEtatOptions.typeChamp(chInline));
+        if (void* chInline = api.classGetFieldFromName(visualElementClass, "inlineStyleAccess")) {
+            void* clsInline = viewApi.classFromType(optionsStateApi.getFieldType(chInline));
             void* chManaged = clsInline ? api.classGetFieldFromName(clsInline, "m_ValuesManaged") : nullptr;
-            void* clsList = chManaged ? vueApi.classFromType(apiEtatOptions.typeChamp(chManaged)) : nullptr;
+            void* clsList = chManaged ? viewApi.classFromType(optionsStateApi.getFieldType(chManaged)) : nullptr;
             void* chItems = clsList ? api.classGetFieldFromName(clsList, "_items") : nullptr;
             void* chSize = clsList ? api.classGetFieldFromName(clsList, "_size") : nullptr;
-            void* clsTab = chItems ? vueApi.classFromType(apiEtatOptions.typeChamp(chItems)) : nullptr;
-            void* clsElem = clsTab ? elementClasse(clsTab) : nullptr;
+            void* clsTab = chItems ? viewApi.classFromType(optionsStateApi.getFieldType(chItems)) : nullptr;
+            void* clsElem = clsTab ? getElemClass(clsTab) : nullptr;
             void* chVal = clsElem ? api.classGetFieldFromName(clsElem, "value") : nullptr;
             if (chItems && chSize && clsElem && chVal) {
-                const size_t offV = offsetChamp(chVal);
-                const std::int32_t stride = tailleElemTableau(clsElem);
+                const size_t offV = fieldOffset(chVal);
+                const std::int32_t stride = arrayElemSize(clsElem);
                 if (offV >= 16 && stride > 0
                     && static_cast<std::int32_t>((offV - 16) + sizeof(void*)) <= stride) {
-                    insp.champVeInlineStyle = chInline;
-                    insp.champInlineValuesManaged = chManaged;
-                    insp.champListeSvmItems = chItems;
-                    insp.champListeSvmSize = chSize;
-                    insp.strideSvm = stride;
-                    insp.offsetSvmValue = offV - 16;
-                    insp.inlineStylePret = true;
+                    insp.veInlineStyleField = chInline;
+                    insp.inlineValuesManagedField = chManaged;
+                    insp.svmItemsField = chItems;
+                    insp.svmSizeField = chSize;
+                    insp.svmStride = stride;
+                    insp.svmValueOffset = offV - 16;
+                    insp.inlineStyleReady = true;
                 }
             }
         }
         if (void* clsImg = FindClass("UnityEngine.UIElements", "Image")) {
             if (void* chImg = api.classGetFieldFromName(clsImg, "m_Image")) {
-                insp.classeImageUi = clsImg;
-                insp.champImageUiSprite = chImg;
+                insp.uiImageClass = clsImg;
+                insp.uiImageSpriteField = chImg;
             }
         }
         if (void* clsSr = FindClass("UnityEngine", "SpriteRenderer")) {
-            insp.typeSpriteRenderer = TypeUnity(clsSr);
+            insp.spriteRendererType = UnityType(clsSr);
             BindMethod(clsSr, "get_sprite", 0, insp.spriteRendererSprite);
         }
     }
@@ -819,42 +819,42 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
     char message[224]{};
     _snprintf_s(message, sizeof(message), _TRUNCATE,
                 "statics=api_resolved classes=%zu refs=%zu vals=%zu ui_dicts=%zu sprite_cache=%d sprite_insp=%d addr_rel=%d",
-                etat.classes.size(), etat.refs.size(), etat.vals.size(), etat.dictsVisualElementPv.size(),
-                etat.cacheSpritesPv.champ ? 1 : 0,
-                (etat.inspecteurSprites.champVeChildren && etat.inspecteurSprites.styleDirectPret
-                    && etat.inspecteurSprites.inlineStylePret) ? 1 : 0,
-                apiCarte.methodeAddrReleaseHandle ? 1 : 0);
+                stateObj.classes.size(), stateObj.refs.size(), stateObj.vals.size(), stateObj.pvVisualElementDicts.size(),
+                stateObj.pvSpriteCache.fieldPtr ? 1 : 0,
+                (stateObj.spriteInspector.veChildrenField && stateObj.spriteInspector.directStyleReady
+                    && stateObj.spriteInspector.inlineStyleReady) ? 1 : 0,
+                mapApi.addrReleaseHandleMethod ? 1 : 0);
     LogVerbose(message);
-    return !etat.classes.empty() && (!etat.refs.empty() || !etat.vals.empty());
+    return !stateObj.classes.empty() && (!stateObj.refs.empty() || !stateObj.vals.empty());
 }
 
-void LibereStatiquesGeneriques(int s) {
+void ReleaseGenericStatics(int s) {
     if (s < 0) {
-        if (statiquesGeneriquesActif != 0 && statiquesGeneriquesRefs[0]) {
-            ChangeStatiquesGeneriques(0);
+        if (activeGenericStaticsSession != 0 && genericStaticsRefs[0]) {
+            SwitchGenericStatics(0);
         }
-        for (auto& handle : statiquesGeneriquesRefs) {
-            if (handle) vueApi.release(handle);
+        for (auto& handle : genericStaticsRefs) {
+            if (handle) viewApi.release(handle);
             handle = nullptr;
         }
-        for (auto& v : apiStatiquesGeneriques.vals) {
-            v.valeurs = {};
+        for (auto& v : genericStaticsApi.vals) {
+            v.valList = {};
         }
-        statiquesGeneriquesActif = 0;
-        suiviSpritesPvInutilises.Reset();
-        prochainBalayageSpritesPvMs = 0;
+        activeGenericStaticsSession = 0;
+        unusedPvSpritesTracker.Reset();
+        nextPvSpriteSweepMs = 0;
         return;
     }
-    if (!EstSessionSecondaire(s)) return;
-    if (statiquesGeneriquesActif == s && statiquesGeneriquesRefs[0]) {
-        ChangeStatiquesGeneriques(0);
+    if (!IsSecondarySession(s)) return;
+    if (activeGenericStaticsSession == s && genericStaticsRefs[0]) {
+        SwitchGenericStatics(0);
     }
-    if (statiquesGeneriquesRefs[s]) {
-        vueApi.release(statiquesGeneriquesRefs[s]);
-        statiquesGeneriquesRefs[s] = nullptr;
+    if (genericStaticsRefs[s]) {
+        viewApi.release(genericStaticsRefs[s]);
+        genericStaticsRefs[s] = nullptr;
     }
-    for (auto& v : apiStatiquesGeneriques.vals) {
-        v.valeurs[s] = v.defaut;
+    for (auto& v : genericStaticsApi.vals) {
+        v.valList[s] = v.defaultValue;
     }
 }
 
@@ -863,336 +863,336 @@ void LibereStatiquesGeneriques(int s) {
 // AuctionHouseBuy rows) or cached UIHub windows; removing them from UIUtils/ItemDetails
 // tracking dictionaries without unregistering their Unity manipulators leaves stale
 // Clickable handlers ahead of rebound ones (hijacking clicks via StopImmediatePropagation).
-std::uint32_t PurgeDictionnairesVisualElementPanneau(void* panneauFerme) {
-    if (!panneauFerme || !apiStatiquesGeneriquesPrete || !apiInterfacePrete
-        || !apiInterface.panneauVisuel || !apiMondePrete || !pointeurApiPret
-        || apiStatiquesGeneriques.dictsVisualElementPv.empty()) {
+std::uint32_t PurgePanelVisualElementDicts(void* closedPanel) {
+    if (!closedPanel || !genericStaticsApiReady || !uiApiReady
+        || !uiApi.visualElementPanel || !worldApiReady || !pointerApiReady
+        || genericStaticsApi.pvVisualElementDicts.empty()) {
         return 0;
     }
-    std::uint32_t totalRetires = 0;
-    std::vector<void*> aRetirer;
-    for (const auto& d : apiStatiquesGeneriques.dictsVisualElementPv) {
+    std::uint32_t totalRemoved = 0;
+    std::vector<void*> toRemove;
+    for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
         void* dict = nullptr;
-        pointeurApi.litStatique(d.champ, &dict);
+        pointerApi.readStatic(d.fieldPtr, &dict);
         if (!dict) continue;
         void* entries = nullptr;
         int count = 0;
-        api.fieldGetValue(dict, d.champEntries, &entries);
-        api.fieldGetValue(dict, d.champCount, &count);
+        api.fieldGetValue(dict, d.entriesField, &entries);
+        api.fieldGetValue(dict, d.countField, &count);
         if (!entries || count <= 0) continue;
-        const auto cap = apiMonde.tailleTableau(entries);
+        const auto cap = worldApi.arrayLength(entries);
         const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-        const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-        const DictKeyLayout layout{static_cast<std::size_t>(d.tailleEntree), d.offsetHash, d.offsetKey};
-        CollectDictKeysMatching(base, n, layout, aRetirer, [&](void* key) {
-            return apiInterface.panneauVisuel(key, nullptr) == panneauFerme;
+        const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+        const DictKeyLayout layout{static_cast<std::size_t>(d.entryStride), d.hashOffset, d.keyOffset};
+        CollectDictKeysMatching(base, n, layout, toRemove, [&](void* key) {
+            return uiApi.visualElementPanel(key, nullptr) == closedPanel;
         });
-        for (void* key : aRetirer) {
+        for (void* key : toRemove) {
             void* args[1] = {key};
             void* exception = nullptr;
-            pointeurApi.appelle(d.methodeRemove, dict, args, &exception);
-            if (!exception) ++totalRetires;
+            pointerApi.invoke(d.removeMethod, dict, args, &exception);
+            if (!exception) ++totalRemoved;
         }
     }
-    return totalRetires;
+    return totalRemoved;
 }
 
-std::uint32_t PurgeCacheSpritesPvSiPlanifie(std::uint64_t maintenantMs, bool immediat) {
-    constexpr std::uint64_t INTERVALLE_BALAYAGE_MS = 60'000;
-    constexpr std::uint64_t DELAI_GRACE_SPRITE_MS = 300'000;
-    constexpr std::size_t MAX_EVICTIONS_PAR_PASSE = 64;
-    constexpr std::size_t MAX_EVICTIONS_IMMEDIAT = 512;
-    constexpr std::size_t MAX_NOEUDS_UI = 65'536;
+std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
+    constexpr std::uint64_t kSweepIntervalMs = 60'000;
+    constexpr std::uint64_t kSpriteGraceMs = 300'000;
+    constexpr std::size_t kMaxEvictionsPerPass = 64;
+    constexpr std::size_t kMaxImmediateEvictions = 512;
+    constexpr std::size_t MAX_UI_NODES = 65'536;
 
-    const auto& cache = apiStatiquesGeneriques.cacheSpritesPv;
-    const auto& insp = apiStatiquesGeneriques.inspecteurSprites;
-    if (GetCurrentThreadId() != mainThread || !apiStatiquesGeneriquesPrete || !apiMondePrete
-        || !pointeurApiPret || !apiFabriqueEntitesPrete || !apiFabriqueEntites.deballe
-        || !cache.champ || !cache.methodeRemove || !insp.champVeChildren || !insp.styleDirectPret) {
+    const auto& cache = genericStaticsApi.pvSpriteCache;
+    const auto& insp = genericStaticsApi.spriteInspector;
+    if (GetCurrentThreadId() != mainThread || !genericStaticsApiReady || !worldApiReady
+        || !pointerApiReady || !entityFactoryApiReady || !entityFactoryApi.unbox
+        || !cache.fieldPtr || !cache.removeMethod || !insp.veChildrenField || !insp.directStyleReady) {
         return 0;
     }
-    const std::uint64_t maintenant = maintenantMs ? maintenantMs : GetTickCount64();
-    if (!immediat) {
-        if (prochainBalayageSpritesPvMs == 0) {
-            prochainBalayageSpritesPvMs = maintenant + INTERVALLE_BALAYAGE_MS;
+    const std::uint64_t nowTick = nowMs ? nowMs : GetTickCount64();
+    if (!immediate) {
+        if (nextPvSpriteSweepMs == 0) {
+            nextPvSpriteSweepMs = nowTick + kSweepIntervalMs;
             return 0;
         }
-        if (maintenant < prochainBalayageSpritesPvMs) return 0;
+        if (nowTick < nextPvSpriteSweepMs) return 0;
     }
-    prochainBalayageSpritesPvMs = maintenant + INTERVALLE_BALAYAGE_MS;
+    nextPvSpriteSweepMs = nowTick + kSweepIntervalMs;
 
     // Shrink the warm cache as account windows close.
-    std::size_t sessionsActives = 0;
+    std::size_t activeSessions = 0;
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (sessionsPubliees[s].load(std::memory_order_acquire) != nullptr) ++sessionsActives;
+        if (publishedSessions[s].load(std::memory_order_acquire) != nullptr) ++activeSessions;
     }
-    if (sessionsActives == 0) sessionsActives = 1;
-    const std::size_t plancherChaud = (std::min)(static_cast<std::size_t>(192), sessionsActives * 64);
+    if (activeSessions == 0) activeSessions = 1;
+    const std::size_t warmFloor = (std::min)(static_cast<std::size_t>(192), activeSessions * 64);
 
     void* dict = nullptr;
-    pointeurApi.litStatique(cache.champ, &dict);
+    pointerApi.readStatic(cache.fieldPtr, &dict);
     if (!dict) return 0;
     void* entries = nullptr;
     int count = 0;
     int freeCount = 0;
-    api.fieldGetValue(dict, cache.champEntries, &entries);
-    api.fieldGetValue(dict, cache.champCount, &count);
-    if (cache.champFreeCount) api.fieldGetValue(dict, cache.champFreeCount, &freeCount);
-    const int totalActifs = count - freeCount;
-    if (!entries || count <= 0 || totalActifs <= static_cast<int>(plancherChaud)) {
-        suiviSpritesPvInutilises.Reset();
+    api.fieldGetValue(dict, cache.entriesField, &entries);
+    api.fieldGetValue(dict, cache.countField, &count);
+    if (cache.freeCountField) api.fieldGetValue(dict, cache.freeCountField, &freeCount);
+    const int totalActive = count - freeCount;
+    if (!entries || count <= 0 || totalActive <= static_cast<int>(warmFloor)) {
+        unusedPvSpritesTracker.Reset();
         return 0;
     }
 
     std::vector<void*> documents;
     documents.reserve(MAX_SESSIONS);
-    auto ajouteDocument = [&](void* doc) {
-        if (!doc || !InstanceVivante(doc, apiSession.classeDocument)) return;
+    auto addDocument = [&](void* doc) {
+        if (!doc || !IsInstanceAlive(doc, sessionApi.documentClass)) return;
         if (std::find(documents.begin(), documents.end(), doc) == documents.end()) {
             documents.push_back(doc);
         }
     };
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (const auto* session = sessionsPubliees[s].load(std::memory_order_acquire)) {
-            ajouteDocument(session->documentA);
-            ajouteDocument(session->documentB);
+        if (const auto* session = publishedSessions[s].load(std::memory_order_acquire)) {
+            addDocument(session->hostDocument);
+            addDocument(session->secondaryDocument);
         }
-        ajouteDocument(amorcages[s].documentA);
-        ajouteDocument(amorcages[s].documentB);
+        addDocument(bootstraps[s].hostDocument);
+        addDocument(bootstraps[s].secondaryDocument);
     }
-    if (documents.empty() && apiAmorcagePrete && apiAmorcage.trouveObjet && apiAmorcage.tagInterfacePrimaire) {
-        void* rootObj = apiAmorcage.trouveObjet(apiAmorcage.tagInterfacePrimaire(nullptr), nullptr);
-        if (vueApi.isAlive(rootObj, nullptr)) {
-            void* docType = TypeUnity(apiSession.classeDocument);
-            if (docType) ajouteDocument(apiAmorcage.litComposant(rootObj, docType, nullptr));
+    if (documents.empty() && bootstrapApiReady && bootstrapApi.findObject && bootstrapApi.primaryUiTag) {
+        void* rootObj = bootstrapApi.findObject(bootstrapApi.primaryUiTag(nullptr), nullptr);
+        if (viewApi.isAlive(rootObj, nullptr)) {
+            void* docType = UnityType(sessionApi.documentClass);
+            if (docType) addDocument(bootstrapApi.getComponent(rootObj, docType, nullptr));
         }
     }
     if (documents.empty()) return 0;
 
     // Hidden UI elements and keys retained in shared dictionaries can still reference sprites.
-    std::vector<void*> spritesUtilises;
-    spritesUtilises.reserve(512);
-    std::size_t noeudsVisites = 0;
+    std::vector<void*> usedSprites;
+    usedSprites.reserve(512);
+    std::size_t visitedNodes = 0;
     for (void* doc : documents) {
-        void* racine = apiMonde.racineDocument(doc, nullptr);
-        if (!CollecteSpritesArbreUi(racine, insp, spritesUtilises, noeudsVisites, MAX_NOEUDS_UI)) {
+        void* rootNode = worldApi.documentRootElement(doc, nullptr);
+        if (!CollectUiTreeSprites(rootNode, insp, usedSprites, visitedNodes, MAX_UI_NODES)) {
             return 0;
         }
     }
-    for (const auto& d : apiStatiquesGeneriques.dictsVisualElementPv) {
+    for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
         void* veDict = nullptr;
-        pointeurApi.litStatique(d.champ, &veDict);
+        pointerApi.readStatic(d.fieldPtr, &veDict);
         if (!veDict) continue;
         void* veEntries = nullptr;
         int veCount = 0;
-        api.fieldGetValue(veDict, d.champEntries, &veEntries);
-        api.fieldGetValue(veDict, d.champCount, &veCount);
+        api.fieldGetValue(veDict, d.entriesField, &veEntries);
+        api.fieldGetValue(veDict, d.countField, &veCount);
         if (!veEntries || veCount <= 0) continue;
-        const auto cap = apiMonde.tailleTableau(veEntries);
+        const auto cap = worldApi.arrayLength(veEntries);
         const auto n = static_cast<std::uint32_t>(veCount) <= cap ? static_cast<std::uint32_t>(veCount) : cap;
-        const char* base = static_cast<const char*>(veEntries) + apiMonde.enteteTableau();
-        const auto stride = static_cast<std::size_t>(d.tailleEntree);
+        const char* base = static_cast<const char*>(veEntries) + worldApi.arrayHeaderBytes();
+        const auto stride = static_cast<std::size_t>(d.entryStride);
         for (std::uint32_t i = 0; i < n; ++i) {
             const char* elem = base + static_cast<std::size_t>(i) * stride;
             std::int32_t hashCode = -1;
-            std::memcpy(&hashCode, elem + d.offsetHash, sizeof(hashCode));
+            std::memcpy(&hashCode, elem + d.hashOffset, sizeof(hashCode));
             if (hashCode < 0) continue;
             void* ve = nullptr;
-            std::memcpy(&ve, elem + d.offsetKey, sizeof(ve));
-            if (ve) CollecteSpritesVisualElement(ve, insp, spritesUtilises);
+            std::memcpy(&ve, elem + d.keyOffset, sizeof(ve));
+            if (ve) CollectVisualElementSprites(ve, insp, usedSprites);
         }
     }
     for (int s = 0; s < MAX_SESSIONS; ++s) {
-        if (s == 0 || mondes[s].cree) {
-            CollecteSpritesScene(rendusSessions[s].scene, insp, spritesUtilises);
+        if (s == 0 || worlds[s].created) {
+            CollectSceneSprites(sessionRenders[s].scene, insp, usedSprites);
         }
     }
-    if (spritesUtilises.empty()) return 0;
-    std::sort(spritesUtilises.begin(), spritesUtilises.end());
-    spritesUtilises.erase(std::unique(spritesUtilises.begin(), spritesUtilises.end()), spritesUtilises.end());
+    if (usedSprites.empty()) return 0;
+    std::sort(usedSprites.begin(), usedSprites.end());
+    usedSprites.erase(std::unique(usedSprites.begin(), usedSprites.end()), usedSprites.end());
 
     // Pending loads still own their cache entries.
-    std::vector<std::wstring> clesEnCours;
+    std::vector<std::wstring> inFlightKeys;
     if (cache.hasKeyItem1) {
         std::wstring tmp;
-        for (const auto& inflight : apiStatiquesGeneriques.dictsSpritesEnCoursPv) {
+        for (const auto& inflight : genericStaticsApi.pvInFlightSpriteDicts) {
             void* infDict = nullptr;
-            pointeurApi.litStatique(inflight.champ, &infDict);
+            pointerApi.readStatic(inflight.fieldPtr, &infDict);
             if (!infDict) continue;
             void* infEntries = nullptr;
             int infCount = 0;
-            api.fieldGetValue(infDict, inflight.champEntries, &infEntries);
-            api.fieldGetValue(infDict, inflight.champCount, &infCount);
+            api.fieldGetValue(infDict, inflight.entriesField, &infEntries);
+            api.fieldGetValue(infDict, inflight.countField, &infCount);
             if (!infEntries || infCount <= 0) continue;
-            const auto cap = apiMonde.tailleTableau(infEntries);
+            const auto cap = worldApi.arrayLength(infEntries);
             const auto n = static_cast<std::uint32_t>(infCount) <= cap ? static_cast<std::uint32_t>(infCount) : cap;
-            const char* base = static_cast<const char*>(infEntries) + apiMonde.enteteTableau();
-            const auto stride = static_cast<std::size_t>(inflight.tailleEntree);
+            const char* base = static_cast<const char*>(infEntries) + worldApi.arrayHeaderBytes();
+            const auto stride = static_cast<std::size_t>(inflight.entryStride);
             for (std::uint32_t i = 0; i < n; ++i) {
                 const char* elem = base + static_cast<std::size_t>(i) * stride;
                 std::int32_t hashCode = -1;
-                std::memcpy(&hashCode, elem + inflight.offsetHash, sizeof(hashCode));
+                std::memcpy(&hashCode, elem + inflight.hashOffset, sizeof(hashCode));
                 if (hashCode < 0) continue;
                 void* strPtr = nullptr;
-                std::memcpy(&strPtr, elem + inflight.offsetKey + cache.offsetKeyItem1, sizeof(strPtr));
-                if (LitChaineIl2Cpp(strPtr, tmp)) clesEnCours.push_back(tmp);
+                std::memcpy(&strPtr, elem + inflight.keyOffset + cache.keyItem1Offset, sizeof(strPtr));
+                if (ReadIl2CppString(strPtr, tmp)) inFlightKeys.push_back(tmp);
             }
         }
-        std::sort(clesEnCours.begin(), clesEnCours.end());
-        clesEnCours.erase(std::unique(clesEnCours.begin(), clesEnCours.end()), clesEnCours.end());
+        std::sort(inFlightKeys.begin(), inFlightKeys.end());
+        inFlightKeys.erase(std::unique(inFlightKeys.begin(), inFlightKeys.end()), inFlightKeys.end());
     }
 
     // Multiple cache keys can refer to the same sprite.
-    struct EntreeSpriteCandidate {
-        alignas(8) std::uint8_t cle[32]{};
+    struct CandidateSpriteEntry {
+        alignas(8) std::uint8_t keyVal[32]{};
         void* sprite = nullptr;
     };
-    const auto cap = apiMonde.tailleTableau(entries);
+    const auto cap = worldApi.arrayLength(entries);
     const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-    const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-    const auto stride = static_cast<std::size_t>(cache.tailleEntree);
+    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+    const auto stride = static_cast<std::size_t>(cache.entryStride);
 
-    std::vector<void*> tousSpritesCache;
-    tousSpritesCache.reserve(n);
-    std::vector<EntreeSpriteCandidate> candidates;
-    std::vector<void*> spritesInutilises;
-    std::wstring tmpCle;
+    std::vector<void*> allCachedSprites;
+    allCachedSprites.reserve(n);
+    std::vector<CandidateSpriteEntry> candidates;
+    std::vector<void*> unusedSprites;
+    std::wstring tmpKey;
     for (std::uint32_t i = 0; i < n; ++i) {
         const char* elem = base + static_cast<std::size_t>(i) * stride;
         std::int32_t hashCode = -1;
-        std::memcpy(&hashCode, elem + cache.offsetHash, sizeof(hashCode));
+        std::memcpy(&hashCode, elem + cache.hashOffset, sizeof(hashCode));
         if (hashCode < 0) continue;
         void* sprite = nullptr;
-        std::memcpy(&sprite, elem + cache.offsetValue, sizeof(sprite));
+        std::memcpy(&sprite, elem + cache.valueOffset, sizeof(sprite));
         if (!sprite) continue;
-        tousSpritesCache.push_back(sprite);
-        if (std::binary_search(spritesUtilises.begin(), spritesUtilises.end(), sprite)) continue;
-        if (!clesEnCours.empty() && cache.hasKeyItem1) {
+        allCachedSprites.push_back(sprite);
+        if (std::binary_search(usedSprites.begin(), usedSprites.end(), sprite)) continue;
+        if (!inFlightKeys.empty() && cache.hasKeyItem1) {
             void* strPtr = nullptr;
-            std::memcpy(&strPtr, elem + cache.offsetKey + cache.offsetKeyItem1, sizeof(strPtr));
-            if (LitChaineIl2Cpp(strPtr, tmpCle)
-                && std::binary_search(clesEnCours.begin(), clesEnCours.end(), tmpCle)) {
+            std::memcpy(&strPtr, elem + cache.keyOffset + cache.keyItem1Offset, sizeof(strPtr));
+            if (ReadIl2CppString(strPtr, tmpKey)
+                && std::binary_search(inFlightKeys.begin(), inFlightKeys.end(), tmpKey)) {
                 continue;
             }
         }
-        EntreeSpriteCandidate cand{};
-        std::memcpy(cand.cle, elem + cache.offsetKey, static_cast<std::size_t>(cache.tailleCle));
+        CandidateSpriteEntry cand{};
+        std::memcpy(cand.keyVal, elem + cache.keyOffset, static_cast<std::size_t>(cache.keySize));
         cand.sprite = sprite;
         candidates.push_back(cand);
-        spritesInutilises.push_back(sprite);
+        unusedSprites.push_back(sprite);
     }
 
-    std::vector<void*> aEvincer;
-    suiviSpritesPvInutilises.ObserveAndSelectExpired(
-        spritesInutilises, static_cast<std::size_t>(totalActifs), plancherChaud,
-        maintenant, immediat ? 0ULL : DELAI_GRACE_SPRITE_MS,
-        immediat ? MAX_EVICTIONS_IMMEDIAT : MAX_EVICTIONS_PAR_PASSE, aEvincer);
-    if (aEvincer.empty()) return 0;
+    std::vector<void*> toEvict;
+    unusedPvSpritesTracker.ObserveAndSelectExpired(
+        unusedSprites, static_cast<std::size_t>(totalActive), warmFloor,
+        nowTick, immediate ? 0ULL : kSpriteGraceMs,
+        immediate ? kMaxImmediateEvictions : kMaxEvictionsPerPass, toEvict);
+    if (toEvict.empty()) return 0;
 
-    std::sort(tousSpritesCache.begin(), tousSpritesCache.end());
-    std::vector<std::pair<void*, std::uint32_t>> compteParSprite;
-    for (void* sp : tousSpritesCache) {
-        if (!compteParSprite.empty() && compteParSprite.back().first == sp) {
-            ++compteParSprite.back().second;
+    std::sort(allCachedSprites.begin(), allCachedSprites.end());
+    std::vector<std::pair<void*, std::uint32_t>> countBySprite;
+    for (void* sp : allCachedSprites) {
+        if (!countBySprite.empty() && countBySprite.back().first == sp) {
+            ++countBySprite.back().second;
         } else {
-            compteParSprite.push_back({sp, 1u});
+            countBySprite.push_back({sp, 1u});
         }
     }
 
-    std::uint32_t retires = 0;
-    std::uint32_t liberes = 0;
+    std::uint32_t removedCount = 0;
+    std::uint32_t releasedCount = 0;
     for (auto& cand : candidates) {
-        if (!std::binary_search(aEvincer.begin(), aEvincer.end(), cand.sprite)) continue;
-        void* args[1] = {cand.cle};
+        if (!std::binary_search(toEvict.begin(), toEvict.end(), cand.sprite)) continue;
+        void* args[1] = {cand.keyVal};
         void* exception = nullptr;
-        void* resObj = pointeurApi.appelle(cache.methodeRemove, dict, args, &exception);
-        bool supprime = false;
+        void* resObj = pointerApi.invoke(cache.removeMethod, dict, args, &exception);
+        bool deletedFlag = false;
         if (!exception && resObj) {
-            if (const void* unboxed = apiFabriqueEntites.deballe(resObj)) {
-                supprime = (*static_cast<const std::uint8_t*>(unboxed) != 0);
+            if (const void* unboxed = entityFactoryApi.unbox(resObj)) {
+                deletedFlag = (*static_cast<const std::uint8_t*>(unboxed) != 0);
             }
         }
-        if (!supprime) continue;
-        ++retires;
-        auto it = std::lower_bound(compteParSprite.begin(), compteParSprite.end(), cand.sprite,
+        if (!deletedFlag) continue;
+        ++removedCount;
+        auto it = std::lower_bound(countBySprite.begin(), countBySprite.end(), cand.sprite,
             [](const auto& pair, void* target) { return pair.first < target; });
-        if (it != compteParSprite.end() && it->first == cand.sprite && it->second > 0) {
+        if (it != countBySprite.end() && it->first == cand.sprite && it->second > 0) {
             --it->second;
-            if (it->second == 0 && LibereHandleAddressables(cand.sprite)) {
-                ++liberes;
+            if (it->second == 0 && ReleaseAddressablesHandle(cand.sprite)) {
+                ++releasedCount;
             }
         }
     }
 
-    if (retires > 0) {
+    if (removedCount > 0) {
         char msg[160]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                     "ui_cache=sprites_purged removed=%u released=%u remaining=%d tracked=%zu active=%zu",
-                    retires, liberes, totalActifs - static_cast<int>(retires),
-                    suiviSpritesPvInutilises.TrackedCount(), spritesUtilises.size());
+                    removedCount, releasedCount, totalActive - static_cast<int>(removedCount),
+                    unusedPvSpritesTracker.TrackedCount(), usedSprites.size());
         LogVerbose(msg);
     }
-    return retires;
+    return removedCount;
 }
 
-bool PrepareStatiquesGeneriques(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    if (statiquesGeneriquesRefs[s]) return true;
-    if (!apiStatiquesGeneriquesPrete || !apiCompositionVuePrete || !apiFabriqueEntitesPrete) return false;
-    auto& etat = apiStatiquesGeneriques;
-    const size_t nbRefs = etat.refs.size() > 0 ? etat.refs.size() : 1;
-    if (!statiquesGeneriquesRefs[0]) {
-        for (void* classe : etat.classes) {
-            pointeurApi.initialiseClasse(classe);
+bool PrepareGenericStatics(int s) {
+    if (!IsSecondarySession(s)) return false;
+    if (genericStaticsRefs[s]) return true;
+    if (!genericStaticsApiReady || !viewCompositionApiReady || !entityFactoryApiReady) return false;
+    auto& stateObj = genericStaticsApi;
+    const size_t refCount = stateObj.refs.size() > 0 ? stateObj.refs.size() : 1;
+    if (!genericStaticsRefs[0]) {
+        for (void* clsPtr : stateObj.classes) {
+            pointerApi.initClass(clsPtr);
         }
-        void* tableauA = apiCompositionVue.alloueTableau(apiFabriqueEntites.classeObjet, nbRefs);
-        statiquesGeneriquesRefs[0] = tableauA ? vueApi.keep(tableauA, false) : nullptr;
-        if (!statiquesGeneriquesRefs[0]) return false;
+        void* hostArray = viewCompositionApi.allocArray(entityFactoryApi.objectClass, refCount);
+        genericStaticsRefs[0] = hostArray ? viewApi.keep(hostArray, false) : nullptr;
+        if (!genericStaticsRefs[0]) return false;
         // Preserve static constructor defaults, including sentinel values, for each new session.
-        for (auto& v : etat.vals) {
-            v.defaut = {};
-            pointeurApi.litStatique(v.champ, v.defaut.data());
-            v.valeurs[0] = v.defaut;
+        for (auto& v : stateObj.vals) {
+            v.defaultValue = {};
+            pointerApi.readStatic(v.fieldPtr, v.defaultValue.data());
+            v.valList[0] = v.defaultValue;
         }
-        statiquesGeneriquesActif = 0;
+        activeGenericStaticsSession = 0;
     }
-    void* tableauS = apiCompositionVue.alloueTableau(apiFabriqueEntites.classeObjet, nbRefs);
-    statiquesGeneriquesRefs[s] = tableauS ? vueApi.keep(tableauS, false) : nullptr;
-    if (!statiquesGeneriquesRefs[s]) return false;
+    void* sessionArray = viewCompositionApi.allocArray(entityFactoryApi.objectClass, refCount);
+    genericStaticsRefs[s] = sessionArray ? viewApi.keep(sessionArray, false) : nullptr;
+    if (!genericStaticsRefs[s]) return false;
 
-    void** refsS = DonneesReferencesFabrique(tableauS);
+    void** refsS = FactoryReferenceSlots(sessionArray);
     // While another view is active, the host's collection references live in its saved slot.
-    void** refsA = statiquesGeneriquesActif != 0
-        ? DonneesReferencesFabrique(vueApi.target(statiquesGeneriquesRefs[0])) : nullptr;
-    size_t nbConstructeurs = 0;
-    for (size_t i = 0; i < etat.refs.size(); ++i) {
-        const auto& entree = etat.refs[i];
-        void* valeurA = nullptr;
+    void** refsA = activeGenericStaticsSession != 0
+        ? FactoryReferenceSlots(viewApi.target(genericStaticsRefs[0])) : nullptr;
+    size_t ctorCount = 0;
+    for (size_t i = 0; i < stateObj.refs.size(); ++i) {
+        const auto& entryItem = stateObj.refs[i];
+        void* hostValue = nullptr;
         if (refsA) {
-            valeurA = refsA[i];
+            hostValue = refsA[i];
         } else {
-            pointeurApi.litStatique(entree.champ, &valeurA);
+            pointerApi.readStatic(entryItem.fieldPtr, &hostValue);
         }
-        const bool doitAllouer = entree.allouePourB
-            || (valeurA != nullptr && EstCollectionConstructible(entree.classeType));
-        if (!doitAllouer) continue;
-        const void* ctor = entree.classeType ? vueApi.method(entree.classeType, ".ctor", 0) : nullptr;
-        void* objet = ctor ? pointeurApi.alloueObjet(entree.classeType) : nullptr;
+        const bool shouldAllocate = entryItem.allocForSecondary
+            || (hostValue != nullptr && IsConstructibleCollection(entryItem.typeClass));
+        if (!shouldAllocate) continue;
+        const void* ctor = entryItem.typeClass ? viewApi.method(entryItem.typeClass, ".ctor", 0) : nullptr;
+        void* objPtr = ctor ? pointerApi.allocObject(entryItem.typeClass) : nullptr;
         void* exception = nullptr;
-        if (objet) pointeurApi.appelle(ctor, objet, nullptr, &exception);
-        if (!objet || exception) {
-            LibereStatiquesGeneriques(s);
+        if (objPtr) pointerApi.invoke(ctor, objPtr, nullptr, &exception);
+        if (!objPtr || exception) {
+            ReleaseGenericStatics(s);
             char errMsg[128]{};
             _snprintf_s(errMsg, sizeof(errMsg), _TRUNCATE,
                         "statics=collection_init_failed session=%c field=%s",
-                        LettreSession(s), entree.label[0] ? entree.label.data() : "?");
+                        SessionLetter(s), entryItem.label[0] ? entryItem.label.data() : "?");
             Log(errMsg);
             return false;
         }
-        apiCompositionVue.ecritElement(tableauS, &refsS[i], objet);
-        ++nbConstructeurs;
-        if (entree.seedActionBarLines && !SeedActionBarLines(entree.classeType, objet)) {
-            LibereStatiquesGeneriques(s);
+        viewCompositionApi.writeArrayElement(sessionArray, &refsS[i], objPtr);
+        ++ctorCount;
+        if (entryItem.seedActionBarLines && !SeedActionBarLines(entryItem.typeClass, objPtr)) {
+            ReleaseGenericStatics(s);
             static bool reported = false;
             if (!reported) {
                 reported = true;
@@ -1201,44 +1201,44 @@ bool PrepareStatiquesGeneriques(int s) {
             return false;
         }
     }
-    for (auto& v : etat.vals) {
-        v.valeurs[s] = v.defaut;
+    for (auto& v : stateObj.vals) {
+        v.valList[s] = v.defaultValue;
     }
     char message[160]{};
     _snprintf_s(message, sizeof(message), _TRUNCATE,
                 "statics=session_isolated session=%c refs=%zu vals=%zu ctors=%zu",
-                LettreSession(s), etat.refs.size(), etat.vals.size(), nbConstructeurs);
+                SessionLetter(s), stateObj.refs.size(), stateObj.vals.size(), ctorCount);
     LogVerbose(message);
     return true;
 }
 
-void ChangeStatiquesGeneriques(int compte) {
-    if (!EstSessionValide(compte) || !statiquesGeneriquesRefs[0] || !statiquesGeneriquesRefs[compte]
-        || compte == statiquesGeneriquesActif) return;
-    auto& etat = apiStatiquesGeneriques;
-    void* tableauSortie = vueApi.target(statiquesGeneriquesRefs[statiquesGeneriquesActif]);
-    void** refsSortie = DonneesReferencesFabrique(tableauSortie);
-    void** refsEntree = DonneesReferencesFabrique(vueApi.target(statiquesGeneriquesRefs[compte]));
-    for (size_t i = 0; i < etat.refs.size(); ++i) {
-        void* champ = etat.refs[i].champ;
-        void* valeur = nullptr;
-        pointeurApi.litStatique(champ, &valeur);
+void SwitchGenericStatics(int accountSlot) {
+    if (!IsValidSession(accountSlot) || !genericStaticsRefs[0] || !genericStaticsRefs[accountSlot]
+        || accountSlot == activeGenericStaticsSession) return;
+    auto& stateObj = genericStaticsApi;
+    void* exitArray = viewApi.target(genericStaticsRefs[activeGenericStaticsSession]);
+    void** outRefs = FactoryReferenceSlots(exitArray);
+    void** inRefs = FactoryReferenceSlots(viewApi.target(genericStaticsRefs[accountSlot]));
+    for (size_t i = 0; i < stateObj.refs.size(); ++i) {
+        void* fieldPtr = stateObj.refs[i].fieldPtr;
+        void* fieldVal = nullptr;
+        pointerApi.readStatic(fieldPtr, &fieldVal);
         // Avoid crossing the Unity API for identical references, including shared nulls.
-        if (refsSortie[i] != valeur) {
-            apiCompositionVue.ecritElement(tableauSortie, &refsSortie[i], valeur);
+        if (outRefs[i] != fieldVal) {
+            viewCompositionApi.writeArrayElement(exitArray, &outRefs[i], fieldVal);
         }
-        if (refsEntree[i] != valeur) {
-            apiInterface.ecritStatique(champ, refsEntree[i]);
+        if (inRefs[i] != fieldVal) {
+            uiApi.writeStatic(fieldPtr, inRefs[i]);
         }
     }
-    for (auto& v : etat.vals) {
-        auto& sortie = v.valeurs[statiquesGeneriquesActif];
-        pointeurApi.litStatique(v.champ, sortie.data());
-        if (sortie == v.valeurs[compte]) continue;
-        auto tampon = v.valeurs[compte];
-        apiInterface.ecritStatique(v.champ, tampon.data());
+    for (auto& v : stateObj.vals) {
+        auto& output = v.valList[activeGenericStaticsSession];
+        pointerApi.readStatic(v.fieldPtr, output.data());
+        if (output == v.valList[accountSlot]) continue;
+        auto scratchBuf = v.valList[accountSlot];
+        uiApi.writeStatic(v.fieldPtr, scratchBuf.data());
     }
-    statiquesGeneriquesActif = compte;
+    activeGenericStaticsSession = accountSlot;
 }
 
 #endif // DOFUS_SHARED_ENGINE

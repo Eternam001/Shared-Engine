@@ -14,30 +14,30 @@ namespace shared_engine {
 namespace {
 
 const void* fnPlayMusicInnerEzn = nullptr;
-const void* methodePlayMusicInnerEzn = nullptr;
+const void* playMusicInnerEznMethod = nullptr;
 const void* fnPlayAmbInnerEzn = nullptr;
-const void* methodePlayAmbInnerEzn = nullptr;
+const void* playAmbInnerEznMethod = nullptr;
 const void* fnReleaseMusicInstanceOrig = nullptr;
-const void* methodeReleaseMusicInstanceOrig = nullptr;
-std::uint64_t fmodMusiqueActiveInst = 0;
-void* fmodMusiqueActiveGuid = nullptr;
-std::uint64_t fmodAmbianceActiveInst = 0;
-void* fmodAmbianceActiveGuid = nullptr;
-bool audioAutoriseReleaseInterne = false;
-int nbLogsPisteAudio = 0;
+const void* origReleaseMusicInstanceMethod = nullptr;
+std::uint64_t fmodActiveMusicInst = 0;
+void* fmodActiveMusicGuid = nullptr;
+std::uint64_t fmodActiveAmbienceInst = 0;
+void* fmodActiveAmbienceGuid = nullptr;
+bool audioAllowInternalRelease = false;
+int audioTrackLogCount = 0;
 
-void ExtraitPrefixeGuidAudio(void* str, char* out, size_t cap) {
+void ExtractAudioGuidPrefix(void* str, char* out, size_t cap) {
     if (!out || cap == 0) return;
     out[0] = '\0';
     if (!str) {
         _snprintf_s(out, cap, _TRUNCATE, "null");
         return;
     }
-    if (!apiMondePrete || !apiMonde.longueurChaine || !il2cppStringChars) {
+    if (!worldApiReady || !worldApi.getStringLength || !il2cppStringChars) {
         _snprintf_s(out, cap, _TRUNCATE, "?");
         return;
     }
-    const int len = apiMonde.longueurChaine(str);
+    const int len = worldApi.getStringLength(str);
     if (len <= 0 || len > 128) {
         _snprintf_s(out, cap, _TRUNCATE, "len=%d", len);
         return;
@@ -52,19 +52,19 @@ void ExtraitPrefixeGuidAudio(void* str, char* out, size_t cap) {
     out[n] = '\0';
 }
 
-void LibereInstanceFmodDirecte(std::uint64_t inst) {
+void ReleaseDirectFmodInstance(std::uint64_t inst) {
     if (inst == 0) return;
-    const bool prev = audioAutoriseReleaseInterne;
-    audioAutoriseReleaseInterne = true;
+    const bool prev = audioAllowInternalRelease;
+    audioAllowInternalRelease = true;
     __try {
         if (fnReleaseMusicInstanceOrig) {
             reinterpret_cast<void (*)(std::uint64_t, const void*)>(fnReleaseMusicInstanceOrig)(
-                inst, methodeReleaseMusicInstanceOrig);
-        } else if (apiAudio.releaseMusicInstance) {
-            apiAudio.releaseMusicInstance(inst, nullptr);
+                inst, origReleaseMusicInstanceMethod);
+        } else if (audioApi.releaseMusicInstance) {
+            audioApi.releaseMusicInstance(inst, nullptr);
         }
     } __finally {
-        audioAutoriseReleaseInterne = prev;
+        audioAllowInternalRelease = prev;
     }
 }
 
@@ -73,47 +73,47 @@ void LibereInstanceFmodDirecte(std::uint64_t inst) {
 namespace audio {
 
 void* AudioHandleTarget(void* handle) {
-    return handle ? vueApi.target(handle) : nullptr;
+    return handle ? viewApi.target(handle) : nullptr;
 }
 
 void ReleaseAudioHandle(void*& handle) {
-    if (handle) vueApi.release(std::exchange(handle, nullptr));
+    if (handle) viewApi.release(std::exchange(handle, nullptr));
 }
 
-int SessionDeEzn(void* service) {
-    if (!service || !apiAudioPrete || !apiAudio.champBusEzn) return SESSION_INDETERMINEE;
+int SessionFromEzn(void* service) {
+    if (!service || !audioApiReady || !audioApi.eznBusField) return UNKNOWN_SESSION;
     void* bus = nullptr;
-    api.fieldGetValue(service, apiAudio.champBusEzn, &bus);
-    if (!bus) return SESSION_INDETERMINEE;
-    return SessionDuBusVisuel(bus);
+    api.fieldGetValue(service, audioApi.eznBusField, &bus);
+    if (!bus) return UNKNOWN_SESSION;
+    return SessionFromVisualBus(bus);
 }
 
-bool ChainesAudioEgales(void* a, void* b) {
+bool AudioStringsEqual(void* a, void* b) {
     if (a == b) return true;
     if (!a || !b) return false;
-    return apiAmorcagePrete && apiAmorcage.chainesEgales
-        && apiAmorcage.chainesEgales(a, b, nullptr);
+    return bootstrapApiReady && bootstrapApi.stringsEqual
+        && bootstrapApi.stringsEqual(a, b, nullptr);
 }
 
-bool EstChaineAudioNonVide(void* s) {
+bool IsNonEmptyAudioString(void* s) {
     if (!s) return false;
-    if (apiMondePrete && apiMonde.longueurChaine) {
-        return apiMonde.longueurChaine(s) > 0;
+    if (worldApiReady && worldApi.getStringLength) {
+        return worldApi.getStringLength(s) > 0;
     }
     return true;
 }
 
-void MetAJourGuidActifFmod(void*& handle, void* guid) {
+void UpdateActiveFmodGuid(void*& handle, void* guid) {
     if (AudioHandleTarget(handle) == guid) return;
     ReleaseAudioHandle(handle);
     if (guid) {
-        handle = vueApi.keep(guid, false);
+        handle = viewApi.keep(guid, false);
     }
 }
 
 void RememberTrackPlayer(bool ambience, const void* original, const void* method) {
     auto& player = ambience ? fnPlayAmbInnerEzn : fnPlayMusicInnerEzn;
-    auto& metadata = ambience ? methodePlayAmbInnerEzn : methodePlayMusicInnerEzn;
+    auto& metadata = ambience ? playAmbInnerEznMethod : playMusicInnerEznMethod;
     if (!player) {
         player = original;
         metadata = method;
@@ -121,77 +121,77 @@ void RememberTrackPlayer(bool ambience, const void* original, const void* method
 }
 
 bool HasTrackPlayer() { return fnPlayMusicInnerEzn || fnPlayAmbInnerEzn; }
-bool MusicPlaying() { return fmodMusiqueActiveInst != 0; }
-bool AmbiencePlaying() { return fmodAmbianceActiveInst != 0; }
-void* ActiveMusicGuid() { return AudioHandleTarget(fmodMusiqueActiveGuid); }
+bool MusicPlaying() { return fmodActiveMusicInst != 0; }
+bool AmbiencePlaying() { return fmodActiveAmbienceInst != 0; }
+void* ActiveMusicGuid() { return AudioHandleTarget(fmodActiveMusicGuid); }
 
 // Each FMOD track is shared. Reusing its handle avoids restarting playback.
 // Return true only when playback changes.
-bool AppliquePisteActiveFmod(void* ezn, void* guid, bool estAmbiance) {
-    std::uint64_t& activeInst = estAmbiance ? fmodAmbianceActiveInst : fmodMusiqueActiveInst;
-    void*& activeGuidHandle = estAmbiance ? fmodAmbianceActiveGuid : fmodMusiqueActiveGuid;
-    void* champInst = estAmbiance ? apiAudio.champAmbianceEzn : apiAudio.champMusiqueEzn;
-    void* champGuid = estAmbiance ? apiAudio.champGuidAmbianceEzn : apiAudio.champGuidMusiqueEzn;
-    const void* fnPlay = estAmbiance ? fnPlayAmbInnerEzn : fnPlayMusicInnerEzn;
-    const void* methodePlay = estAmbiance ? methodePlayAmbInnerEzn : methodePlayMusicInnerEzn;
+bool ApplyActiveFmodTrack(void* ezn, void* guid, bool isAmbience) {
+    std::uint64_t& activeInst = isAmbience ? fmodActiveAmbienceInst : fmodActiveMusicInst;
+    void*& activeGuidHandle = isAmbience ? fmodActiveAmbienceGuid : fmodActiveMusicGuid;
+    void* instField = isAmbience ? audioApi.eznAmbienceField : audioApi.eznMusicField;
+    void* guidField = isAmbience ? audioApi.eznAmbienceGuidField : audioApi.eznMusicGuidField;
+    const void* fnPlay = isAmbience ? fnPlayAmbInnerEzn : fnPlayMusicInnerEzn;
+    const void* playMethod = isAmbience ? playAmbInnerEznMethod : playMusicInnerEznMethod;
 
-    void* activeGuid = activeGuidHandle ? vueApi.target(activeGuidHandle) : nullptr;
-    const bool guidNonVide = EstChaineAudioNonVide(guid);
-    if (guidNonVide && activeInst != 0 && ChainesAudioEgales(activeGuid, guid)) {
-        if (ezn && champInst) {
-            std::uint64_t copie = activeInst;
-            apiAmorcage.ecritChamp(ezn, champInst, &copie);
+    void* activeGuid = activeGuidHandle ? viewApi.target(activeGuidHandle) : nullptr;
+    const bool hasGuid = IsNonEmptyAudioString(guid);
+    if (hasGuid && activeInst != 0 && AudioStringsEqual(activeGuid, guid)) {
+        if (ezn && instField) {
+            std::uint64_t copyVal = activeInst;
+            bootstrapApi.writeField(ezn, instField, &copyVal);
         }
-        if (ezn && champGuid) {
-            apiAmorcage.ecritReference(ezn, champGuid, activeGuid);
+        if (ezn && guidField) {
+            bootstrapApi.writeRefField(ezn, guidField, activeGuid);
         }
         return false;
     }
 
     const std::uint64_t oldInst = activeInst;
-    if (!guidNonVide) {
+    if (!hasGuid) {
         activeInst = 0;
-        MetAJourGuidActifFmod(activeGuidHandle, nullptr);
-        if (oldInst != 0) LibereInstanceFmodDirecte(oldInst);
-        if (ezn && champInst) {
+        UpdateActiveFmodGuid(activeGuidHandle, nullptr);
+        if (oldInst != 0) ReleaseDirectFmodInstance(oldInst);
+        if (ezn && instField) {
             std::uint64_t zero = 0;
-            apiAmorcage.ecritChamp(ezn, champInst, &zero);
+            bootstrapApi.writeField(ezn, instField, &zero);
         }
-        if (ezn && champGuid) {
-            apiAmorcage.ecritReference(ezn, champGuid, nullptr);
+        if (ezn && guidField) {
+            bootstrapApi.writeRefField(ezn, guidField, nullptr);
         }
         return oldInst != 0;
     }
 
     if (!ezn || !fnPlay) return false;
-    if (champGuid) {
-        apiAmorcage.ecritReference(ezn, champGuid, guid);
+    if (guidField) {
+        bootstrapApi.writeRefField(ezn, guidField, guid);
     }
     // Retaining the new track may release the last reference to the old GUID.
-    const bool logMusic = !estAmbiance && nbLogsPisteAudio < 16;
+    const bool logMusic = !isAmbience && audioTrackLogCount < 16;
     char gOld[20]{};
-    if (logMusic) ExtraitPrefixeGuidAudio(activeGuid, gOld, sizeof(gOld));
-    reinterpret_cast<void (*)(void*, void*, const void*)>(fnPlay)(ezn, guid, methodePlay);
+    if (logMusic) ExtractAudioGuidPrefix(activeGuid, gOld, sizeof(gOld));
+    reinterpret_cast<void (*)(void*, void*, const void*)>(fnPlay)(ezn, guid, playMethod);
     std::uint64_t newInst = 0;
-    if (champInst) {
-        api.fieldGetValue(ezn, champInst, &newInst);
+    if (instField) {
+        api.fieldGetValue(ezn, instField, &newInst);
     }
     if (newInst != 0) {
         activeInst = newInst;
-        MetAJourGuidActifFmod(activeGuidHandle, guid);
+        UpdateActiveFmodGuid(activeGuidHandle, guid);
         if (oldInst != 0 && oldInst != newInst) {
-            LibereInstanceFmodDirecte(oldInst);
+            ReleaseDirectFmodInstance(oldInst);
         }
     }
     if (logMusic) {
-        ++nbLogsPisteAudio;
+        ++audioTrackLogCount;
         char gNew[20]{};
-        ExtraitPrefixeGuidAudio(guid, gNew, sizeof(gNew));
-        const int sLog = SessionDeEzn(ezn);
+        ExtractAudioGuidPrefix(guid, gNew, sizeof(gNew));
+        const int sLog = SessionFromEzn(ezn);
         char msg[192]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                     "audio=music_track session=%c old=%s(%llu) new=%s(%llu)",
-                    EstSessionValide(sLog) ? LettreSession(sLog) : '?',
+                    IsValidSession(sLog) ? SessionLetter(sLog) : '?',
                     gOld, static_cast<unsigned long long>(oldInst),
                     gNew, static_cast<unsigned long long>(newInst));
         LogVerbose(msg);
@@ -200,35 +200,35 @@ bool AppliquePisteActiveFmod(void* ezn, void* guid, bool estAmbiance) {
 }
 
 void StopActiveTracks() {
-    if (fmodMusiqueActiveInst != 0) {
-        const std::uint64_t inst = fmodMusiqueActiveInst;
-        fmodMusiqueActiveInst = 0;
-        MetAJourGuidActifFmod(fmodMusiqueActiveGuid, nullptr);
-        LibereInstanceFmodDirecte(inst);
+    if (fmodActiveMusicInst != 0) {
+        const std::uint64_t inst = fmodActiveMusicInst;
+        fmodActiveMusicInst = 0;
+        UpdateActiveFmodGuid(fmodActiveMusicGuid, nullptr);
+        ReleaseDirectFmodInstance(inst);
     }
-    if (fmodAmbianceActiveInst != 0) {
-        const std::uint64_t inst = fmodAmbianceActiveInst;
-        fmodAmbianceActiveInst = 0;
-        MetAJourGuidActifFmod(fmodAmbianceActiveGuid, nullptr);
-        LibereInstanceFmodDirecte(inst);
+    if (fmodActiveAmbienceInst != 0) {
+        const std::uint64_t inst = fmodActiveAmbienceInst;
+        fmodActiveAmbienceInst = 0;
+        UpdateActiveFmodGuid(fmodActiveAmbienceGuid, nullptr);
+        ReleaseDirectFmodInstance(inst);
     }
 }
 
 } // namespace audio
 
-std::uintptr_t AppelLibereMusiqueAudio(std::uint64_t instance, const void* original, const void* methode) {
+std::uintptr_t HandleReleaseAudioMusic(std::uint64_t instance, const void* original, const void* methodInfo) {
     if (GetCurrentThreadId() == mainThread) {
         if (!fnReleaseMusicInstanceOrig) {
             fnReleaseMusicInstanceOrig = original;
-            methodeReleaseMusicInstanceOrig = methode;
+            origReleaseMusicInstanceMethod = methodInfo;
         }
         if (instance == 0) return 0;
-        if (!audioAutoriseReleaseInterne
-            && (instance == fmodMusiqueActiveInst || instance == fmodAmbianceActiveInst)) {
+        if (!audioAllowInternalRelease
+            && (instance == fmodActiveMusicInst || instance == fmodActiveAmbienceInst)) {
             return 1;
         }
     }
-    return reinterpret_cast<std::uint8_t (*)(std::uint64_t, const void*)>(original)(instance, methode);
+    return reinterpret_cast<std::uint8_t (*)(std::uint64_t, const void*)>(original)(instance, methodInfo);
 }
 
 #endif // DOFUS_SHARED_ENGINE

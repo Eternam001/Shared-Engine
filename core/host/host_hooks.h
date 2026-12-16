@@ -5,7 +5,7 @@
 
 namespace shared_engine {
 
-enum class AppelSession : unsigned;
+enum class SessionCall : unsigned;
 struct AddedAccountLaunch;
 
 struct HostConfig {
@@ -35,32 +35,32 @@ bool HasExtraSecondarySessionEnv();
 void ReadHostSecondarySessionsFromEnv();
 
 // Render host lifetime and windows.
-bool HoteUnityNeutre();
-bool ValidationMoteurNeutre();
-void ObserveDemarrageMoteurNeutre();
-HWND SurfaceHoteUnity();
-bool PrepareSurfaceHoteUnity();
-void AvanceHoteUnityNeutre();
-void SignaleFermetureHoteUnityNeutre(int s);
+bool IsNeutralUnityHost();
+bool IsNeutralEngineValidation();
+void ObserveNeutralEngineStartup();
+HWND UnityHostSurface();
+bool PrepareUnityHostSurface();
+void TickNeutralUnityHost();
+void NotifyNeutralUnityHostClosing(int s);
 int ReadRequestedAccountRevision();
 
 // Session and network services.
-bool LieApiComptes(HMODULE game);
-int CompteDuBus(void* bus);
+bool BindAccountsApi(HMODULE game);
+int AccountFromBus(void* bus);
 bool LoadAddedAccountProfile(int slot, const AddedAccountLaunch& account);
-bool ChargeContextesComptes();
+bool LoadAccountContexts();
 bool ReadPendingAccounts(std::uint16_t& outSlotMask, AddedAccountLaunch* outAccounts);
-bool PrepareReseauSecondaire();
+bool PrepareSecondaryNetwork();
 void OnSessionSlotClosed(int s);
-void* ConfigurationEnCache(void* url);
-void RattacheReseauChat(void* connexion, int compte);
-void AppelUrlVideoPartagee(void* composant, void* url, const void* original, const void* methode);
-std::uintptr_t AppelHttpCompte(void* argument, std::uintptr_t suivant, void* proprietaire, AppelSession appel,
-                               const void* original, const void* methode, void* troisieme);
-std::uintptr_t AppelRequeteWebPartagee(void* url, const void* original, const void* methode);
-std::uintptr_t AppelConfiguration(void* argument, void* proprietaire, AppelSession appel,
-                                  const void* original, const void* methode);
-std::uintptr_t AppelCompte(void* argument, std::uintptr_t suivant, void* proprietaire, AppelSession appel,
-                           const void* original, const void* methode, void* troisieme);
+void* CachedConfiguration(void* url);
+void AttachChatNetwork(void* connObj, int accountSlot);
+void HandleSharedVideoUrl(void* compPtr, void* url, const void* original, const void* methodInfo);
+std::uintptr_t HandleAccountHttpCall(void* argument, std::uintptr_t next, void* owner, SessionCall call,
+                               const void* original, const void* methodInfo, void* third);
+std::uintptr_t HandleSharedWebRequest(void* url, const void* original, const void* methodInfo);
+std::uintptr_t HandleConfigurationCall(void* argument, void* owner, SessionCall call,
+                                  const void* original, const void* methodInfo);
+std::uintptr_t HandleAccountCall(void* argument, std::uintptr_t next, void* owner, SessionCall call,
+                           const void* original, const void* methodInfo, void* third);
 
 } // namespace shared_engine

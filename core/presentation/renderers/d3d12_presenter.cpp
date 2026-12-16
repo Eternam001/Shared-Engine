@@ -21,77 +21,77 @@ constexpr UINT NB_BUFFERS_D3D12 = 3;
 std::atomic<bool> deviceLost{false};
 static_assert(MAX_SESSIONS <= 16);
 
-struct PresentateurD3D12 {
+struct D3D12Presenter {
     ID3D12Device* device;
     IDXGIAdapter3* adapter;
     ID3D12DebugCommandQueue* debugQueue;
     // Slot numbers survive window recreation. Event generations must not.
     unsigned generation = 1;
     bool retiringSource = false;
-    ID3D12CommandQueue* fileCommandes;
+    ID3D12CommandQueue* cmdQueue;
     IDXGISwapChain3* swapChain;
     ID3D12DescriptorHeap* rtvHeap;
     ID3D12DescriptorHeap* srvHeap;
     ID3D12RootSignature* rootSignature;
     ID3D12PipelineState* pso;
     std::array<ID3D12Resource*, NB_BUFFERS_D3D12> backBuffers;
-    std::array<ID3D12CommandAllocator*, NB_BUFFERS_D3D12> allocateurs;
-    std::array<UINT64, NB_BUFFERS_D3D12> valeursFence;
-    ID3D12GraphicsCommandList* listeCommandes;
+    std::array<ID3D12CommandAllocator*, NB_BUFFERS_D3D12> cmdAllocators;
+    std::array<UINT64, NB_BUFFERS_D3D12> fenceValues;
+    ID3D12GraphicsCommandList* commandList;
     ID3D12Fence* fence;
     D3D12Completion completion;
-    HANDLE objetLatence;
-    ULONGLONG debutAttenteLatence;
+    HANDLE latencyWaitable;
+    ULONGLONG latencyWaitStart;
     std::atomic<bool> releasePending{false};
-    UINT pasRtv;
-    UINT largeurSwap;
-    UINT hauteurSwap;
-    UINT largeurSource;
-    UINT hauteurSource;
-    UINT drapeauxSwapChain;
-    bool autoriseTearing;
-    bool autoriseDoNotWait;
-    ID3D12Resource* derniereSource;
-    std::atomic<bool> actif{false};
-    std::atomic<bool> enEchec{false};
-    std::atomic<ID3D12Resource*> ressourceSource{nullptr};
-    SharedPresentationExtent tailleCible;
-    std::atomic<std::uint64_t> imagesPresentees{0};
+    UINT rtvStep;
+    UINT swapWidth;
+    UINT swapHeight;
+    UINT sourceWidth;
+    UINT sourceHeight;
+    UINT swapChainFlags;
+    bool allowTearing;
+    bool allowDoNotWait;
+    ID3D12Resource* lastSource;
+    std::atomic<bool> isActiveFlag{false};
+    std::atomic<bool> failedFlag{false};
+    std::atomic<ID3D12Resource*> sourceResource{nullptr};
+    SharedPresentationExtent targetExtent;
+    std::atomic<std::uint64_t> presentedImageCount{0};
     HANDLE threadPresent;
     HANDLE eventPresent;
     HANDLE removalEvent;
-    HANDLE eventPresentFini;
-    std::atomic<bool> arretPresent{false};
+    HANDLE presentDoneEvent;
+    std::atomic<bool> stopPresent{false};
     std::atomic<bool> presentEnCours{false};
-    UINT idxPresentEnCours;
+    UINT activePresentIdx;
     std::uint64_t renderTicksEnCours;
     int session;
-    HWND fenetreDifferee;
+    HWND deferredWindow;
 };
 
-std::array<SRWLOCK, MAX_SESSIONS> verrousPresentateurD3D12 = [] {
+std::array<SRWLOCK, MAX_SESSIONS> d3d12PresenterLocks = [] {
     std::array<SRWLOCK, MAX_SESSIONS> locks{};
     for (auto& lock : locks) InitializeSRWLock(&lock);
     return locks;
 }();
-std::array<PresentateurD3D12, MAX_SESSIONS> presentateursD3D12{};
+std::array<D3D12Presenter, MAX_SESSIONS> d3d12Presenters{};
 
 // Only the Unity main thread owns managed handles, including deferred destruction.
 struct RetiredTargets { void* current; void* replaced; };
 std::array<RetiredTargets, MAX_SESSIONS> retiredTargets{};
 
 void DrainRetiredTargets(int s) {
-    if (presentateursD3D12[s].releasePending.load(std::memory_order_acquire)) return;
+    if (d3d12Presenters[s].releasePending.load(std::memory_order_acquire)) return;
     auto targets = std::exchange(retiredTargets[s], RetiredTargets{});
     for (void* handle : {targets.current, targets.replaced}) {
         if (!handle) continue;
-        void* texture = vueApi.target(handle);
-        if (texture && vueApi.isAlive(texture, nullptr)) vueApi.detruitObjet(texture, nullptr);
-        vueApi.release(handle);
+        void* texture = viewApi.target(handle);
+        if (texture && viewApi.isAlive(texture, nullptr)) viewApi.destroyObject(texture, nullptr);
+        viewApi.release(handle);
     }
 }
 
-void AdvanceGeneration(PresentateurD3D12& d) {
+void AdvanceGeneration(D3D12Presenter& d) {
     d.generation = d.generation == 0x07ffffffu ? 1u : d.generation + 1;
 }
 
@@ -137,11 +137,11 @@ void RecordRemoval(ID3D12Device* device, HRESULT reason) {
     dred->Release();
 }
 
-void RecordFrame(const PresentateurD3D12& d, const char* phase, UINT idx, UINT64 completed, HRESULT hr) {
-    if (!EstSessionSecondaire(d.session)) return;
+void RecordFrame(const D3D12Presenter& d, const char* phase, UINT idx, UINT64 completed, HRESULT hr) {
+    if (!IsSecondarySession(d.session)) return;
     gpu_trace::Store(gpu_trace::frames[d.session],
         "gpu_frame ms=%llu slot=%d phase=%s idx=%u size=%ux%u source=%ux%u fence=%llu completed=%llu unsignaled=%d hr=0x%08lx",
-        GetTickCount64(), d.session, phase, idx, d.largeurSwap, d.hauteurSwap, d.largeurSource, d.hauteurSource,
+        GetTickCount64(), d.session, phase, idx, d.swapWidth, d.swapHeight, d.sourceWidth, d.sourceHeight,
         d.completion.LastSignal(), completed, d.completion.NeedsSignal(), static_cast<unsigned long>(hr));
 }
 
@@ -244,26 +244,26 @@ constexpr std::uint8_t PS_DXBC[] = {
 };
 
 
-bool ResoutIcallsD3D12() {
-    if (vueApi.pointeurTextureNatifIcall && vueApi.evenementPluginGlIcall) return true;
-    if (!vueApi.resolveIcall) return false;
+bool ResolveD3D12Icalls() {
+    if (viewApi.nativeTexturePtrIcall && viewApi.glPluginEventIcall) return true;
+    if (!viewApi.resolveIcall) return false;
     // UnityPlayer can still expose native calls for GetNativeTexturePtr and IssuePluginEvent
     // when the managed methods have been stripped.
-    void* fnTex = vueApi.resolveIcall("UnityEngine.Texture::GetNativeTexturePtr_Injected");
-    void* fnGl = vueApi.resolveIcall("UnityEngine.GL::GLIssuePluginEvent");
+    void* fnTex = viewApi.resolveIcall("UnityEngine.Texture::GetNativeTexturePtr_Injected");
+    void* fnGl = viewApi.resolveIcall("UnityEngine.GL::GLIssuePluginEvent");
     if (!fnTex || !fnGl) return false;
-    std::memcpy(&vueApi.pointeurTextureNatifIcall, &fnTex, sizeof(fnTex));
-    std::memcpy(&vueApi.evenementPluginGlIcall, &fnGl, sizeof(fnGl));
+    std::memcpy(&viewApi.nativeTexturePtrIcall, &fnTex, sizeof(fnTex));
+    std::memcpy(&viewApi.glPluginEventIcall, &fnGl, sizeof(fnGl));
     return true;
 }
 
 
-ID3D12Resource* PointeurTextureNatifD3D12(void* textureUnity) {
-    if (!textureUnity || !vueApi.pointeurTextureNatifIcall) return nullptr;
-    void* natif = PointeurNatifUnity(textureUnity);
-    if (!natif) return nullptr;
+ID3D12Resource* GetD3D12NativeTexturePtr(void* textureUnity) {
+    if (!textureUnity || !viewApi.nativeTexturePtrIcall) return nullptr;
+    void* nativePtr = UnityNativePointer(textureUnity);
+    if (!nativePtr) return nullptr;
     __try {
-        return reinterpret_cast<ID3D12Resource*>(vueApi.pointeurTextureNatifIcall(natif));
+        return reinterpret_cast<ID3D12Resource*>(viewApi.nativeTexturePtrIcall(nativePtr));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
@@ -271,34 +271,34 @@ ID3D12Resource* PointeurTextureNatifD3D12(void* textureUnity) {
 
 
 template <typename T>
-void RelacheCom(T*& objet) {
-    if (objet) {
-        objet->Release();
-        objet = nullptr;
+void ReleaseComPtr(T*& objPtr) {
+    if (objPtr) {
+        objPtr->Release();
+        objPtr = nullptr;
     }
 }
 
 
-int AssigneRessourceSourceD3D12(int s, ID3D12Resource* rt) {
-    auto& d = presentateursD3D12[s];
-    if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D12[s])) return 0;
+int AssignD3D12SourceResource(int s, ID3D12Resource* rt) {
+    auto& d = d3d12Presenters[s];
+    if (!TryAcquireSRWLockExclusive(&d3d12PresenterLocks[s])) return 0;
     int eventId = 0;
     ID3D12Resource* previous = nullptr;
-    if (d.actif.load() && !d.enEchec.load() && !deviceLost.load()) {
-        if (d.ressourceSource.load() != rt) {
+    if (d.isActiveFlag.load() && !d.failedFlag.load() && !deviceLost.load()) {
+        if (d.sourceResource.load() != rt) {
             rt->AddRef();
-            previous = d.ressourceSource.exchange(rt);
+            previous = d.sourceResource.exchange(rt);
             AdvanceGeneration(d);
         }
         eventId = static_cast<int>((d.generation << 4) | static_cast<unsigned>(s));
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
     if (previous) previous->Release();
     return eventId;
 }
 
 
-void LogErreurD3D12(int s, const char* op, HRESULT hr, ID3D12Device* device) {
+void LogD3D12Error(int s, const char* op, HRESULT hr, ID3D12Device* device) {
     HRESULT reason = S_OK;
     if (device) {
         __try {
@@ -314,64 +314,64 @@ void LogErreurD3D12(int s, const char* op, HRESULT hr, ID3D12Device* device) {
     }
     char msg[160]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=d3d12_error session=%c op=%s hr=0x%08lx reason=0x%08lx",
-                EstSessionValide(s) ? LettreSession(s) : '?', op ? op : "?",
+                IsValidSession(s) ? SessionLetter(s) : '?', op ? op : "?",
                 static_cast<unsigned long>(hr), static_cast<unsigned long>(reason));
     TryLog(msg);
 }
 
 
 template<class SwapChain>
-void ExecutePresentD3D12(PresentateurD3D12& d, SwapChain* swapChain, UINT idx, std::uint64_t renderTicks) {
-    const UINT drapeauxBase = d.autoriseTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+void ExecutePresentD3D12(D3D12Presenter& d, SwapChain* swapChain, UINT idx, std::uint64_t renderTicks) {
+    const UINT baseFlags = d.allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
     // Prefer a nonblocking Present to keep DWM waits off the render path.
     // Some drivers only accept the base flags.
-    const bool utiliseDoNotWait = d.autoriseDoNotWait;
-    const UINT drapeauxPresent = drapeauxBase | (utiliseDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
+    const bool useDoNotWait = d.allowDoNotWait;
+    const UINT presentFlags = baseFlags | (useDoNotWait ? DXGI_PRESENT_DO_NOT_WAIT : 0);
     // DXGI may wait for the window thread. Never hold a lock needed by WM_CLOSE
     // across Present. Each view owns its fence, even on a shared command queue.
-    const std::uint64_t tPres0 = PerfHorloge();
-    HRESULT hrPresent = swapChain->Present(0, drapeauxPresent);
-    if (hrPresent == DXGI_ERROR_INVALID_CALL && utiliseDoNotWait) {
-        d.autoriseDoNotWait = false;
-        hrPresent = swapChain->Present(0, drapeauxBase);
+    const std::uint64_t presStartTick = PerfClock();
+    HRESULT hrPresent = swapChain->Present(0, presentFlags);
+    if (hrPresent == DXGI_ERROR_INVALID_CALL && useDoNotWait) {
+        d.allowDoNotWait = false;
+        hrPresent = swapChain->Present(0, baseFlags);
     }
-    const auto presentTicks = PerfHorloge() - tPres0;
+    const auto presentTicks = PerfClock() - presStartTick;
     // The allocator is in use once commands are submitted, even if Present fails.
-    if (!d.completion.Signal(*d.fileCommandes, *d.fence)) {
-        if (FAILED(hrPresent)) LogErreurD3D12(d.session, "present", hrPresent, d.device);
-        LogErreurD3D12(d.session, "signal", d.completion.SignalResult(), d.device);
-        d.enEchec.store(true, std::memory_order_release);
+    if (!d.completion.Signal(*d.cmdQueue, *d.fence)) {
+        if (FAILED(hrPresent)) LogD3D12Error(d.session, "present", hrPresent, d.device);
+        LogD3D12Error(d.session, "signal", d.completion.SignalResult(), d.device);
+        d.failedFlag.store(true, std::memory_order_release);
         return;
     }
-    d.valeursFence[idx] = d.completion.LastSignal();
+    d.fenceValues[idx] = d.completion.LastSignal();
     RecordFrame(d, "present", idx, d.fence->GetCompletedValue(), hrPresent);
     if (hrPresent == DXGI_STATUS_OCCLUDED) {
-        PerfEnregistreSkipD3D12();
+        RecordD3D12SkipPerf();
     } else if (SUCCEEDED(hrPresent)) {
-        d.imagesPresentees.fetch_add(1, std::memory_order_release);
-        PerfEnregistreRenderThreadD3D12(renderTicks, presentTicks);
+        d.presentedImageCount.fetch_add(1, std::memory_order_release);
+        RecordD3D12RenderThreadPerf(renderTicks, presentTicks);
     } else if (hrPresent == DXGI_ERROR_WAS_STILL_DRAWING) {
-        PerfEnregistreSkipD3D12();
+        RecordD3D12SkipPerf();
     } else {
-        LogErreurD3D12(d.session, "present", hrPresent, d.device);
-        d.enEchec.store(true, std::memory_order_release);
+        LogD3D12Error(d.session, "present", hrPresent, d.device);
+        d.failedFlag.store(true, std::memory_order_release);
     }
 }
 
 
-void TerminePresentationD3D12(PresentateurD3D12& d) {
+void FinishD3D12Presentation(D3D12Presenter& d) {
     __try {
-        if (!deviceLost.load()) ExecutePresentD3D12(d, d.swapChain, d.idxPresentEnCours, d.renderTicksEnCours);
-        else d.enEchec.store(true);
+        if (!deviceLost.load()) ExecutePresentD3D12(d, d.swapChain, d.activePresentIdx, d.renderTicksEnCours);
+        else d.failedFlag.store(true);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         gpu_trace::Event(d.session, "present_exception", static_cast<HRESULT>(GetExceptionCode()));
-        d.enEchec.store(true, std::memory_order_release);
+        d.failedFlag.store(true, std::memory_order_release);
     }
     // Publish the fence and allocator updates before allowing reuse or teardown.
     d.presentEnCours.store(false, std::memory_order_release);
 }
 
-void ArmRemovalEvent(PresentateurD3D12& d) {
+void ArmRemovalEvent(D3D12Presenter& d) {
     // Removal signals all fences to UINT64_MAX, even if Unity's own swapchain
     // detects it first and all secondary windows are asleep.
     d.removalEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -385,45 +385,45 @@ void ArmRemovalEvent(PresentateurD3D12& d) {
 }
 
 DWORD WINAPI ThreadPresentD3D12(LPVOID param) {
-    auto* d = static_cast<PresentateurD3D12*>(param);
+    auto* d = static_cast<D3D12Presenter*>(param);
     const HANDLE events[]{d->eventPresent, d->removalEvent};
     DWORD count = d->removalEvent ? 2 : 1;
     for (;;) {
         const DWORD wait = WaitForMultipleObjects(count, events, FALSE, INFINITE);
         if (wait == WAIT_OBJECT_0 + 1) {
             count = 1; // Removal is permanent. Keep servicing the ordinary shutdown handshake.
-            LogErreurD3D12(d->session, "device_event", DXGI_ERROR_DEVICE_REMOVED, d->device);
-            d->enEchec.store(true, std::memory_order_release);
+            LogD3D12Error(d->session, "device_event", DXGI_ERROR_DEVICE_REMOVED, d->device);
+            d->failedFlag.store(true, std::memory_order_release);
             continue;
         }
         if (wait != WAIT_OBJECT_0) break;
-        if (d->arretPresent.load(std::memory_order_acquire)) break;
+        if (d->stopPresent.load(std::memory_order_acquire)) break;
         if (d->presentEnCours.load(std::memory_order_acquire)) {
-            TerminePresentationD3D12(*d);
-            if (d->eventPresentFini) SetEvent(d->eventPresentFini);
+            FinishD3D12Presentation(*d);
+            if (d->presentDoneEvent) SetEvent(d->presentDoneEvent);
         }
     }
     return 0;
 }
 
 
-bool LibereRessourcesD3D12SousVerrou(int s, HWND* fenetreADetruire = nullptr) {
-    auto& d = presentateursD3D12[s];
-    if (d.actif.exchange(false)) {
+bool ReleaseD3D12ResourcesLocked(int s, HWND* windowToDestroy = nullptr) {
+    auto& d = d3d12Presenters[s];
+    if (d.isActiveFlag.exchange(false)) {
         AdvanceGeneration(d);
         gpu_trace::Mark(gpu_trace::activeMask, s, false);
         gpu_trace::Event(s, "close");
     }
-    d.enEchec.store(false, std::memory_order_release);
+    d.failedFlag.store(false, std::memory_order_release);
     // Leave the HWND and its swap chain alive until both Present and the GPU
     // have finished. The window thread must remain available to service DXGI.
     if (d.presentEnCours.load(std::memory_order_acquire)
-        || (d.fence && !d.completion.CanRelease(*d.fileCommandes, *d.fence))) {
+        || (d.fence && !d.completion.CanRelease(*d.cmdQueue, *d.fence))) {
         d.releasePending.store(true, std::memory_order_release);
         return false;
     }
     if (d.threadPresent) {
-        d.arretPresent.store(true, std::memory_order_release);
+        d.stopPresent.store(true, std::memory_order_release);
         if (d.eventPresent) SetEvent(d.eventPresent);
         // Only an idle worker reaches this join. Keep its events alive on timeout.
         if (WaitForSingleObject(d.threadPresent, 50) != WAIT_OBJECT_0) {
@@ -438,57 +438,57 @@ bool LibereRessourcesD3D12SousVerrou(int s, HWND* fenetreADetruire = nullptr) {
         CloseHandle(d.eventPresent);
         d.eventPresent = nullptr;
     }
-    if (d.eventPresentFini) {
-        CloseHandle(d.eventPresentFini);
-        d.eventPresentFini = nullptr;
+    if (d.presentDoneEvent) {
+        CloseHandle(d.presentDoneEvent);
+        d.presentDoneEvent = nullptr;
     }
-    d.arretPresent.store(false, std::memory_order_release);
+    d.stopPresent.store(false, std::memory_order_release);
     d.presentEnCours.store(false, std::memory_order_release);
-    d.idxPresentEnCours = 0;
+    d.activePresentIdx = 0;
     d.renderTicksEnCours = 0;
-    ID3D12Resource* ancienneSource = d.ressourceSource.exchange(nullptr, std::memory_order_acq_rel);
-    if (ancienneSource) ancienneSource->Release();
-    RelacheCom(d.derniereSource);
-    for (auto& buf : d.backBuffers) RelacheCom(buf);
-    for (auto& alloc : d.allocateurs) RelacheCom(alloc);
-    RelacheCom(d.listeCommandes);
-    RelacheCom(d.pso);
-    RelacheCom(d.rootSignature);
-    RelacheCom(d.srvHeap);
-    RelacheCom(d.rtvHeap);
-    RelacheCom(d.swapChain);
-    RelacheCom(d.fence);
+    ID3D12Resource* prevSource = d.sourceResource.exchange(nullptr, std::memory_order_acq_rel);
+    if (prevSource) prevSource->Release();
+    ReleaseComPtr(d.lastSource);
+    for (auto& buf : d.backBuffers) ReleaseComPtr(buf);
+    for (auto& alloc : d.cmdAllocators) ReleaseComPtr(alloc);
+    ReleaseComPtr(d.commandList);
+    ReleaseComPtr(d.pso);
+    ReleaseComPtr(d.rootSignature);
+    ReleaseComPtr(d.srvHeap);
+    ReleaseComPtr(d.rtvHeap);
+    ReleaseComPtr(d.swapChain);
+    ReleaseComPtr(d.fence);
     if (d.removalEvent) {
         CloseHandle(d.removalEvent);
         d.removalEvent = nullptr;
     }
-    if (d.objetLatence) {
-        CloseHandle(d.objetLatence);
-        d.objetLatence = nullptr;
+    if (d.latencyWaitable) {
+        CloseHandle(d.latencyWaitable);
+        d.latencyWaitable = nullptr;
     }
-    RelacheCom(d.debugQueue);
-    RelacheCom(d.adapter);
-    RelacheCom(d.fileCommandes);
-    RelacheCom(d.device);
-    d.valeursFence = {};
-    d.debutAttenteLatence = 0;
+    ReleaseComPtr(d.debugQueue);
+    ReleaseComPtr(d.adapter);
+    ReleaseComPtr(d.cmdQueue);
+    ReleaseComPtr(d.device);
+    d.fenceValues = {};
+    d.latencyWaitStart = 0;
     d.completion = {};
     d.retiringSource = false;
-    d.pasRtv = 0;
-    d.largeurSwap = 0;
-    d.hauteurSwap = 0;
-    d.largeurSource = 0;
-    d.hauteurSource = 0;
-    d.drapeauxSwapChain = 0;
-    d.autoriseTearing = false;
-    d.autoriseDoNotWait = false;
-    d.tailleCible.Store(0, 0);
-    d.imagesPresentees.store(0, std::memory_order_release);
+    d.rtvStep = 0;
+    d.swapWidth = 0;
+    d.swapHeight = 0;
+    d.sourceWidth = 0;
+    d.sourceHeight = 0;
+    d.swapChainFlags = 0;
+    d.allowTearing = false;
+    d.allowDoNotWait = false;
+    d.targetExtent.Store(0, 0);
+    d.presentedImageCount.store(0, std::memory_order_release);
     d.session = 0;
-    if (fenetreADetruire) {
-        *fenetreADetruire = d.fenetreDifferee;
+    if (windowToDestroy) {
+        *windowToDestroy = d.deferredWindow;
     }
-    d.fenetreDifferee = nullptr;
+    d.deferredWindow = nullptr;
     return true;
 }
 
@@ -497,33 +497,33 @@ bool LibereRessourcesD3D12SousVerrou(int s, HWND* fenetreADetruire = nullptr) {
 bool D3D12DeviceLost() { return deviceLost.load(std::memory_order_acquire); }
 
 void InvalidateD3D12Source(int s) {
-    if (!EstPresentateurD3D12Actif(s)) return;
-    auto& d = presentateursD3D12[s];
-    AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    if (!IsD3D12PresenterActive(s)) return;
+    auto& d = d3d12Presenters[s];
+    AcquireSRWLockExclusive(&d3d12PresenterLocks[s]);
     AdvanceGeneration(d);
-    auto* src = d.ressourceSource.exchange(nullptr);
-    d.retiringSource = d.derniereSource != nullptr;
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    auto* src = d.sourceResource.exchange(nullptr);
+    d.retiringSource = d.lastSource != nullptr;
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
     if (src) src->Release();
     gpu_trace::Event(s, "source_detached");
 }
 
 bool CanRetireD3D12Source(int s) {
-    if (!EstSessionSecondaire(s)) return true;
-    if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D12[s])) return false;
-    auto& d = presentateursD3D12[s];
+    if (!IsSecondarySession(s)) return true;
+    if (!TryAcquireSRWLockExclusive(&d3d12PresenterLocks[s])) return false;
+    auto& d = d3d12Presenters[s];
     if (d.retiringSource && !d.presentEnCours.load(std::memory_order_acquire)
         && !d.completion.NeedsSignal() && d.fence && d.fence->GetCompletedValue() >= d.completion.LastSignal()) {
-        RelacheCom(d.derniereSource);
+        ReleaseComPtr(d.lastSource);
         d.retiringSource = false;
     }
     const bool retired = !d.retiringSource && !d.releasePending.load();
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
     return retired;
 }
 
 bool DeferD3D12Targets(int s, void* current, void* replaced) {
-    if (!EstSessionSecondaire(s) || !presentateursD3D12[s].releasePending.load()) return false;
+    if (!IsSecondarySession(s) || !d3d12Presenters[s].releasePending.load()) return false;
     auto& retired = retiredTargets[s];
     // A replacement view cannot submit until the previous presenter has retired.
     if (retired.current || retired.replaced) return false;
@@ -531,66 +531,66 @@ bool DeferD3D12Targets(int s, void* current, void* replaced) {
     return true;
 }
 
-void RedimensionnePresentateurD3D12(int s, std::uint32_t width, std::uint32_t height) {
-    if (EstSessionSecondaire(s)) presentateursD3D12[s].tailleCible.Store(width, height);
+void ResizeD3D12Presenter(int s, std::uint32_t width, std::uint32_t height) {
+    if (IsSecondarySession(s)) d3d12Presenters[s].targetExtent.Store(width, height);
 }
 
 
-bool EstPresentateurD3D12Actif(int s) {
-    return EstSessionSecondaire(s) && presentateursD3D12[s].actif.load(std::memory_order_acquire);
+bool IsD3D12PresenterActive(int s) {
+    return IsSecondarySession(s) && d3d12Presenters[s].isActiveFlag.load(std::memory_order_acquire);
 }
 
 
-D3D12PresentationStatus EtatPresentationD3D12(int s) {
-    if (!EstSessionSecondaire(s)) return {};
-    const auto& d = presentateursD3D12[s];
-    const bool active = d.actif.load(std::memory_order_acquire);
-    return {active, d.enEchec.load(std::memory_order_acquire) || (active && D3D12DeviceLost()),
-            d.imagesPresentees.load(std::memory_order_acquire)};
+D3D12PresentationStatus GetD3D12PresentationStatus(int s) {
+    if (!IsSecondarySession(s)) return {};
+    const auto& d = d3d12Presenters[s];
+    const bool active = d.isActiveFlag.load(std::memory_order_acquire);
+    return {active, d.failedFlag.load(std::memory_order_acquire) || (active && D3D12DeviceLost()),
+            d.presentedImageCount.load(std::memory_order_acquire)};
 }
 
 
-void FermePresentateurD3D12(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    HWND aDetruire = nullptr;
-    AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    LibereRessourcesD3D12SousVerrou(s, &aDetruire);
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+void CloseD3D12Presenter(int s) {
+    if (!IsSecondarySession(s)) return;
+    HWND toDestroy = nullptr;
+    AcquireSRWLockExclusive(&d3d12PresenterLocks[s]);
+    ReleaseD3D12ResourcesLocked(s, &toDestroy);
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
     DrainRetiredTargets(s);
-    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+    if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
 }
 
-bool DiffereDestructionFenetreD3D12(int s, HWND window) {
-    if (!EstSessionSecondaire(s) || !window) return false;
-    AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    auto& d = presentateursD3D12[s];
-    const bool enAttente = d.releasePending.load(std::memory_order_acquire);
-    if (enAttente) {
-        d.fenetreDifferee = window;
+bool DeferD3D12WindowDestruction(int s, HWND window) {
+    if (!IsSecondarySession(s) || !window) return false;
+    AcquireSRWLockExclusive(&d3d12PresenterLocks[s]);
+    auto& d = d3d12Presenters[s];
+    const bool pendingFlag = d.releasePending.load(std::memory_order_acquire);
+    if (pendingFlag) {
+        d.deferredWindow = window;
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    return enAttente;
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
+    return pendingFlag;
 }
 
 void ReleaseCompletedPresenters() {
-    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-        const auto& d = presentateursD3D12[s];
-        if (d.actif.load() && !D3D12DeviceLost()) SampleBudget(d.adapter);
-        auto& pending = presentateursD3D12[s].releasePending;
+    for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+        const auto& d = d3d12Presenters[s];
+        if (d.isActiveFlag.load() && !D3D12DeviceLost()) SampleBudget(d.adapter);
+        auto& pending = d3d12Presenters[s].releasePending;
         if (!pending.load(std::memory_order_acquire)) continue;
-        if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D12[s])) continue;
-        HWND aDetruire = nullptr;
-        if (pending.load(std::memory_order_relaxed)) LibereRessourcesD3D12SousVerrou(s, &aDetruire);
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+        if (!TryAcquireSRWLockExclusive(&d3d12PresenterLocks[s])) continue;
+        HWND toDestroy = nullptr;
+        if (pending.load(std::memory_order_relaxed)) ReleaseD3D12ResourcesLocked(s, &toDestroy);
+        ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
         DrainRetiredTargets(s);
-        if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+        if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
     }
 }
 
 
 namespace {
 
-bool ObtientLimitesPeModule(HMODULE module, const std::uint8_t*& outBase, std::size_t& outSizeOfImage) {
+bool GetPeModuleBounds(HMODULE module, const std::uint8_t*& outBase, std::size_t& outSizeOfImage) {
     outBase = nullptr;
     outSizeOfImage = 0;
     if (!module) return false;
@@ -608,7 +608,7 @@ bool ObtientLimitesPeModule(HMODULE module, const std::uint8_t*& outBase, std::s
     }
 }
 
-bool MotifD3D12MasqueCorrespond(const std::uint8_t* p) {
+bool MatchesD3D12MaskedPattern(const std::uint8_t* p) {
     // 48 8B 0D ?? ?? ?? ??  (mov rcx, [rip + dispDevice])
     // 4C 8D 0D ?? ?? ?? ??  (lea r9,  [rip + dispQueue])
     // 48 89 B4 24 ?? ?? ?? ?? (mov [rsp + ...], rsi)
@@ -619,10 +619,10 @@ bool MotifD3D12MasqueCorrespond(const std::uint8_t* p) {
         && p[22] == 0x4c && p[23] == 0x8d && p[24] == 0x05;
 }
 
-bool ValideSiteD3D12UnityPlayer(const std::uint8_t* base, std::size_t imageSize,
-                                const std::uint8_t* site, ID3D12Resource* ressourceTest,
+bool ValidateUnityPlayerD3D12Site(const std::uint8_t* base, std::size_t imageSize,
+                                const std::uint8_t* site, ID3D12Resource* testResource,
                                 ID3D12Device*& outDevice, ID3D12CommandQueue*& outQueue) {
-    if (!MotifD3D12MasqueCorrespond(site)) return false;
+    if (!MatchesD3D12MaskedPattern(site)) return false;
     std::int32_t dispDevice = 0;
     std::int32_t dispQueue = 0;
     std::memcpy(&dispDevice, site + 3, sizeof(dispDevice));
@@ -634,39 +634,39 @@ bool ValideSiteD3D12UnityPlayer(const std::uint8_t* base, std::size_t imageSize,
         return false;
     }
     ID3D12Device* dev = nullptr;
-    ID3D12CommandQueue* queueBrute = nullptr;
+    ID3D12CommandQueue* rawQueue = nullptr;
     __try {
         dev = *reinterpret_cast<ID3D12Device* const*>(ptrDevice);
-        queueBrute = *reinterpret_cast<ID3D12CommandQueue* const*>(ptrQueue);
+        rawQueue = *reinterpret_cast<ID3D12CommandQueue* const*>(ptrQueue);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-    if (!dev || !queueBrute) return false;
+    if (!dev || !rawQueue) return false;
 
     // The Unity texture and the DIRECT queue must belong to the same device.
-    ID3D12Device* devRessource = nullptr;
-    if (FAILED(ressourceTest->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&devRessource)))
-        || !devRessource) {
+    ID3D12Device* resourceDevice = nullptr;
+    if (FAILED(testResource->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&resourceDevice)))
+        || !resourceDevice) {
         return false;
     }
-    const bool memeDevice = devRessource == dev;
-    devRessource->Release();
-    if (!memeDevice) return false;
+    const bool isSameDevice = resourceDevice == dev;
+    resourceDevice->Release();
+    if (!isSameDevice) return false;
 
     ID3D12CommandQueue* queue = nullptr;
     __try {
-        if (FAILED(queueBrute->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue))) || !queue) {
+        if (FAILED(rawQueue->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue))) || !queue) {
             return false;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
     ID3D12Device* devQueue = nullptr;
-    const bool queueValide = SUCCEEDED(queue->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&devQueue)))
+    const bool queueValid = SUCCEEDED(queue->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&devQueue)))
         && devQueue == dev
         && queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT;
     if (devQueue) devQueue->Release();
-    if (!queueValide) {
+    if (!queueValid) {
         queue->Release();
         return false;
     }
@@ -679,21 +679,21 @@ bool ValideSiteD3D12UnityPlayer(const std::uint8_t* base, std::size_t imageSize,
 } // namespace
 
 
-static bool ExtraitGlobalesD3D12UnityPlayer(ID3D12Resource* ressourceTest, ID3D12Device*& outDevice,
+static bool ExtractUnityPlayerD3D12Globals(ID3D12Resource* testResource, ID3D12Device*& outDevice,
                                      ID3D12CommandQueue*& outQueue) {
     outDevice = nullptr;
     outQueue = nullptr;
-    if (!ressourceTest) return false;
+    if (!testResource) return false;
     HMODULE unity = GetModuleHandleW(L"UnityPlayer.dll");
     const std::uint8_t* base = nullptr;
     std::size_t imageSize = 0;
-    if (!ObtientLimitesPeModule(unity, base, imageSize)) return false;
+    if (!GetPeModuleBounds(unity, base, imageSize)) return false;
 
-    constexpr std::size_t TAILLE_MOTIF = 29;
+    constexpr std::size_t kPatternSize = 29;
     // Known UnityPlayer 3.7/3.8 site, bounded by SizeOfImage.
     constexpr std::size_t SITE_D3D12 = 0x009a702e;
-    if (SITE_D3D12 + TAILLE_MOTIF <= imageSize
-        && ValideSiteD3D12UnityPlayer(base, imageSize, base + SITE_D3D12, ressourceTest, outDevice, outQueue)) {
+    if (SITE_D3D12 + kPatternSize <= imageSize
+        && ValidateUnityPlayerD3D12Site(base, imageSize, base + SITE_D3D12, testResource, outDevice, outQueue)) {
         return true;
     }
 
@@ -705,11 +705,11 @@ static bool ExtraitGlobalesD3D12UnityPlayer(ID3D12Resource* ressourceTest, ID3D1
         if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) == 0) continue;
         const std::size_t va = sec[i].VirtualAddress;
         const std::size_t len = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        if (va >= imageSize || len < TAILLE_MOTIF) continue;
-        const std::size_t fin = (va + len <= imageSize) ? (va + len) : imageSize;
-        for (std::size_t off = va; off + TAILLE_MOTIF <= fin; ++off) {
+        if (va >= imageSize || len < kPatternSize) continue;
+        const std::size_t endPos = (va + len <= imageSize) ? (va + len) : imageSize;
+        for (std::size_t off = va; off + kPatternSize <= endPos; ++off) {
             if (base[off] == 0x48 && base[off + 1] == 0x8b && base[off + 2] == 0x0d
-                && ValideSiteD3D12UnityPlayer(base, imageSize, base + off, ressourceTest, outDevice, outQueue)) {
+                && ValidateUnityPlayerD3D12Site(base, imageSize, base + off, testResource, outDevice, outQueue)) {
                 LogVerbose("d3d12=globals_resolved_by_aob");
                 return true;
             }
@@ -719,17 +719,17 @@ static bool ExtraitGlobalesD3D12UnityPlayer(ID3D12Resource* ressourceTest, ID3D1
 }
 
 
-static bool CreeRtvBackBuffersD3D12(int s) {
-    auto& d = presentateursD3D12[s];
+static bool CreateD3D12BackBufferRtvs(int s) {
+    auto& d = d3d12Presenters[s];
     D3D12_CPU_DESCRIPTOR_HANDLE handle = d.rtvHeap->GetCPUDescriptorHandleForHeapStart();
     for (UINT i = 0; i < NB_BUFFERS_D3D12; ++i) {
         const HRESULT result = d.swapChain->GetBuffer(i, IID_PPV_ARGS(&d.backBuffers[i]));
         if (FAILED(result) || !d.backBuffers[i]) {
-            LogErreurD3D12(s, "get_buffer", FAILED(result) ? result : E_POINTER, d.device);
+            LogD3D12Error(s, "get_buffer", FAILED(result) ? result : E_POINTER, d.device);
             return false;
         }
         d.device->CreateRenderTargetView(d.backBuffers[i], nullptr, handle);
-        handle.ptr += d.pasRtv;
+        handle.ptr += d.rtvStep;
     }
     return true;
 }
@@ -752,21 +752,21 @@ static DXGI_FORMAT FormatSrvD3D12(DXGI_FORMAT format) {
 }
 
 
-bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int largeurSrc, int hauteurSrc,
-                                 const char** raisonEchec) {
-    auto echec = [&](const char* raison) {
-        if (raisonEchec) *raisonEchec = raison;
+bool InitializeD3D12Presenter(int s, HWND wnd, void* textureUnity, int srcWidth, int srcHeight,
+                                 const char** failReason) {
+    auto failure = [&](const char* reasonStr) {
+        if (failReason) *failReason = reasonStr;
         return false;
     };
-    if (!EstSessionSecondaire(s) || !fenetre || !textureUnity || vueApi.typeAppareilGraphique(nullptr) != DIRECT3D12) {
-        return echec("d3d12_device_incompatible");
+    if (!IsSecondarySession(s) || !wnd || !textureUnity || viewApi.graphicsDeviceType(nullptr) != DIRECT3D12) {
+        return failure("d3d12_device_incompatible");
     }
-    if (D3D12DeviceLost()) return echec("d3d12_device_lost");
-    if (!ResoutIcallsD3D12()) {
-        return echec("d3d12_icall_missing");
+    if (D3D12DeviceLost()) return failure("d3d12_device_lost");
+    if (!ResolveD3D12Icalls()) {
+        return failure("d3d12_icall_missing");
     }
-    ID3D12Resource* ressource = PointeurTextureNatifD3D12(textureUnity);
-    if (!ressource) return echec("d3d12_resource_missing");
+    ID3D12Resource* resourceObj = GetD3D12NativeTexturePtr(textureUnity);
+    if (!resourceObj) return failure("d3d12_resource_missing");
 
     using FnCreateDXGIFactory2 = HRESULT (WINAPI*)(UINT, REFIID, void**);
     using FnSerializeRootSignature = HRESULT (WINAPI*)(const D3D12_ROOT_SIGNATURE_DESC*, D3D_ROOT_SIGNATURE_VERSION,
@@ -775,66 +775,66 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
     if (!modDxgi) modDxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE modD3D12 = GetModuleHandleW(L"d3d12.dll");
     if (!modD3D12) modD3D12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    FnCreateDXGIFactory2 creeFactory = nullptr;
-    FnSerializeRootSignature serialiseRoot = nullptr;
+    FnCreateDXGIFactory2 createFactory = nullptr;
+    FnSerializeRootSignature serializeRoot = nullptr;
     if (!modDxgi || !modD3D12
-        || !Resolve(modDxgi, "CreateDXGIFactory2", creeFactory)
-        || !Resolve(modD3D12, "D3D12SerializeRootSignature", serialiseRoot)) {
-        return echec("d3d12_dll_missing");
+        || !Resolve(modDxgi, "CreateDXGIFactory2", createFactory)
+        || !Resolve(modD3D12, "D3D12SerializeRootSignature", serializeRoot)) {
+        return failure("d3d12_dll_missing");
     }
 
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
-    if (!ExtraitGlobalesD3D12UnityPlayer(ressource, dev, queue)) {
-        return echec("d3d12_globals_missing");
+    if (!ExtractUnityPlayerD3D12Globals(resourceObj, dev, queue)) {
+        return failure("d3d12_globals_missing");
     }
 
-    AcquireSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    HWND aDetruire = nullptr;
-    if (!LibereRessourcesD3D12SousVerrou(s, &aDetruire)) {
-        ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    AcquireSRWLockExclusive(&d3d12PresenterLocks[s]);
+    HWND toDestroy = nullptr;
+    if (!ReleaseD3D12ResourcesLocked(s, &toDestroy)) {
+        ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
         queue->Release();
         dev->Release();
-        return echec("d3d12_closing");
+        return failure("d3d12_closing");
     }
-    auto& d = presentateursD3D12[s];
+    auto& d = d3d12Presenters[s];
     d.device = dev;
-    d.fileCommandes = queue;
+    d.cmdQueue = queue;
     d.session = s;
 
     RECT client{};
-    GetClientRect(fenetre, &client);
-    const UINT largeurSwap = client.right > 0 ? static_cast<UINT>(client.right) : static_cast<UINT>(largeurSrc);
-    const UINT hauteurSwap = client.bottom > 0 ? static_cast<UINT>(client.bottom) : static_cast<UINT>(hauteurSrc);
-    d.largeurSwap = largeurSwap;
-    d.hauteurSwap = hauteurSwap;
-    d.tailleCible.Store(largeurSwap, hauteurSwap);
-    d.largeurSource = static_cast<UINT>(largeurSrc);
-    d.hauteurSource = static_cast<UINT>(hauteurSrc);
+    GetClientRect(wnd, &client);
+    const UINT swapWidth = client.right > 0 ? static_cast<UINT>(client.right) : static_cast<UINT>(srcWidth);
+    const UINT swapHeight = client.bottom > 0 ? static_cast<UINT>(client.bottom) : static_cast<UINT>(srcHeight);
+    d.swapWidth = swapWidth;
+    d.swapHeight = swapHeight;
+    d.targetExtent.Store(swapWidth, swapHeight);
+    d.sourceWidth = static_cast<UINT>(srcWidth);
+    d.sourceHeight = static_cast<UINT>(srcHeight);
 
     bool ok = false;
     IDXGIFactory4* factory4 = nullptr;
     IDXGISwapChain1* swap1 = nullptr;
     ID3DBlob* blobRoot = nullptr;
-    ID3DBlob* blobErreur = nullptr;
+    ID3DBlob* errorBlob = nullptr;
     do {
-        if (FAILED(creeFactory(0, __uuidof(IDXGIFactory4), reinterpret_cast<void**>(&factory4))) || !factory4) break;
+        if (FAILED(createFactory(0, __uuidof(IDXGIFactory4), reinterpret_cast<void**>(&factory4))) || !factory4) break;
         factory4->EnumAdapterByLuid(dev->GetAdapterLuid(), IID_PPV_ARGS(&d.adapter));
         queue->QueryInterface(IID_PPV_ARGS(&d.debugQueue));
         IDXGIFactory5* factory5 = nullptr;
         if (SUCCEEDED(factory4->QueryInterface(__uuidof(IDXGIFactory5), reinterpret_cast<void**>(&factory5))) && factory5) {
             BOOL tearing = FALSE;
             if (SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing)))) {
-                d.autoriseTearing = tearing != FALSE;
+                d.allowTearing = tearing != FALSE;
             }
             factory5->Release();
         }
-        const UINT drapeauxBase = d.autoriseTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-        d.drapeauxSwapChain = drapeauxBase | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        const UINT baseFlags = d.allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+        d.swapChainFlags = baseFlags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
         DXGI_SWAP_CHAIN_DESC1 descSwap{};
-        descSwap.Width = largeurSwap;
-        descSwap.Height = hauteurSwap;
+        descSwap.Width = swapWidth;
+        descSwap.Height = swapHeight;
         descSwap.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         descSwap.SampleDesc = {1, 0};
         descSwap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -842,41 +842,41 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
         descSwap.Scaling = DXGI_SCALING_STRETCH;
         descSwap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         descSwap.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        descSwap.Flags = d.drapeauxSwapChain;
-        HRESULT hrSwap = factory4->CreateSwapChainForHwnd(d.fileCommandes, fenetre, &descSwap, nullptr, nullptr, &swap1);
+        descSwap.Flags = d.swapChainFlags;
+        HRESULT hrSwap = factory4->CreateSwapChainForHwnd(d.cmdQueue, wnd, &descSwap, nullptr, nullptr, &swap1);
         if (FAILED(hrSwap) || !swap1) {
             // Some drivers reject the frame latency waitable object.
-            d.drapeauxSwapChain = drapeauxBase;
-            descSwap.Flags = d.drapeauxSwapChain;
-            hrSwap = factory4->CreateSwapChainForHwnd(d.fileCommandes, fenetre, &descSwap, nullptr, nullptr, &swap1);
+            d.swapChainFlags = baseFlags;
+            descSwap.Flags = d.swapChainFlags;
+            hrSwap = factory4->CreateSwapChainForHwnd(d.cmdQueue, wnd, &descSwap, nullptr, nullptr, &swap1);
         }
-        if ((FAILED(hrSwap) || !swap1) && d.autoriseTearing) {
+        if ((FAILED(hrSwap) || !swap1) && d.allowTearing) {
             // Remote sessions and older drivers may reject tearing.
-            d.autoriseTearing = false;
-            d.drapeauxSwapChain = 0;
+            d.allowTearing = false;
+            d.swapChainFlags = 0;
             descSwap.Flags = 0;
-            hrSwap = factory4->CreateSwapChainForHwnd(d.fileCommandes, fenetre, &descSwap, nullptr, nullptr, &swap1);
+            hrSwap = factory4->CreateSwapChainForHwnd(d.cmdQueue, wnd, &descSwap, nullptr, nullptr, &swap1);
         }
         if (FAILED(hrSwap) || !swap1) {
-            LogErreurD3D12(s, "create_swapchain", FAILED(hrSwap) ? hrSwap : E_POINTER, d.device);
+            LogD3D12Error(s, "create_swapchain", FAILED(hrSwap) ? hrSwap : E_POINTER, d.device);
             break;
         }
-        factory4->MakeWindowAssociation(fenetre, DXGI_MWA_NO_ALT_ENTER);
+        factory4->MakeWindowAssociation(wnd, DXGI_MWA_NO_ALT_ENTER);
         if (FAILED(swap1->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&d.swapChain)))
             || !d.swapChain) break;
-        if ((d.drapeauxSwapChain & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0) {
+        if ((d.swapChainFlags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0) {
             d.swapChain->SetMaximumFrameLatency(2);
-            d.objetLatence = d.swapChain->GetFrameLatencyWaitableObject();
+            d.latencyWaitable = d.swapChain->GetFrameLatencyWaitableObject();
         }
-        d.autoriseDoNotWait = true;
+        d.allowDoNotWait = true;
 
         D3D12_DESCRIPTOR_HEAP_DESC descRtv{};
         descRtv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         descRtv.NumDescriptors = NB_BUFFERS_D3D12;
         if (FAILED(d.device->CreateDescriptorHeap(&descRtv, __uuidof(ID3D12DescriptorHeap),
                                                   reinterpret_cast<void**>(&d.rtvHeap)))) break;
-        d.pasRtv = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        if (!CreeRtvBackBuffersD3D12(s)) break;
+        d.rtvStep = d.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        if (!CreateD3D12BackBufferRtvs(s)) break;
 
         D3D12_DESCRIPTOR_HEAP_DESC descSrv{};
         descSrv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -885,16 +885,16 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
         if (FAILED(d.device->CreateDescriptorHeap(&descSrv, __uuidof(ID3D12DescriptorHeap),
                                                   reinterpret_cast<void**>(&d.srvHeap)))) break;
 
-        D3D12_DESCRIPTOR_RANGE plageSrv{};
-        plageSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        plageSrv.NumDescriptors = 1;
-        plageSrv.BaseShaderRegister = 0;
-        plageSrv.RegisterSpace = 0;
-        plageSrv.OffsetInDescriptorsFromTableStart = 0;
+        D3D12_DESCRIPTOR_RANGE srvRange{};
+        srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        srvRange.NumDescriptors = 1;
+        srvRange.BaseShaderRegister = 0;
+        srvRange.RegisterSpace = 0;
+        srvRange.OffsetInDescriptorsFromTableStart = 0;
 
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        param.DescriptorTable = {1, &plageSrv};
+        param.DescriptorTable = {1, &srvRange};
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
         D3D12_STATIC_SAMPLER_DESC sampler{};
@@ -916,7 +916,7 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
         descRoot.Flags = D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
             | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
             | D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
-        if (FAILED(serialiseRoot(&descRoot, D3D_ROOT_SIGNATURE_VERSION_1, &blobRoot, &blobErreur)) || !blobRoot) break;
+        if (FAILED(serializeRoot(&descRoot, D3D_ROOT_SIGNATURE_VERSION_1, &blobRoot, &errorBlob)) || !blobRoot) break;
         if (FAILED(d.device->CreateRootSignature(0, blobRoot->GetBufferPointer(), blobRoot->GetBufferSize(),
                                                  __uuidof(ID3D12RootSignature),
                                                  reinterpret_cast<void**>(&d.rootSignature)))) break;
@@ -941,79 +941,79 @@ bool InitialisePresentateurD3D12(int s, HWND fenetre, void* textureUnity, int la
         if (FAILED(d.device->CreateGraphicsPipelineState(&descPso, __uuidof(ID3D12PipelineState),
                                                          reinterpret_cast<void**>(&d.pso)))) break;
 
-        bool allocsOk = true;
+        bool allocatorsOk = true;
         for (UINT i = 0; i < NB_BUFFERS_D3D12; ++i) {
             if (FAILED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                         __uuidof(ID3D12CommandAllocator),
-                                                        reinterpret_cast<void**>(&d.allocateurs[i])))) {
-                allocsOk = false;
+                                                        reinterpret_cast<void**>(&d.cmdAllocators[i])))) {
+                allocatorsOk = false;
                 break;
             }
         }
-        if (!allocsOk) break;
-        if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.allocateurs[0], d.pso,
+        if (!allocatorsOk) break;
+        if (FAILED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.cmdAllocators[0], d.pso,
                                                __uuidof(ID3D12GraphicsCommandList),
-                                               reinterpret_cast<void**>(&d.listeCommandes)))) break;
-        if (FAILED(d.listeCommandes->Close())) break;
+                                               reinterpret_cast<void**>(&d.commandList)))) break;
+        if (FAILED(d.commandList->Close())) break;
 
         if (FAILED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
                                          reinterpret_cast<void**>(&d.fence)))) break;
 
         // Keep Present off Unity's render thread when a worker is available.
-        d.arretPresent.store(false, std::memory_order_release);
+        d.stopPresent.store(false, std::memory_order_release);
         d.presentEnCours.store(false, std::memory_order_release);
         d.eventPresent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        d.eventPresentFini = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-        if (d.eventPresent && d.eventPresentFini) {
+        d.presentDoneEvent = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        if (d.eventPresent && d.presentDoneEvent) {
             ArmRemovalEvent(d);
             d.threadPresent = CreateThread(nullptr, 0, &ThreadPresentD3D12, &d, 0, nullptr);
             if (!d.threadPresent) {
                 CloseHandle(d.eventPresent);
                 d.eventPresent = nullptr;
-                CloseHandle(d.eventPresentFini);
-                d.eventPresentFini = nullptr;
+                CloseHandle(d.presentDoneEvent);
+                d.presentDoneEvent = nullptr;
             }
         } else {
             if (d.eventPresent) {
                 CloseHandle(d.eventPresent);
                 d.eventPresent = nullptr;
             }
-            if (d.eventPresentFini) {
-                CloseHandle(d.eventPresentFini);
-                d.eventPresentFini = nullptr;
+            if (d.presentDoneEvent) {
+                CloseHandle(d.presentDoneEvent);
+                d.presentDoneEvent = nullptr;
             }
         }
 
-        ressource->AddRef();
+        resourceObj->AddRef();
         AdvanceGeneration(d);
-        if (ID3D12Resource* prev = d.ressourceSource.exchange(ressource, std::memory_order_acq_rel)) {
+        if (ID3D12Resource* prev = d.sourceResource.exchange(resourceObj, std::memory_order_acq_rel)) {
             prev->Release();
         }
-        d.enEchec.store(false, std::memory_order_release);
-        d.actif.store(true, std::memory_order_release);
+        d.failedFlag.store(false, std::memory_order_release);
+        d.isActiveFlag.store(true, std::memory_order_release);
         gpu_trace::Mark(gpu_trace::activeMask, s, true);
-        gpu_trace::Event(s, d.debugQueue ? "ready_checked" : "ready", S_OK, S_OK, largeurSwap, hauteurSwap);
+        gpu_trace::Event(s, d.debugQueue ? "ready_checked" : "ready", S_OK, S_OK, swapWidth, swapHeight);
         ok = true;
     } while (false);
 
-    RelacheCom(blobErreur);
-    RelacheCom(blobRoot);
-    RelacheCom(swap1);
-    RelacheCom(factory4);
-    const bool tearingActif = ok && d.autoriseTearing;
+    ReleaseComPtr(errorBlob);
+    ReleaseComPtr(blobRoot);
+    ReleaseComPtr(swap1);
+    ReleaseComPtr(factory4);
+    const bool tearingEnabled = ok && d.allowTearing;
     if (!ok) {
-        LibereRessourcesD3D12SousVerrou(s);
+        ReleaseD3D12ResourcesLocked(s);
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
     DrainRetiredTargets(s);
-    if (aDetruire && IsWindow(aDetruire)) DestroyWindow(aDetruire);
+    if (toDestroy && IsWindow(toDestroy)) DestroyWindow(toDestroy);
     if (ok) {
         char msg[96]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE, "view=presenter_ready session=%c backend=d3d12 tearing=%d",
-                    LettreSession(s), tearingActif ? 1 : 0);
+                    SessionLetter(s), tearingEnabled ? 1 : 0);
         Log(msg);
-    } else if (raisonEchec) {
-        *raisonEchec = "d3d12_pipeline_rejected";
+    } else if (failReason) {
+        *failReason = "d3d12_pipeline_rejected";
     }
     return ok;
 }
@@ -1026,7 +1026,7 @@ bool ValidSourceDescription(const D3D12_RESOURCE_DESC& desc) {
         && !(desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
 }
 
-bool ValidSource(PresentateurD3D12& d, ID3D12Resource* src, const D3D12_RESOURCE_DESC& desc) {
+bool ValidSource(D3D12Presenter& d, ID3D12Resource* src, const D3D12_RESOURCE_DESC& desc) {
     if (!ValidSourceDescription(desc)) return false;
     ID3D12Device* owner = nullptr;
     if (FAILED(src->GetDevice(IID_PPV_ARGS(&owner))) || !owner) return false;
@@ -1038,89 +1038,89 @@ bool ValidSource(PresentateurD3D12& d, ID3D12Resource* src, const D3D12_RESOURCE
 }
 
 static void PresentImageLocked(int s, std::uint64_t renderStart, bool& presentDirect) {
-    auto& d = presentateursD3D12[s];
-    if (!d.actif.load(std::memory_order_acquire) || D3D12DeviceLost()
-        || !d.swapChain || !d.fileCommandes || !d.device || !d.fence) return;
+    auto& d = d3d12Presenters[s];
+    if (!d.isActiveFlag.load(std::memory_order_acquire) || D3D12DeviceLost()
+        || !d.swapChain || !d.cmdQueue || !d.device || !d.fence) return;
     if (d.presentEnCours.load(std::memory_order_acquire)) {
-        PerfEnregistreSkipD3D12();
+        RecordD3D12SkipPerf();
         return;
     }
     // Acquire the worker's publication *before* inspecting failure or fence state.
     // No allocator, SRV or swapchain can be reused after an unsignaled draw.
-    if (d.enEchec.load(std::memory_order_acquire) || d.completion.NeedsSignal()) return;
-    ID3D12Resource* src = d.ressourceSource.load(std::memory_order_acquire);
-    const auto [cibleW, cibleH] = d.tailleCible.Load();
-    if (!src || cibleW == 0 || cibleH == 0) return;
+    if (d.failedFlag.load(std::memory_order_acquire) || d.completion.NeedsSignal()) return;
+    ID3D12Resource* src = d.sourceResource.load(std::memory_order_acquire);
+    const auto [targetW, targetH] = d.targetExtent.Load();
+    if (!src || targetW == 0 || targetH == 0) return;
 
     const UINT64 completedFence = d.fence->GetCompletedValue();
     if (completedFence == UINT64_MAX) {
-        LogErreurD3D12(s, "fence_removed", DXGI_ERROR_DEVICE_REMOVED, d.device);
-        d.enEchec.store(true, std::memory_order_release);
+        LogD3D12Error(s, "fence_removed", DXGI_ERROR_DEVICE_REMOVED, d.device);
+        d.failedFlag.store(true, std::memory_order_release);
         return;
     }
-    const bool resizing = cibleW != d.largeurSwap || cibleH != d.hauteurSwap;
+    const bool resizing = targetW != d.swapWidth || targetH != d.swapHeight;
     // Resizing retires every back buffer, and all outstanding draws can still use the SRV.
     // Keep the last image when either operation would have to wait for the GPU.
-    if ((resizing || d.retiringSource || src != d.derniereSource) && completedFence < d.completion.LastSignal()) {
-        PerfEnregistreSkipD3D12(true);
+    if ((resizing || d.retiringSource || src != d.lastSource) && completedFence < d.completion.LastSignal()) {
+        RecordD3D12SkipPerf(true);
         return;
     }
     if (resizing) {
-        for (auto& buf : d.backBuffers) RelacheCom(buf);
-        const HRESULT hrResize = d.swapChain->ResizeBuffers(NB_BUFFERS_D3D12, cibleW, cibleH,
-                                                            DXGI_FORMAT_R8G8B8A8_UNORM, d.drapeauxSwapChain);
-        if (FAILED(hrResize) || !CreeRtvBackBuffersD3D12(s)) {
-            if (FAILED(hrResize)) LogErreurD3D12(s, "resize", hrResize, d.device);
-            d.enEchec.store(true, std::memory_order_release);
+        for (auto& buf : d.backBuffers) ReleaseComPtr(buf);
+        const HRESULT hrResize = d.swapChain->ResizeBuffers(NB_BUFFERS_D3D12, targetW, targetH,
+                                                            DXGI_FORMAT_R8G8B8A8_UNORM, d.swapChainFlags);
+        if (FAILED(hrResize) || !CreateD3D12BackBufferRtvs(s)) {
+            if (FAILED(hrResize)) LogD3D12Error(s, "resize", hrResize, d.device);
+            d.failedFlag.store(true, std::memory_order_release);
             return;
         }
-        d.largeurSwap = cibleW;
-        d.hauteurSwap = cibleH;
-        d.valeursFence = {};
-        gpu_trace::Event(s, "resize", S_OK, S_OK, cibleW, cibleH);
+        d.swapWidth = targetW;
+        d.swapHeight = targetH;
+        d.fenceValues = {};
+        gpu_trace::Event(s, "resize", S_OK, S_OK, targetW, targetH);
     }
 
     const UINT idx = d.swapChain->GetCurrentBackBufferIndex();
     if (idx >= NB_BUFFERS_D3D12) {
-        LogErreurD3D12(s, "buffer_index", E_BOUNDS, d.device);
-        d.enEchec.store(true);
+        LogD3D12Error(s, "buffer_index", E_BOUNDS, d.device);
+        d.failedFlag.store(true);
         return;
     }
-    if (completedFence < d.valeursFence[idx]) {
-        PerfEnregistreSkipD3D12(true);
+    if (completedFence < d.fenceValues[idx]) {
+        RecordD3D12SkipPerf(true);
         return;
     }
 
     // Skip the frame while DWM still holds the back buffer.
-    if (d.objetLatence) {
-        if (WaitForSingleObject(d.objetLatence, 0) != WAIT_OBJECT_0) {
-            const ULONGLONG maintenant = GetTickCount64();
-            if (!d.debutAttenteLatence) {
-                d.debutAttenteLatence = maintenant;
+    if (d.latencyWaitable) {
+        if (WaitForSingleObject(d.latencyWaitable, 0) != WAIT_OBJECT_0) {
+            const ULONGLONG nowTick = GetTickCount64();
+            if (!d.latencyWaitStart) {
+                d.latencyWaitStart = nowTick;
             }
-            if (maintenant - d.debutAttenteLatence < 200) {
-                PerfEnregistreSkipD3D12();
+            if (nowTick - d.latencyWaitStart < 200) {
+                RecordD3D12SkipPerf();
                 return;
             }
             // Occlusion can leave the latency signal pending indefinitely.
-            d.debutAttenteLatence = 0;
+            d.latencyWaitStart = 0;
         } else {
-            d.debutAttenteLatence = 0;
+            d.latencyWaitStart = 0;
         }
     }
 
     // Only the debug queue exposes the runtime's tracked state. Reject a mismatch
     // before recording any barrier. Do not guess COMMON or transition every mip.
     if (d.debugQueue && !d.debugQueue->AssertResourceState(src, 0, D3D12_RESOURCE_STATE_RENDER_TARGET)) {
-        LogErreurD3D12(s, "source_state", DXGI_ERROR_INVALID_CALL, d.device);
-        d.enEchec.store(true);
+        LogD3D12Error(s, "source_state", DXGI_ERROR_INVALID_CALL, d.device);
+        d.failedFlag.store(true);
         return;
     }
-    if (d.retiringSource || src != d.derniereSource) {
+    if (d.retiringSource || src != d.lastSource) {
         const D3D12_RESOURCE_DESC desc = src->GetDesc();
         if (!ValidSource(d, src, desc)) {
-            LogErreurD3D12(s, "source_description", E_INVALIDARG, d.device);
-            d.enEchec.store(true);
+            LogD3D12Error(s, "source_description", E_INVALIDARG, d.device);
+            d.failedFlag.store(true);
             return;
         }
         D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
@@ -1132,124 +1132,124 @@ static void PresentImageLocked(int s, std::uint64_t renderStart, bool& presentDi
         // The published texture can change while a previous draw still uses
         // this descriptor. Its own reference lasts until that draw completes.
         src->AddRef();
-        RelacheCom(d.derniereSource);
-        d.derniereSource = src;
+        ReleaseComPtr(d.lastSource);
+        d.lastSource = src;
         d.retiringSource = false;
-        d.largeurSource = static_cast<UINT>(desc.Width);
-        d.hauteurSource = desc.Height;
+        d.sourceWidth = static_cast<UINT>(desc.Width);
+        d.sourceHeight = desc.Height;
     }
 
-    const HRESULT hrAlloc = d.allocateurs[idx]->Reset();
-    const HRESULT hrCmd = SUCCEEDED(hrAlloc) ? d.listeCommandes->Reset(d.allocateurs[idx], d.pso) : hrAlloc;
+    const HRESULT hrAlloc = d.cmdAllocators[idx]->Reset();
+    const HRESULT hrCmd = SUCCEEDED(hrAlloc) ? d.commandList->Reset(d.cmdAllocators[idx], d.pso) : hrAlloc;
     if (FAILED(hrCmd)) {
-        LogErreurD3D12(s, FAILED(hrAlloc) ? "alloc_reset" : "cmd_reset", hrCmd, d.device);
-        d.enEchec.store(true, std::memory_order_release);
+        LogD3D12Error(s, FAILED(hrAlloc) ? "alloc_reset" : "cmd_reset", hrCmd, d.device);
+        d.failedFlag.store(true, std::memory_order_release);
         return;
     }
 
     // Transition the source for sampling so the driver can decompress it before the copy.
-    D3D12_RESOURCE_BARRIER avant[2]{};
-    avant[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    avant[0].Transition = {src, 0,
+    D3D12_RESOURCE_BARRIER prevVal[2]{};
+    prevVal[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    prevVal[0].Transition = {src, 0,
                            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
-    avant[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    avant[1].Transition = {d.backBuffers[idx], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    prevVal[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    prevVal[1].Transition = {d.backBuffers[idx], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                            D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET};
-    d.listeCommandes->ResourceBarrier(2, avant);
+    d.commandList->ResourceBarrier(2, prevVal);
 
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = d.rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    rtv.ptr += static_cast<SIZE_T>(idx) * d.pasRtv;
-    d.listeCommandes->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    rtv.ptr += static_cast<SIZE_T>(idx) * d.rtvStep;
+    d.commandList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
 
     // Match RectangleImage letterboxing to keep hit testing aligned.
-    const UINT srcW = d.largeurSource > 0 ? d.largeurSource : d.largeurSwap;
-    const UINT srcH = d.hauteurSource > 0 ? d.hauteurSource : d.hauteurSwap;
-    LONG imgH = static_cast<LONG>(d.hauteurSwap);
+    const UINT srcW = d.sourceWidth > 0 ? d.sourceWidth : d.swapWidth;
+    const UINT srcH = d.sourceHeight > 0 ? d.sourceHeight : d.swapHeight;
+    LONG imgH = static_cast<LONG>(d.swapHeight);
     LONG imgW = MulDiv(imgH, static_cast<int>(srcW), static_cast<int>(srcH));
-    if (imgW > static_cast<LONG>(d.largeurSwap)) {
-        imgW = static_cast<LONG>(d.largeurSwap);
+    if (imgW > static_cast<LONG>(d.swapWidth)) {
+        imgW = static_cast<LONG>(d.swapWidth);
         imgH = MulDiv(imgW, static_cast<int>(srcH), static_cast<int>(srcW));
     }
     if (imgW <= 0) imgW = 1;
     if (imgH <= 0) imgH = 1;
-    const LONG gauche = (static_cast<LONG>(d.largeurSwap) - imgW) / 2;
-    const LONG haut = (static_cast<LONG>(d.hauteurSwap) - imgH) / 2;
-    if (gauche > 0 || haut > 0 || imgW != static_cast<LONG>(d.largeurSwap)
-        || imgH != static_cast<LONG>(d.hauteurSwap)) {
-        constexpr float noir[4]{0.0f, 0.0f, 0.0f, 1.0f};
-        d.listeCommandes->ClearRenderTargetView(rtv, noir, 0, nullptr);
+    const LONG dstLeft = (static_cast<LONG>(d.swapWidth) - imgW) / 2;
+    const LONG dstTop = (static_cast<LONG>(d.swapHeight) - imgH) / 2;
+    if (dstLeft > 0 || dstTop > 0 || imgW != static_cast<LONG>(d.swapWidth)
+        || imgH != static_cast<LONG>(d.swapHeight)) {
+        constexpr float blackColor[4]{0.0f, 0.0f, 0.0f, 1.0f};
+        d.commandList->ClearRenderTargetView(rtv, blackColor, 0, nullptr);
     }
-    const D3D12_VIEWPORT vp{static_cast<float>(gauche), static_cast<float>(haut),
+    const D3D12_VIEWPORT vp{static_cast<float>(dstLeft), static_cast<float>(dstTop),
                             static_cast<float>(imgW), static_cast<float>(imgH), 0.0f, 1.0f};
-    const D3D12_RECT scissor{gauche, haut, gauche + imgW, haut + imgH};
-    d.listeCommandes->RSSetViewports(1, &vp);
-    d.listeCommandes->RSSetScissorRects(1, &scissor);
-    d.listeCommandes->SetGraphicsRootSignature(d.rootSignature);
+    const D3D12_RECT scissor{dstLeft, dstTop, dstLeft + imgW, dstTop + imgH};
+    d.commandList->RSSetViewports(1, &vp);
+    d.commandList->RSSetScissorRects(1, &scissor);
+    d.commandList->SetGraphicsRootSignature(d.rootSignature);
     ID3D12DescriptorHeap* heaps[]{d.srvHeap};
-    d.listeCommandes->SetDescriptorHeaps(1, heaps);
-    d.listeCommandes->SetGraphicsRootDescriptorTable(0, d.srvHeap->GetGPUDescriptorHandleForHeapStart());
-    d.listeCommandes->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    d.listeCommandes->DrawInstanced(3, 1, 0, 0);
+    d.commandList->SetDescriptorHeaps(1, heaps);
+    d.commandList->SetGraphicsRootDescriptorTable(0, d.srvHeap->GetGPUDescriptorHandleForHeapStart());
+    d.commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    d.commandList->DrawInstanced(3, 1, 0, 0);
 
     // Unity's state tracker expects its texture back in RENDER_TARGET.
-    D3D12_RESOURCE_BARRIER apres[2]{};
-    apres[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    apres[0].Transition = {src, 0,
+    D3D12_RESOURCE_BARRIER afterState[2]{};
+    afterState[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    afterState[0].Transition = {src, 0,
                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET};
-    apres[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    apres[1].Transition = {d.backBuffers[idx], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    afterState[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    afterState[1].Transition = {d.backBuffers[idx], D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT};
-    d.listeCommandes->ResourceBarrier(2, apres);
+    d.commandList->ResourceBarrier(2, afterState);
 
-    const HRESULT hrClose = d.listeCommandes->Close();
+    const HRESULT hrClose = d.commandList->Close();
     if (SUCCEEDED(hrClose) && !D3D12DeviceLost()) {
-        ID3D12CommandList* listes[]{d.listeCommandes};
+        ID3D12CommandList* listsArray[]{d.commandList};
         d.completion.BeginSubmission();
         RecordFrame(d, "submit", idx, completedFence, S_OK);
-        d.fileCommandes->ExecuteCommandLists(1, listes);
-        d.idxPresentEnCours = idx;
-        d.renderTicksEnCours = PerfHorloge() - renderStart;
-        if (d.eventPresentFini) ResetEvent(d.eventPresentFini);
+        d.cmdQueue->ExecuteCommandLists(1, listsArray);
+        d.activePresentIdx = idx;
+        d.renderTicksEnCours = PerfClock() - renderStart;
+        if (d.presentDoneEvent) ResetEvent(d.presentDoneEvent);
         d.presentEnCours.store(true, std::memory_order_release);
         // The synchronous fallback needs the same lifetime guarantee as the worker.
         presentDirect = !d.threadPresent || !d.eventPresent || !SetEvent(d.eventPresent);
     } else if (FAILED(hrClose)) {
-        LogErreurD3D12(s, "cmd_close", hrClose, d.device);
-        d.enEchec.store(true, std::memory_order_release);
+        LogD3D12Error(s, "cmd_close", hrClose, d.device);
+        d.failedFlag.store(true, std::memory_order_release);
     }
 }
 
 
-static void PresenteImageD3D12(int s, unsigned generation) {
-    if (!EstSessionSecondaire(s)) return;
-    const auto renderStart = PerfHorloge();
-    if (!TryAcquireSRWLockExclusive(&verrousPresentateurD3D12[s])) {
-        PerfEnregistreSkipD3D12();
+static void PresentD3D12Image(int s, unsigned generation) {
+    if (!IsSecondarySession(s)) return;
+    const auto renderStart = PerfClock();
+    if (!TryAcquireSRWLockExclusive(&d3d12PresenterLocks[s])) {
+        RecordD3D12SkipPerf();
         return;
     }
     bool presentDirect = false;
     __try {
-        if (generation == presentateursD3D12[s].generation)
+        if (generation == d3d12Presenters[s].generation)
             PresentImageLocked(s, renderStart, presentDirect);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        presentateursD3D12[s].enEchec.store(true, std::memory_order_release);
+        d3d12Presenters[s].failedFlag.store(true, std::memory_order_release);
         gpu_trace::Event(s, "submit_exception", static_cast<HRESULT>(GetExceptionCode()));
     }
-    ReleaseSRWLockExclusive(&verrousPresentateurD3D12[s]);
-    if (presentDirect) TerminePresentationD3D12(presentateursD3D12[s]);
+    ReleaseSRWLockExclusive(&d3d12PresenterLocks[s]);
+    if (presentDirect) FinishD3D12Presentation(d3d12Presenters[s]);
 }
 
 static void __stdcall CallbackPresentationD3D12(int eventId) {
     if (eventId <= 0) return;
-    PresenteImageD3D12(eventId & 15, static_cast<unsigned>(eventId) >> 4);
+    PresentD3D12Image(eventId & 15, static_cast<unsigned>(eventId) >> 4);
 }
 
-bool ProgrammePresentationD3D12(int s, void* textureUnity) {
-    if (D3D12DeviceLost() || !EstPresentateurD3D12Actif(s) || !vueApi.evenementPluginGlIcall) return false;
-    auto* texture = PointeurTextureNatifD3D12(textureUnity);
+bool ScheduleD3D12Presentation(int s, void* textureUnity) {
+    if (D3D12DeviceLost() || !IsD3D12PresenterActive(s) || !viewApi.glPluginEventIcall) return false;
+    auto* texture = GetD3D12NativeTexturePtr(textureUnity);
     if (!texture) return false;
-    const int eventId = AssigneRessourceSourceD3D12(s, texture);
-    if (eventId) vueApi.evenementPluginGlIcall(reinterpret_cast<void*>(&CallbackPresentationD3D12), eventId);
+    const int eventId = AssignD3D12SourceResource(s, texture);
+    if (eventId) viewApi.glPluginEventIcall(reinterpret_cast<void*>(&CallbackPresentationD3D12), eventId);
     return true;
 }
 

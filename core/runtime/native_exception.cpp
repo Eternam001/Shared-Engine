@@ -9,7 +9,7 @@ namespace shared_engine {
 
 static std::atomic<int> crashLogCount{0};
 
-LONG CALLBACK DiagnosticCrashVeh(PEXCEPTION_POINTERS info) {
+LONG CALLBACK VehCrashDiagnostic(PEXCEPTION_POINTERS info) {
     if (!info || !info->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
     const DWORD code = info->ExceptionRecord->ExceptionCode;
     // Avoid extra stack use and the loader lock on stack overflow.
@@ -34,8 +34,8 @@ LONG CALLBACK DiagnosticCrashVeh(PEXCEPTION_POINTERS info) {
         if (len > 0 && len < std::size(fullW)) {
             fullW[len] = L'\0';
             const wchar_t* baseW = std::wcsrchr(fullW, L'\\');
-            const wchar_t* nomW = baseW ? baseW + 1 : fullW;
-            const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, nomW, -1, modName,
+            const wchar_t* wideName = baseW ? baseW + 1 : fullW;
+            const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wideName, -1, modName,
                                                     static_cast<int>(sizeof(modName)), nullptr, nullptr);
             if (utf8Len <= 0) {
                 modName[0] = '?';

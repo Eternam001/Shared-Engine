@@ -23,7 +23,7 @@ void CompactDeferred(std::vector<T>& pending, Remove remove) {
 template<class Entry, class Match>
 bool HasDeferredGuard(const std::vector<Entry>& pending, Match match) {
     for (const auto& entry : pending) {
-        if (entry.compte > 0 && match(entry)) return true;
+        if (entry.accountSlot > 0 && match(entry)) return true;
     }
     return false;
 }
@@ -35,7 +35,7 @@ std::size_t DrainDeferred(std::vector<Entry>& batch, std::vector<Entry>& pending
                           ReleaseOne releaseOne, Finish finish, Expired expired) {
     std::size_t released = 0;
     for (auto it = batch.begin(); it != batch.end(); ++it) {
-        while (it->compte > 0) {
+        while (it->accountSlot > 0) {
             if (released && expired()) {
                 pending.insert(pending.end(), it, batch.end());
                 batch.clear();
@@ -43,7 +43,7 @@ std::size_t DrainDeferred(std::vector<Entry>& batch, std::vector<Entry>& pending
                 return released;
             }
             if (!releaseOne(*it)) break;
-            --it->compte;
+            --it->accountSlot;
             ++released;
         }
         finish(*it);

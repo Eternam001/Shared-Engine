@@ -10,129 +10,129 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-inline std::atomic<int> nombreSessionsCibles{2};
+inline std::atomic<int> targetSessionCount{2};
 
-struct ApiSession {
-    void* classeCompositeur;
-    void* classeDocument;
-    void* classeLien;
-    void* lienPrimaireStatique;
-    void* champBusCompositeur;
-    void* champBusConnexion;
-    void* classeSecondaireConnexion;
-    void* classeServiceChat;
-    void* classeFournisseurChat;
-    void* champBusChat;
-    void* champFournisseurChat;
-    void* (*objetDocument)(void*, const void*);
-    void* (*reglagesDocument)(void*, const void*);
-    void (*affecteReglages)(void*, void*, const void*);
-    void* (*dupliqueObjet)(void*, const void*);
-    bool (*lienOuvert)(void*, const void*);
-    void (*fermeLien)(void*, const void*);
-    void* (*ouvreLien)(void*, void*, const void*);
-    void* (*jeton)(void*, void*, int, const void*);
-    void* (*reglage)(void*, void*, void*, const void*);
-    void* (*identite)(void*, void*, const void*);
-    void* (*langue)(void*, void*, const void*);
-    void* (*miseAJour)(void*, void*, const void*);
-    void* (*changeLangue)(void*, void*, void*, const void*);
+struct SessionApi {
+    void* compositorClass;
+    void* documentClass;
+    void* linkClass;
+    void* staticPrimaryLink;
+    void* compositorBusField;
+    void* connectionBusField;
+    void* secondaryConnectionClass;
+    void* chatServiceClass;
+    void* chatProviderClass;
+    void* chatBusField;
+    void* chatProviderField;
+    void* (*documentObject)(void*, const void*);
+    void* (*documentPanelSettings)(void*, const void*);
+    void (*setPanelSettings)(void*, void*, const void*);
+    void* (*cloneObject)(void*, const void*);
+    bool (*isLinkOpen)(void*, const void*);
+    void (*closeLink)(void*, const void*);
+    void* (*openLink)(void*, void*, const void*);
+    void* (*token)(void*, void*, int, const void*);
+    void* (*setting)(void*, void*, void*, const void*);
+    void* (*identityObj)(void*, void*, const void*);
+    void* (*language)(void*, void*, const void*);
+    void* (*update)(void*, void*, const void*);
+    void* (*changeLanguage)(void*, void*, void*, const void*);
 };
 
-struct SessionSecondaire {
-    void* compositeur;
+struct SecondarySession {
+    void* compObj;
     void* bus;
-    void* lien;
-    void* racine;
-    void* documentA;
-    void* documentB;
+    void* link;
+    void* rootNode;
+    void* hostDocument;
+    void* secondaryDocument;
     // Each session owns these references until shutdown because async calls can span Unity frames.
     std::array<void*, 6> references;
 };
 
-inline ApiSession apiSession{};
-inline bool apiSessionPrete = false;
-inline OptionsSecondaires* optionsSecondaires = nullptr; // Shared array of MAX_SECONDAIRES slots.
-inline OptionsSecondaires* OptionsDeSession(int s) {
-    return (optionsSecondaires && EstSessionSecondaire(s)) ? &optionsSecondaires[s - 1] : nullptr;
+inline SessionApi sessionApi{};
+inline bool sessionApiReady = false;
+inline SecondaryOptions* secondaryOptions = nullptr; // Shared array of MAX_SECONDAIRES slots.
+inline SecondaryOptions* SessionOptionsFor(int s) {
+    return (secondaryOptions && IsSecondarySession(s)) ? &secondaryOptions[s - 1] : nullptr;
 }
-inline std::array<SessionSecondaire, MAX_SESSIONS> sessionsSecondaires{};
-inline std::array<std::atomic<const SessionSecondaire*>, MAX_SESSIONS> sessionsPubliees{};
-inline thread_local void* racineChargementCourante = nullptr;
-struct FournisseurChatSession { void* reference; int session; };
-inline SRWLOCK verrouChat = SRWLOCK_INIT;
-inline std::array<FournisseurChatSession, 64> fournisseursChat{};
-inline std::atomic<bool> chatSansProprietaire{false};
+inline std::array<SecondarySession, MAX_SESSIONS> secondarySessions{};
+inline std::array<std::atomic<const SecondarySession*>, MAX_SESSIONS> publishedSessions{};
+inline thread_local void* currentLoadingRoot = nullptr;
+struct SessionChatProvider { void* reference; int session; };
+inline SRWLOCK chatLock = SRWLOCK_INIT;
+inline std::array<SessionChatProvider, 64> chatProviders{};
+inline std::atomic<bool> unownedChatCount{false};
 
 // UniTask and Awaiter layouts from IL2CPP 3.7.14.18 metadata.
-struct TacheZaap {
+struct ZaapTaskState {
     void* source;
-    std::int16_t jeton;
+    std::int16_t token;
 };
-static_assert(sizeof(TacheZaap) == 16);
+static_assert(sizeof(ZaapTaskState) == 16);
 
-enum class EtatAmorcage { Disponible, Liaison, AttenteInterface, Composition, EnService, AArreter, Termine };
-enum class PreparationCompositeur { Attendre, Refusee, Demarree };
+enum class BootstrapState { Available, Linking, WaitingForUi, Composing, Running, Stopping, Stopped };
+enum class PreparingCompositor { Waiting, Refused, Started };
 
-struct ApiAmorcage {
-    const void* (*typeClasse)(void*);
-    void* (*objetType)(const void*);
-    void* (*chaine)(const char*);
-    void (*leveException)(void*);
-    void (*ecritChamp)(void*, void*, void*);
-    void (*ecritReference)(void*, void*, void*);
-    const void* constructeurLien;
-    void* classeParametres;
-    bool (*parametresValides)(void*, const void*);
-    bool (*chainesEgales)(void*, void*, const void*);
-    int (*etatTache)(TacheZaap*, const void*);
-    void (*resultatTache)(TacheZaap*, const void*);
-    void* classeObjet;
-    void* classeException;
-    void* classeCanvas;
-    const void* constructeurObjet;
-    const void* constructeurException;
-    void* (*tagInterfacePrimaire)(const void*);
-    void* (*trouveObjet)(void*, const void*);
-    void* (*litComposant)(void*, void*, const void*);
-    void* (*ajouteComposant)(void*, void*, const void*);
-    bool (*objetActif)(void*, const void*);
-    void (*activeObjet)(void*, bool, const void*);
-    void (*conserveObjet)(void*, const void*);
-    void* (*litUxml)(void*, const void*);
-    void (*affecteUxml)(void*, void*, const void*);
-    void* (*cameraPrincipale)(const void*);
-    void (*modeCanvas)(void*, int, const void*);
-    void (*cameraCanvas)(void*, void*, const void*);
+struct BootstrapApi {
+    const void* (*classType)(void*);
+    void* (*objectType)(const void*);
+    void* (*str)(const char*);
+    void (*throwException)(void*);
+    void (*writeField)(void*, void*, void*);
+    void (*writeRefField)(void*, void*, void*);
+    const void* linkCtor;
+    void* paramsClass;
+    bool (*paramsValid)(void*, const void*);
+    bool (*stringsEqual)(void*, void*, const void*);
+    int (*taskState)(ZaapTaskState*, const void*);
+    void (*taskResult)(ZaapTaskState*, const void*);
+    void* objectClass;
+    void* exceptionClass;
+    void* canvasClass;
+    const void* objectCtor;
+    const void* exceptionCtor;
+    void* (*primaryUiTag)(const void*);
+    void* (*findObject)(void*, const void*);
+    void* (*getComponent)(void*, void*, const void*);
+    void* (*addComponent)(void*, void*, const void*);
+    bool (*isObjectActive)(void*, const void*);
+    void (*setObjectActive)(void*, bool, const void*);
+    void (*keepObject)(void*, const void*);
+    void* (*getVisualTreeAsset)(void*, const void*);
+    void (*setVisualTreeAsset)(void*, void*, const void*);
+    void* (*mainCamera)(const void*);
+    void (*canvasRenderMode)(void*, int, const void*);
+    void (*canvasCamera)(void*, void*, const void*);
 };
 
-struct AmorcageSecondaire {
-    std::atomic<EtatAmorcage> etat{EtatAmorcage::Disponible};
-    ULONGLONG echeance;
-    ULONGLONG prochainEssaiInterface;
-    void* lien;
-    void* referenceLien;
-    TacheZaap tache;
-    void* referenceTache;
-    void* objetInterface;
-    void* objetCameraB;
-    void* objetCompositeur;
-    void* compositeur;
-    void* documentA;
-    void* documentB;
-    void* cameraB;
-    void* panneauB;
+struct SecondaryBootstrap {
+    std::atomic<BootstrapState> stateObj{BootstrapState::Available};
+    ULONGLONG deadlineMs;
+    ULONGLONG nextUiRetryMs;
+    void* link;
+    void* linkHandle;
+    ZaapTaskState task;
+    void* taskHandle;
+    void* uiObject;
+    void* secondaryCameraObject;
+    void* compositorObject;
+    void* compObj;
+    void* hostDocument;
+    void* secondaryDocument;
+    void* secondaryCamera;
+    void* secondaryPanel;
     void* viewportHandle;
     void* texture;
-    void* progression;
-    void* referenceErreur;
-    const char* etape;
+    void* progress;
+    void* errorHandle;
+    const char* step;
 };
 
-struct ParametresLanceurSession {
-    bool pret;
-    bool tente;
-    std::array<std::array<char, 256>, 5> valeurs;
+struct SessionLauncherParams {
+    bool isReady;
+    bool attempted;
+    std::array<std::array<char, 256>, 5> valList;
 };
 
 struct AddedAccountLaunch {
@@ -142,70 +142,70 @@ struct AddedAccountLaunch {
 };
 static_assert(sizeof(AddedAccountLaunch) == 5 * 256 + 65 + 41);
 
-inline ApiAmorcage apiAmorcage{};
-inline std::array<AmorcageSecondaire, MAX_SESSIONS> amorcages{}; // Unity thread only.
-inline std::array<ParametresLanceurSession, MAX_SESSIONS> parametresLanceurSessions{};
-inline std::array<std::atomic<void*>, MAX_SESSIONS> erreursSessionFermee{};
-inline bool apiAmorcagePrete = false;
-inline std::atomic<bool> hotAttachActif{false};
-inline HANDLE threadHotAttach = nullptr;
-inline SRWLOCK verrouHotAttach = SRWLOCK_INIT;
-constexpr ULONGLONG DELAI_LIAISON_MS = 45000;
-constexpr ULONGLONG DELAI_COMPOSITION_MS = 120000;
+inline BootstrapApi bootstrapApi{};
+inline std::array<SecondaryBootstrap, MAX_SESSIONS> bootstraps{}; // Unity thread only.
+inline std::array<SessionLauncherParams, MAX_SESSIONS> sessionLauncherParams{};
+inline std::array<std::atomic<void*>, MAX_SESSIONS> closedSessionErrors{};
+inline bool bootstrapApiReady = false;
+inline std::atomic<bool> hotAttachActive{false};
+inline HANDLE hotAttachThread = nullptr;
+inline SRWLOCK hotAttachLock = SRWLOCK_INIT;
+constexpr ULONGLONG LINK_DELAY_MS = 45000;
+constexpr ULONGLONG COMPOSITION_DELAY_MS = 120000;
 
-inline SRWLOCK verrouBusPrimaire = SRWLOCK_INIT;
-inline void* referenceBusPrimaire = nullptr;
-inline thread_local int compteChatConstruction = -1;
-inline bool pageBoutiqueBObservee = false;
-inline bool contextesComptesDemandes = false;
-inline std::atomic<bool> apiComptesPrete{false};
+inline SRWLOCK primaryBusLock = SRWLOCK_INIT;
+inline void* primaryBusHandle = nullptr;
+inline thread_local int buildingChatAccount = -1;
+inline bool secondaryShopPageObserved = false;
+inline bool requestedAccountContexts = false;
+inline std::atomic<bool> accountsApiReady{false};
 
-struct ParametresParTravailleur {
-    void* travailleur;
-    void* parametres;
+struct WorkerParameters {
+    void* worker;
+    void* parameters;
 };
 
-inline thread_local void** parametresLiaisonCourante = nullptr;
-inline SRWLOCK verrouParametresPrimaires = SRWLOCK_INIT;
-inline ParametresParTravailleur parametresPrimaires{};
+inline thread_local void** currentLinkParameters = nullptr;
+inline SRWLOCK primaryParamsLock = SRWLOCK_INIT;
+inline WorkerParameters primaryParameters{};
 
-bool LieApiSession();
+bool BindSessionApi();
 
-bool EnregistreSessionSecondaire(int s, void* compositeur, void* documentA, void* documentB, void* lien);
+bool RegisterSecondarySession(int s, void* compObj, void* hostDocument, void* secondaryDocument, void* link);
 
-bool LieApiAmorcage(HMODULE jeu);
+bool BindBootstrapApi(HMODULE gameModule);
 
-int SessionProprietaireSecondaire(void* service, void* champBus);
+int OwningSecondarySession(void* service, void* busField);
 
-int SessionDuCompositeur(void* compositeur);
-int SessionDuBusVisuel(void* bus);
+int SessionFromCompositor(void* compObj);
+int SessionFromVisualBus(void* bus);
 
-void AppelAutomateReseauGzk(void* cible, AppelSession appel, const void* original, const void* methode);
-void DraineFilesReseauDifferees();
-void LibereFileReseauDifferee(int s);
+void HandleGzkNetworkStateMachine(void* destTarget, SessionCall call, const void* original, const void* methodInfo);
+void DrainDeferredNetworkQueues();
+void ReleaseDeferredNetworkQueue(int s);
 
-void AppelEvenementReseau(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original);
+void HandleNetworkEvent(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original);
 
-int CompteDuRegistreServices(void* registre);
+int AccountFromServiceRegistry(void* registry);
 
-int EntierParametre(void* parametres, const char* nom);
-void LibereParametresPrimaires();
-std::uintptr_t AppelParametresLiaison(void* argument, void* travailleur, AppelSession appel,
-                                     const void* original, const void* methode);
-void* ParametresLiaisonPrimaire();
-bool ParametresDistincts(void* parametres);
-bool DemarreLiaisonSecondaire(int s, void* parametres);
-void DemarreServeurHotAttach();
+int IntParameter(void* parameters, const char* nameStr);
+void ReleasePrimaryParameters();
+std::uintptr_t HandleLinkParameters(void* argument, void* worker, SessionCall call,
+                                     const void* original, const void* methodInfo);
+void* PrimaryLinkParameters();
+bool DistinctParameters(void* parameters);
+bool StartSecondaryLink(int s, void* parameters);
+void StartHotAttachServer();
 bool StageFirstLauncherAccount(std::string_view request);
-void DemarreDepuisLanceur();
+void StartFromLauncher();
 bool HasPendingAccountRequest();
 
-PreparationCompositeur PrepareCompositeurSecondaire(int s);
-bool RaccordeCompositeurSecondaire(int s, void* compositeur, void* progression);
-void ArreteAmorcage(int s);
-void AvanceAmorcage(void* compositeur);
-void AssocieFournisseurChat(void* fournisseur, int s);
-int SessionFournisseurChat(void* fournisseur);
+PreparingCompositor PrepareSecondaryCompositor(int s);
+bool ConnectSecondaryCompositor(int s, void* compObj, void* progress);
+void StopBootstrap(int s);
+void AdvanceBootstrap(void* compObj);
+void BindChatProvider(void* provider, int s);
+int SessionFromChatProvider(void* provider);
 
 #endif // DOFUS_SHARED_ENGINE
 

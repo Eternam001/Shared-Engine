@@ -28,7 +28,7 @@ using FnApplySkinListMoveNext = void (*)(void*, const void*);
 using FnAnimator2DAddSkin = void (*)(void*, void*, const void*);
 using FnSetCustomisation = void (*)(void*, void*, void*, void*, void*, const void*);
 
-struct ApiSkinsDifferes {
+struct SkinDeferralApi {
     void* (*classGetFields)(void*, void**);
     int (*fieldGetFlags)(void*);
     const void* (*fieldGetType)(void*);
@@ -36,9 +36,9 @@ struct ApiSkinsDifferes {
     const char* (*fieldGetName)(void*);
     void* (*classFromType)(const void*);
 
-    void* classeAnimator2D;
-    void* classeIAnimator2DRenderer;
-    void* classeCustomisableRenderer;
+    void* animator2DClass;
+    void* iAnimator2DRendererClass;
+    void* customisableRendererClass;
     const void* methodSetCustomisation;
     FnSetCustomisation fnSetCustomisation;
 
@@ -57,73 +57,73 @@ struct ApiSkinsDifferes {
     bool deferralReady;
 };
 
-ApiSkinsDifferes apiSkins{};
+SkinDeferralApi apiSkins{};
 FnAnimatedBipz fnAnimatedBipz = nullptr;
-const void* methodeAnimatedBipz = nullptr;
+const void* animatedBipzMethod = nullptr;
 
 struct PendingSkin {
     void* handle;
-    void* cle;
+    void* keyVal;
 };
 
 // Start with all sessions treated as visible until PrepareViewFrame publishes
 // the real visibility mask, so startup frames never defer skins.
-std::uint32_t masqueVisiblesCourant = ~0u;
-int sessionPremierPlanCourant = SESSION_INDETERMINEE;
-std::array<std::deque<PendingSkin>, MAX_SESSIONS> skinsEnAttente{};
-std::array<std::unordered_map<void*, void*>, MAX_SESSIONS> indexSkinsEnAttente{};
-std::array<std::uint32_t, MAX_SESSIONS> generationsSkins{};
-std::array<unsigned, MAX_SESSIONS> tramesAttenteArrierePlan{};
-int curseurRotationSkins = PREMIERE_SESSION_SECONDAIRE;
-SkinCoalesceState etatCoalescence{};
-bool deferralJournalise = false;
-bool coalescenceJournalisee = false;
-std::uint64_t frequenceHorloge = 0;
+std::uint32_t currentVisibleMask = ~0u;
+int currentForegroundSession = UNKNOWN_SESSION;
+std::array<std::deque<PendingSkin>, MAX_SESSIONS> pendingSkins{};
+std::array<std::unordered_map<void*, void*>, MAX_SESSIONS> pendingSkinIndex{};
+std::array<std::uint32_t, MAX_SESSIONS> skinGenerations{};
+std::array<unsigned, MAX_SESSIONS> bgWaitFrames{};
+int skinRotationCursor = FIRST_SECONDARY_SESSION;
+SkinCoalesceState coalesceState{};
+bool loggedDeferral = false;
+bool loggedCoalescing = false;
+std::uint64_t clockFrequency = 0;
 
 template <typename T>
-T ReadFieldRaw(const void* objet, size_t offset) {
-    T valeur{};
-    std::memcpy(&valeur, static_cast<const std::uint8_t*>(objet) + offset, sizeof(T));
-    return valeur;
+T ReadFieldRaw(const void* objPtr, size_t offset) {
+    T fieldVal{};
+    std::memcpy(&fieldVal, static_cast<const std::uint8_t*>(objPtr) + offset, sizeof(T));
+    return fieldVal;
 }
 
 template <typename T>
-void WriteFieldRaw(void* objet, size_t offset, T valeur) {
-    std::memcpy(static_cast<std::uint8_t*>(objet) + offset, &valeur, sizeof(T));
+void WriteFieldRaw(void* objPtr, size_t offset, T fieldVal) {
+    std::memcpy(static_cast<std::uint8_t*>(objPtr) + offset, &fieldVal, sizeof(T));
 }
 
-std::uint64_t HorlogeTicks() noexcept {
+std::uint64_t ClockTicks() noexcept {
     LARGE_INTEGER c{};
     QueryPerformanceCounter(&c);
     return static_cast<std::uint64_t>(c.QuadPart);
 }
 
-std::uint64_t EcouleUs(std::uint64_t debutTicks) noexcept {
-    if (frequenceHorloge == 0) {
+std::uint64_t ElapsedUs(std::uint64_t frameStartTicks) noexcept {
+    if (clockFrequency == 0) {
         LARGE_INTEGER f{};
         if (QueryPerformanceFrequency(&f) && f.QuadPart > 0) {
-            frequenceHorloge = static_cast<std::uint64_t>(f.QuadPart);
+            clockFrequency = static_cast<std::uint64_t>(f.QuadPart);
         } else {
             return 0;
         }
     }
-    const std::uint64_t delta = HorlogeTicks() - debutTicks;
-    return (delta * 1000000ULL) / frequenceHorloge;
+    const std::uint64_t delta = ClockTicks() - frameStartTicks;
+    return (delta * 1000000ULL) / clockFrequency;
 }
 
-bool EstNomType(void* klass, const char* attendu) {
+bool IsTypeName(void* klass, const char* expectedVal) {
     if (!klass || !api.classGetName) return false;
-    const char* nom = api.classGetName(klass);
-    return nom && std::strcmp(nom, attendu) == 0;
+    const char* nameStr = api.classGetName(klass);
+    return nameStr && std::strcmp(nameStr, expectedVal) == 0;
 }
 
-bool EstNomTypePrefixe(void* klass, const char* prefixe) {
+bool IsTypeNamePrefix(void* klass, const char* prefixStr) {
     if (!klass || !api.classGetName) return false;
-    const char* nom = api.classGetName(klass);
-    return nom && std::strncmp(nom, prefixe, std::strlen(prefixe)) == 0;
+    const char* nameStr = api.classGetName(klass);
+    return nameStr && std::strncmp(nameStr, prefixStr, std::strlen(prefixStr)) == 0;
 }
 
-void ResoutChampsAnimated(void* animated) {
+void ResolveAnimatedFields(void* animated) {
     if (apiSkins.animatedResolved || !animated || !apiSkins.classGetFields
         || !apiSkins.fieldGetType || !apiSkins.classFromType) {
         return;
@@ -140,9 +140,9 @@ void ResoutChampsAnimated(void* animated) {
             const void* type = apiSkins.fieldGetType(field);
             void* fieldClass = type ? apiSkins.classFromType(type) : nullptr;
             if (!fieldClass) continue;
-            if (!offAnim && fieldClass == apiSkins.classeAnimator2D) {
+            if (!offAnim && fieldClass == apiSkins.animator2DClass) {
                 offAnim = apiSkins.fieldGetOffset(field);
-            } else if (!offLook && EstNomType(fieldClass, "EntityLook")) {
+            } else if (!offLook && IsTypeName(fieldClass, "EntityLook")) {
                 offLook = apiSkins.fieldGetOffset(field);
             }
         }
@@ -156,10 +156,10 @@ void ResoutChampsAnimated(void* animated) {
 }
 
 void FlushCoalescedSetCustomisation(void* animator) noexcept {
-    if (!animator || !apiSkins.coalesceReady || !PointeurNatifUnity(animator)) return;
+    if (!animator || !apiSkins.coalesceReady || !UnityNativePointer(animator)) return;
     __try {
         void* renderer = ReadFieldRaw<void*>(animator, apiSkins.offRenderer);
-        if (!renderer || api.objectGetClass(renderer) != apiSkins.classeCustomisableRenderer) return;
+        if (!renderer || api.objectGetClass(renderer) != apiSkins.customisableRendererClass) return;
         void* slots = ReadFieldRaw<void*>(animator, apiSkins.offCustomisationSlots);
         void* intendedEmpty = ReadFieldRaw<void*>(animator, apiSkins.offIntendedEmpty);
         void* ruleEmpty = ReadFieldRaw<void*>(animator, apiSkins.offRuleEmpty);
@@ -167,57 +167,57 @@ void FlushCoalescedSetCustomisation(void* animator) noexcept {
         void* modifiedIds = hasModified ? ReadFieldRaw<void*>(animator, apiSkins.offModifiedSkinIds) : nullptr;
         apiSkins.fnSetCustomisation(renderer, slots, intendedEmpty, ruleEmpty, modifiedIds,
                                     apiSkins.methodSetCustomisation);
-        if (!coalescenceJournalisee) {
-            coalescenceJournalisee = true;
+        if (!loggedCoalescing) {
+            loggedCoalescing = true;
             Log("skin_coalesce=active");
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
-int SessionDepuisAnimated(void* animated) noexcept {
-    if (!animated || !apiSkins.deferralReady || !apiMondePrete || !apiMonde.objetComposant || !apiMonde.coucheObjet) {
-        return SESSION_INDETERMINEE;
+int SessionFromAnimated(void* animated) noexcept {
+    if (!animated || !apiSkins.deferralReady || !worldApiReady || !worldApi.componentGameObject || !worldApi.getObjectLayer) {
+        return UNKNOWN_SESSION;
     }
     __try {
         void* anim = ReadFieldRaw<void*>(animated, apiSkins.offAnimatedAnimator);
-        if (!anim || !PointeurNatifUnity(anim)) return SESSION_INDETERMINEE;
-        void* go = apiMonde.objetComposant(anim, nullptr);
-        if (!go || !PointeurNatifUnity(go)) return SESSION_INDETERMINEE;
-        return SessionDeCouche(apiMonde.coucheObjet(go, nullptr));
+        if (!anim || !UnityNativePointer(anim)) return UNKNOWN_SESSION;
+        void* go = worldApi.componentGameObject(anim, nullptr);
+        if (!go || !UnityNativePointer(go)) return UNKNOWN_SESSION;
+        return SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return SESSION_INDETERMINEE;
+        return UNKNOWN_SESSION;
     }
 }
 
-void CompacteSkinsMorts(int slot) {
-    auto& file = skinsEnAttente[slot];
-    auto& index = indexSkinsEnAttente[slot];
-    std::deque<PendingSkin> vivants;
-    for (const PendingSkin& entree : file) {
-        void* cible = entree.handle ? vueApi.target(entree.handle) : nullptr;
-        if (!cible) {
-            auto it = index.find(entree.cle);
-            if (it != index.end() && it->second == entree.handle) {
+void CompactDeadSkins(int slot) {
+    auto& file = pendingSkins[slot];
+    auto& index = pendingSkinIndex[slot];
+    std::deque<PendingSkin> liveCount;
+    for (const PendingSkin& entryItem : file) {
+        void* destTarget = entryItem.handle ? viewApi.target(entryItem.handle) : nullptr;
+        if (!destTarget) {
+            auto it = index.find(entryItem.keyVal);
+            if (it != index.end() && it->second == entryItem.handle) {
                 index.erase(it);
             }
-            if (entree.handle) vueApi.release(entree.handle);
+            if (entryItem.handle) viewApi.release(entryItem.handle);
             continue;
         }
-        vivants.push_back(entree);
+        liveCount.push_back(entryItem);
     }
-    file.swap(vivants);
+    file.swap(liveCount);
 }
 
-bool EnfileSkinDiffere(int slot, void* animated) {
-    if (!EstSessionSecondaire(slot) || !animated || !vueApiReady || !vueApi.keepWeak || !vueApi.target || !vueApi.release) {
+bool EnqueueDeferredSkin(int slot, void* animated) {
+    if (!IsSecondarySession(slot) || !animated || !viewApiReady || !viewApi.keepWeak || !viewApi.target || !viewApi.release) {
         return false;
     }
-    auto& file = skinsEnAttente[slot];
-    auto& index = indexSkinsEnAttente[slot];
+    auto& file = pendingSkins[slot];
+    auto& index = pendingSkinIndex[slot];
     if (auto it = index.find(animated); it != index.end()) {
-        void* cible = it->second ? vueApi.target(it->second) : nullptr;
-        if (cible == animated) {
+        void* destTarget = it->second ? viewApi.target(it->second) : nullptr;
+        if (destTarget == animated) {
             return true;
         }
         // Previous object at this address was collected; drop stale index entry.
@@ -225,80 +225,80 @@ bool EnfileSkinDiffere(int slot, void* animated) {
         index.erase(it);
     }
     if (file.size() >= MAX_PENDING_SKINS_PER_SESSION) {
-        CompacteSkinsMorts(slot);
+        CompactDeadSkins(slot);
         if (file.size() >= MAX_PENDING_SKINS_PER_SESSION) return false;
     }
-    void* handle = vueApi.keepWeak(animated, false);
+    void* handle = viewApi.keepWeak(animated, false);
     if (!handle) return false;
     index[animated] = handle;
     file.push_back({handle, animated});
-    if (!deferralJournalise) {
-        deferralJournalise = true;
+    if (!loggedDeferral) {
+        loggedDeferral = true;
         Log("skin_deferral=active");
     }
     return true;
 }
 
-void ExecuteSkinDiffere(int slot, void* animated) noexcept {
-    if (!animated || !fnAnimatedBipz || !apiSkins.deferralReady || !vueApiReady || !vueApi.isAlive) return;
+void ExecuteDeferredSkin(int slot, void* animated) noexcept {
+    if (!animated || !fnAnimatedBipz || !apiSkins.deferralReady || !viewApiReady || !viewApi.isAlive) return;
     __try {
         void* anim = ReadFieldRaw<void*>(animated, apiSkins.offAnimatedAnimator);
         void* look = ReadFieldRaw<void*>(animated, apiSkins.offAnimatedLook);
-        if (!anim || !look || !PointeurNatifUnity(anim) || !vueApi.isAlive(anim, nullptr)) return;
-        if (!apiMondePrete || !apiMonde.objetComposant || !apiMonde.coucheObjet) return;
-        void* go = apiMonde.objetComposant(anim, nullptr);
-        if (!go || !PointeurNatifUnity(go)) return;
-        if (SessionDeCouche(apiMonde.coucheObjet(go, nullptr)) != slot) return;
-        const auto contexte = EntreContexteVisuel(slot);
+        if (!anim || !look || !UnityNativePointer(anim) || !viewApi.isAlive(anim, nullptr)) return;
+        if (!worldApiReady || !worldApi.componentGameObject || !worldApi.getObjectLayer) return;
+        void* go = worldApi.componentGameObject(anim, nullptr);
+        if (!go || !UnityNativePointer(go)) return;
+        if (SessionFromLayer(worldApi.getObjectLayer(go, nullptr)) != slot) return;
+        const auto context = EnterVisualContext(slot);
         __try {
-            fnAnimatedBipz(animated, methodeAnimatedBipz);
+            fnAnimatedBipz(animated, animatedBipzMethod);
         } __finally {
-            QuitteContexteVisuel(contexte);
+            LeaveVisualContext(context);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 
-std::size_t DraineSkinsSession(int slot, std::uint64_t debutTrame, std::uint64_t budgetTrameUs,
-                               std::uint64_t budgetSessionUs, std::size_t& traitesTrame) {
-    if (!EstSessionSecondaire(slot) || !fnAnimatedBipz || !vueApiReady) return 0;
-    if (skinsEnAttente[slot].empty()) return 0;
+std::size_t DrainSessionSkins(int slot, std::uint64_t frameStart, std::uint64_t frameBudgetUs,
+                               std::uint64_t budgetSessionUs, std::size_t& frameProcessed) {
+    if (!IsSecondarySession(slot) || !fnAnimatedBipz || !viewApiReady) return 0;
+    if (pendingSkins[slot].empty()) return 0;
 
-    const std::uint32_t generation = generationsSkins[slot];
-    const std::uint64_t debutSession = HorlogeTicks();
-    std::size_t traitesSession = 0;
-    while (!skinsEnAttente[slot].empty()
-           && CanContinueSkinFlush(traitesTrame, EcouleUs(debutTrame), budgetTrameUs)
-           && CanContinueSkinFlush(traitesSession, EcouleUs(debutSession), budgetSessionUs)) {
+    const std::uint32_t generation = skinGenerations[slot];
+    const std::uint64_t sessionStart = ClockTicks();
+    std::size_t sessionProcessed = 0;
+    while (!pendingSkins[slot].empty()
+           && CanContinueSkinFlush(frameProcessed, ElapsedUs(frameStart), frameBudgetUs)
+           && CanContinueSkinFlush(sessionProcessed, ElapsedUs(sessionStart), budgetSessionUs)) {
         // Pop and take sole ownership of the GCHandle before releasing or invoking managed code,
         // so a reentrant LibereSkinsDifferes(slot) or EnfileSkinDiffere(slot) cannot double-free
         // or invalidate the iteration state.
-        const PendingSkin entree = skinsEnAttente[slot].front();
-        skinsEnAttente[slot].pop_front();
-        auto& index = indexSkinsEnAttente[slot];
-        auto it = index.find(entree.cle);
-        if (it != index.end() && it->second == entree.handle) {
+        const PendingSkin entryItem = pendingSkins[slot].front();
+        pendingSkins[slot].pop_front();
+        auto& index = pendingSkinIndex[slot];
+        auto it = index.find(entryItem.keyVal);
+        if (it != index.end() && it->second == entryItem.handle) {
             index.erase(it);
         }
-        void* animated = entree.handle ? vueApi.target(entree.handle) : nullptr;
-        if (entree.handle) vueApi.release(entree.handle);
+        void* animated = entryItem.handle ? viewApi.target(entryItem.handle) : nullptr;
+        if (entryItem.handle) viewApi.release(entryItem.handle);
         // Account for every popped entry (including expired weak handles) so budget checks stay bounded.
-        ++traitesSession;
-        ++traitesTrame;
+        ++sessionProcessed;
+        ++frameProcessed;
         if (!animated) continue;
-        ExecuteSkinDiffere(slot, animated);
-        if (generationsSkins[slot] != generation) {
-            return traitesSession;
+        ExecuteDeferredSkin(slot, animated);
+        if (skinGenerations[slot] != generation) {
+            return sessionProcessed;
         }
     }
-    return traitesSession;
+    return sessionProcessed;
 }
 
-void AppelBhyvSansCivi(void* animator, void* skinAsset, FnAnimator2DAddSkin fn, const void* methode,
+void CallBhyvWithoutCivi(void* animator, void* skinAsset, FnAnimator2DAddSkin fn, const void* methodInfo,
                        void* savedRenderer) noexcept {
     WriteFieldRaw<void*>(animator, apiSkins.offRenderer, nullptr);
     __try {
-        fn(animator, skinAsset, methode);
+        fn(animator, skinAsset, methodInfo);
     } __finally {
         WriteFieldRaw<void*>(animator, apiSkins.offRenderer, savedRenderer);
     }
@@ -306,33 +306,33 @@ void AppelBhyvSansCivi(void* animator, void* skinAsset, FnAnimator2DAddSkin fn, 
 
 } // namespace
 
-bool LieApiSkinsDifferes(void* jeuBrut) {
+bool BindSkinDeferralApi(void* rawGame) {
     apiSkins = {};
     fnAnimatedBipz = nullptr;
-    methodeAnimatedBipz = nullptr;
-    masqueVisiblesCourant = ~0u;
-    sessionPremierPlanCourant = SESSION_INDETERMINEE;
-    etatCoalescence = {};
+    animatedBipzMethod = nullptr;
+    currentVisibleMask = ~0u;
+    currentForegroundSession = UNKNOWN_SESSION;
+    coalesceState = {};
 
-    auto jeu = static_cast<HMODULE>(jeuBrut);
-    if (!jeu || !vueApiReady || !api.objectGetClass || !api.classGetName) return false;
-    if (!Resolve(jeu, "il2cpp_class_get_fields", apiSkins.classGetFields)
-        || !Resolve(jeu, "il2cpp_field_get_flags", apiSkins.fieldGetFlags)
-        || !Resolve(jeu, "il2cpp_field_get_type", apiSkins.fieldGetType)
-        || !Resolve(jeu, "il2cpp_field_get_offset", apiSkins.fieldGetOffset)
-        || !Resolve(jeu, "il2cpp_field_get_name", apiSkins.fieldGetName)
-        || !Resolve(jeu, "il2cpp_class_from_type", apiSkins.classFromType)) {
+    auto gameModule = static_cast<HMODULE>(rawGame);
+    if (!gameModule || !viewApiReady || !api.objectGetClass || !api.classGetName) return false;
+    if (!Resolve(gameModule, "il2cpp_class_get_fields", apiSkins.classGetFields)
+        || !Resolve(gameModule, "il2cpp_field_get_flags", apiSkins.fieldGetFlags)
+        || !Resolve(gameModule, "il2cpp_field_get_type", apiSkins.fieldGetType)
+        || !Resolve(gameModule, "il2cpp_field_get_offset", apiSkins.fieldGetOffset)
+        || !Resolve(gameModule, "il2cpp_field_get_name", apiSkins.fieldGetName)
+        || !Resolve(gameModule, "il2cpp_class_from_type", apiSkins.classFromType)) {
         return false;
     }
 
-    apiSkins.classeAnimator2D = FindClass("Ankama.Animations", "Animator2D");
-    apiSkins.classeIAnimator2DRenderer = FindClass("Ankama.Animations.Rendering", "IAnimator2DRenderer");
-    apiSkins.classeCustomisableRenderer = FindClass("Ankama.Animations.Rendering", "Animator2DCustomisableRenderer");
-    if (!apiSkins.classeAnimator2D || !apiSkins.classeIAnimator2DRenderer || !apiSkins.classeCustomisableRenderer) {
+    apiSkins.animator2DClass = FindClass("Ankama.Animations", "Animator2D");
+    apiSkins.iAnimator2DRendererClass = FindClass("Ankama.Animations.Rendering", "IAnimator2DRenderer");
+    apiSkins.customisableRendererClass = FindClass("Ankama.Animations.Rendering", "Animator2DCustomisableRenderer");
+    if (!apiSkins.animator2DClass || !apiSkins.iAnimator2DRendererClass || !apiSkins.customisableRendererClass) {
         return false;
     }
 
-    apiSkins.methodSetCustomisation = vueApi.method(apiSkins.classeCustomisableRenderer, "SetCustomisation", 4);
+    apiSkins.methodSetCustomisation = viewApi.method(apiSkins.customisableRendererClass, "SetCustomisation", 4);
     if (!BindMethod(apiSkins.methodSetCustomisation, apiSkins.fnSetCustomisation)) {
         return false;
     }
@@ -346,7 +346,7 @@ bool LieApiSkinsDifferes(void* jeuBrut) {
     bool seenPairHashSet = false;
     bool seenBoolAfterPair = false;
     void* iter = nullptr;
-    while (void* field = apiSkins.classGetFields(apiSkins.classeAnimator2D, &iter)) {
+    while (void* field = apiSkins.classGetFields(apiSkins.animator2DClass, &iter)) {
         const int flags = apiSkins.fieldGetFlags(field);
         if ((flags & (IL2CPP_FIELD_ATTR_STATIC | IL2CPP_FIELD_ATTR_LITERAL)) != 0) continue;
         const char* name = apiSkins.fieldGetName(field);
@@ -358,11 +358,11 @@ bool LieApiSkinsDifferes(void* jeuBrut) {
             apiSkins.offCustomisationSlots = offset;
         } else if (name && std::strcmp(name, "renderingMethod") == 0) {
             apiSkins.offRenderingMethod = offset;
-        } else if (!apiSkins.offRenderer && fieldClass == apiSkins.classeIAnimator2DRenderer) {
+        } else if (!apiSkins.offRenderer && fieldClass == apiSkins.iAnimator2DRendererClass) {
             apiSkins.offRenderer = offset;
         }
 
-        if (fieldClass && EstNomTypePrefixe(fieldClass, "HashSet`1")) {
+        if (fieldClass && IsTypeNamePrefix(fieldClass, "HashSet`1")) {
             if (prevWasHashSet && offset == prevHashSetOff + sizeof(void*)) {
                 candIntended = prevHashSetOff;
                 candRule = offset;
@@ -375,13 +375,13 @@ bool LieApiSkinsDifferes(void* jeuBrut) {
         }
         prevWasHashSet = false;
 
-        if (seenPairHashSet && !seenBoolAfterPair && fieldClass && EstNomType(fieldClass, "Boolean")
+        if (seenPairHashSet && !seenBoolAfterPair && fieldClass && IsTypeName(fieldClass, "Boolean")
             && offset == candRule + sizeof(void*)) {
             candHasMod = offset;
             seenBoolAfterPair = true;
             continue;
         }
-        if (seenBoolAfterPair && !apiSkins.offModifiedSkinIds && fieldClass && EstNomTypePrefixe(fieldClass, "List`1")
+        if (seenBoolAfterPair && !apiSkins.offModifiedSkinIds && fieldClass && IsTypeNamePrefix(fieldClass, "List`1")
             && offset > candHasMod && offset <= candHasMod + sizeof(void*)) {
             apiSkins.offIntendedEmpty = candIntended;
             apiSkins.offRuleEmpty = candRule;
@@ -402,166 +402,166 @@ bool LieApiSkinsDifferes(void* jeuBrut) {
     return apiSkins.coalesceReady;
 }
 
-void AppelAppliqueSkinsAnime(void* animated, const void* original, const void* methode) {
+void HandleApplyAnimatedSkins(void* animated, const void* original, const void* methodInfo) {
     const auto fn = reinterpret_cast<FnAnimatedBipz>(original);
     if (!fn) return;
-    if (!animated || GetCurrentThreadId() != mainThread || !apiSkins.classeAnimator2D) {
-        fn(animated, methode);
+    if (!animated || GetCurrentThreadId() != mainThread || !apiSkins.animator2DClass) {
+        fn(animated, methodInfo);
         return;
     }
     if (!fnAnimatedBipz) {
         fnAnimatedBipz = fn;
-        methodeAnimatedBipz = methode;
+        animatedBipzMethod = methodInfo;
     }
     if (!apiSkins.animatedResolved) {
-        ResoutChampsAnimated(animated);
+        ResolveAnimatedFields(animated);
     }
     if (apiSkins.deferralReady) {
-        const int slot = SessionDepuisAnimated(animated);
-        const int focusActuel = SessionFenetrePremierPlan();
-        const int focusEffectif = EstSessionSecondaire(focusActuel) ? focusActuel : sessionPremierPlanCourant;
-        if (EstSessionSecondaire(slot)
-            && ShouldDeferSkinApplication(slot, vues[slot].hasFrame, masqueVisiblesCourant, focusEffectif)
-            && EnfileSkinDiffere(slot, animated)) {
+        const int slot = SessionFromAnimated(animated);
+        const int currFocus = ForegroundWindowSession();
+        const int effectiveFocus = IsSecondarySession(currFocus) ? currFocus : currentForegroundSession;
+        if (IsSecondarySession(slot)
+            && ShouldDeferSkinApplication(slot, views[slot].hasFrame, currentVisibleMask, effectiveFocus)
+            && EnqueueDeferredSkin(slot, animated)) {
             return;
         }
     }
-    fn(animated, methode);
+    fn(animated, methodInfo);
 }
 
-void AppelAutomateApplySkinList(void* stateMachine, const void* original, const void* methode) {
+void HandleApplySkinListStateMachine(void* stateMachine, const void* original, const void* methodInfo) {
     const auto fn = reinterpret_cast<FnApplySkinListMoveNext>(original);
     if (!fn) return;
     if (GetCurrentThreadId() != mainThread || !apiSkins.coalesceReady) {
-        fn(stateMachine, methode);
+        fn(stateMachine, methodInfo);
         return;
     }
-    etatCoalescence.Enter();
+    coalesceState.Enter();
     __try {
-        fn(stateMachine, methode);
+        fn(stateMachine, methodInfo);
     } __finally {
-        if (void* animator = etatCoalescence.Exit()) {
+        if (void* animator = coalesceState.Exit()) {
             FlushCoalescedSetCustomisation(animator);
         }
     }
 }
 
-void AppelAjouteSkinAnimator2D(void* animator, void* skinAsset, const void* original, const void* methode) {
+void HandleAddAnimator2DSkin(void* animator, void* skinAsset, const void* original, const void* methodInfo) {
     const auto fn = reinterpret_cast<FnAnimator2DAddSkin>(original);
     if (!fn) return;
-    if (GetCurrentThreadId() != mainThread || !apiSkins.coalesceReady || etatCoalescence.depth == 0 || !animator) {
-        fn(animator, skinAsset, methode);
+    if (GetCurrentThreadId() != mainThread || !apiSkins.coalesceReady || coalesceState.depth == 0 || !animator) {
+        fn(animator, skinAsset, methodInfo);
         return;
     }
     const std::int32_t renderingMethod = ReadFieldRaw<std::int32_t>(animator, apiSkins.offRenderingMethod);
     void* renderer = ReadFieldRaw<void*>(animator, apiSkins.offRenderer);
     if (renderingMethod != RENDERING_METHOD_CUSTOMISABLE || !renderer
-        || api.objectGetClass(renderer) != apiSkins.classeCustomisableRenderer) {
-        fn(animator, skinAsset, methode);
+        || api.objectGetClass(renderer) != apiSkins.customisableRendererClass) {
+        fn(animator, skinAsset, methodInfo);
         return;
     }
-    if (void* previous = etatCoalescence.RecordSuppressed(animator)) {
+    if (void* previous = coalesceState.RecordSuppressed(animator)) {
         FlushCoalescedSetCustomisation(previous);
     }
-    AppelBhyvSansCivi(animator, skinAsset, fn, methode, renderer);
+    CallBhyvWithoutCivi(animator, skinAsset, fn, methodInfo, renderer);
 }
 
-void ActualiseSkinsDifferes(std::uint32_t masqueSessionsVisibles, int sessionPremierPlan) {
-    masqueVisiblesCourant = masqueSessionsVisibles;
-    sessionPremierPlanCourant = sessionPremierPlan;
+void FlushDeferredSkins(std::uint32_t visibleSessionsMask, int foregroundSession) {
+    currentVisibleMask = visibleSessionsMask;
+    currentForegroundSession = foregroundSession;
     if (!apiSkins.deferralReady || !fnAnimatedBipz) return;
 
-    const std::uint64_t debutTrame = HorlogeTicks();
-    const std::uint64_t budgetTrameUs = SkinFlushFrameBudgetUs();
-    std::size_t traitesTrame = 0;
+    const std::uint64_t frameStart = ClockTicks();
+    const std::uint64_t frameBudgetUs = SkinFlushFrameBudgetUs();
+    std::size_t frameProcessed = 0;
 
-    const bool premierPlanEligible = EstSessionSecondaire(sessionPremierPlan)
-        && ((masqueSessionsVisibles & (1u << sessionPremierPlan)) != 0
-            || (vues[sessionPremierPlan].window && !IsIconic(vues[sessionPremierPlan].window)));
+    const bool fgEligible = IsSecondarySession(foregroundSession)
+        && ((visibleSessionsMask & (1u << foregroundSession)) != 0
+            || (views[foregroundSession].window && !IsIconic(views[foregroundSession].window)));
 
-    int slotArrierePlanPrioritaire = SESSION_INDETERMINEE;
-    unsigned maxAttenteArrierePlan = 0;
-    bool aTravailArrierePlan = false;
-    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-        if (s == sessionPremierPlan) {
-            tramesAttenteArrierePlan[s] = 0;
+    int priorityBgSlot = UNKNOWN_SESSION;
+    unsigned maxBgWaitFrames = 0;
+    bool hasBackgroundWork = false;
+    for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+        if (s == foregroundSession) {
+            bgWaitFrames[s] = 0;
             continue;
         }
-        const bool visibleAvecTravail = ((masqueSessionsVisibles & (1u << s)) != 0) && !skinsEnAttente[s].empty();
-        if (!visibleAvecTravail) {
-            tramesAttenteArrierePlan[s] = 0;
+        const bool visibleWithWork = ((visibleSessionsMask & (1u << s)) != 0) && !pendingSkins[s].empty();
+        if (!visibleWithWork) {
+            bgWaitFrames[s] = 0;
             continue;
         }
-        aTravailArrierePlan = true;
-        if (tramesAttenteArrierePlan[s] > maxAttenteArrierePlan) {
-            maxAttenteArrierePlan = tramesAttenteArrierePlan[s];
-            slotArrierePlanPrioritaire = s;
+        hasBackgroundWork = true;
+        if (bgWaitFrames[s] > maxBgWaitFrames) {
+            maxBgWaitFrames = bgWaitFrames[s];
+            priorityBgSlot = s;
         }
     }
 
     // If a visible background view was starved on a previous frame (e.g. a single foreground
     // item exceeded the frame budget), serve it first so background views never stall indefinitely.
-    std::uint32_t masqueServisTrame = 0;
-    if (EstSessionSecondaire(slotArrierePlanPrioritaire) && maxAttenteArrierePlan > 0) {
-        if (DraineSkinsSession(slotArrierePlanPrioritaire, debutTrame, budgetTrameUs,
-                               SkinFlushBudgetUs(slotArrierePlanPrioritaire, sessionPremierPlan), traitesTrame) > 0) {
-            tramesAttenteArrierePlan[slotArrierePlanPrioritaire] = 0;
-            masqueServisTrame |= (1u << slotArrierePlanPrioritaire);
+    std::uint32_t frameServedMask = 0;
+    if (IsSecondarySession(priorityBgSlot) && maxBgWaitFrames > 0) {
+        if (DrainSessionSkins(priorityBgSlot, frameStart, frameBudgetUs,
+                               SkinFlushBudgetUs(priorityBgSlot, foregroundSession), frameProcessed) > 0) {
+            bgWaitFrames[priorityBgSlot] = 0;
+            frameServedMask |= (1u << priorityBgSlot);
         }
     }
 
-    const std::uint32_t genPremierPlanAvant = premierPlanEligible ? generationsSkins[sessionPremierPlan] : 0u;
-    if (premierPlanEligible && CanContinueSkinFlush(traitesTrame, EcouleUs(debutTrame), budgetTrameUs)) {
+    const std::uint32_t prevForegroundGen = fgEligible ? skinGenerations[foregroundSession] : 0u;
+    if (fgEligible && CanContinueSkinFlush(frameProcessed, ElapsedUs(frameStart), frameBudgetUs)) {
         // Reserve part of the frame budget for visible background views whenever they have pending work.
-        DraineSkinsSession(sessionPremierPlan, debutTrame, budgetTrameUs,
-                           SkinFlushForegroundBudgetUs(aTravailArrierePlan), traitesTrame);
+        DrainSessionSkins(foregroundSession, frameStart, frameBudgetUs,
+                           SkinFlushForegroundBudgetUs(hasBackgroundWork), frameProcessed);
     }
 
-    const int nbSecondaires = MAX_SESSIONS - PREMIERE_SESSION_SECONDAIRE;
-    const int depart = (curseurRotationSkins >= PREMIERE_SESSION_SECONDAIRE && curseurRotationSkins < MAX_SESSIONS)
-        ? curseurRotationSkins
-        : PREMIERE_SESSION_SECONDAIRE;
-    int prochainDepart = depart;
-    for (int offset = 0; offset < nbSecondaires; ++offset) {
-        const int s = PREMIERE_SESSION_SECONDAIRE + ((depart - PREMIERE_SESSION_SECONDAIRE + offset) % nbSecondaires);
-        if (s == sessionPremierPlan) continue;
-        if ((masqueSessionsVisibles & (1u << s)) == 0) continue;
-        if (skinsEnAttente[s].empty()) continue;
-        if (!CanContinueSkinFlush(traitesTrame, EcouleUs(debutTrame), budgetTrameUs)) {
-            if ((masqueServisTrame & (1u << s)) == 0) {
-                ++tramesAttenteArrierePlan[s];
+    const int secondaryCount = MAX_SESSIONS - FIRST_SECONDARY_SESSION;
+    const int startPtr = (skinRotationCursor >= FIRST_SECONDARY_SESSION && skinRotationCursor < MAX_SESSIONS)
+        ? skinRotationCursor
+        : FIRST_SECONDARY_SESSION;
+    int nextStartIdx = startPtr;
+    for (int offset = 0; offset < secondaryCount; ++offset) {
+        const int s = FIRST_SECONDARY_SESSION + ((startPtr - FIRST_SECONDARY_SESSION + offset) % secondaryCount);
+        if (s == foregroundSession) continue;
+        if ((visibleSessionsMask & (1u << s)) == 0) continue;
+        if (pendingSkins[s].empty()) continue;
+        if (!CanContinueSkinFlush(frameProcessed, ElapsedUs(frameStart), frameBudgetUs)) {
+            if ((frameServedMask & (1u << s)) == 0) {
+                ++bgWaitFrames[s];
             }
             continue;
         }
-        if (DraineSkinsSession(s, debutTrame, budgetTrameUs,
-                               SkinFlushBudgetUs(s, sessionPremierPlan), traitesTrame) > 0) {
-            tramesAttenteArrierePlan[s] = 0;
-            masqueServisTrame |= (1u << s);
-            prochainDepart = PREMIERE_SESSION_SECONDAIRE + ((s - PREMIERE_SESSION_SECONDAIRE + 1) % nbSecondaires);
+        if (DrainSessionSkins(s, frameStart, frameBudgetUs,
+                               SkinFlushBudgetUs(s, foregroundSession), frameProcessed) > 0) {
+            bgWaitFrames[s] = 0;
+            frameServedMask |= (1u << s);
+            nextStartIdx = FIRST_SECONDARY_SESSION + ((s - FIRST_SECONDARY_SESSION + 1) % secondaryCount);
         }
     }
-    curseurRotationSkins = prochainDepart;
+    skinRotationCursor = nextStartIdx;
 
     // Top up the foreground view only when its initial slice was capped for background work,
     // its queue generation was not reset mid-frame, and frame budget remains.
-    if (aTravailArrierePlan && premierPlanEligible
-        && generationsSkins[sessionPremierPlan] == genPremierPlanAvant
-        && !skinsEnAttente[sessionPremierPlan].empty()
-        && CanContinueSkinFlush(traitesTrame, EcouleUs(debutTrame), budgetTrameUs)) {
-        DraineSkinsSession(sessionPremierPlan, debutTrame, budgetTrameUs, budgetTrameUs, traitesTrame);
+    if (hasBackgroundWork && fgEligible
+        && skinGenerations[foregroundSession] == prevForegroundGen
+        && !pendingSkins[foregroundSession].empty()
+        && CanContinueSkinFlush(frameProcessed, ElapsedUs(frameStart), frameBudgetUs)) {
+        DrainSessionSkins(foregroundSession, frameStart, frameBudgetUs, frameBudgetUs, frameProcessed);
     }
 }
 
-void LibereSkinsDifferes(int slot) {
-    if (!EstSessionSecondaire(slot)) return;
-    ++generationsSkins[slot];
-    tramesAttenteArrierePlan[slot] = 0;
-    indexSkinsEnAttente[slot].clear();
-    std::deque<PendingSkin> aLiberer;
-    aLiberer.swap(skinsEnAttente[slot]);
-    if (vueApiReady && vueApi.release) {
-        for (const PendingSkin& entree : aLiberer) {
-            if (entree.handle) vueApi.release(entree.handle);
+void ReleaseDeferredSkins(int slot) {
+    if (!IsSecondarySession(slot)) return;
+    ++skinGenerations[slot];
+    bgWaitFrames[slot] = 0;
+    pendingSkinIndex[slot].clear();
+    std::deque<PendingSkin> toRelease;
+    toRelease.swap(pendingSkins[slot]);
+    if (viewApiReady && viewApi.release) {
+        for (const PendingSkin& entryItem : toRelease) {
+            if (entryItem.handle) viewApi.release(entryItem.handle);
         }
     }
 }

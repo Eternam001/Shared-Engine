@@ -11,11 +11,11 @@
 #include <string>
 
 extern "C" {
-void SharedEngineStart(HMODULE game, shared_engine::OptionsSecondaires* options);
+void SharedEngineStart(HMODULE game, shared_engine::SecondaryOptions* options);
 void SharedEngineTick(void* compositor);
 std::uintptr_t SharedEngineScopedCall(
-    void* argument, std::uintptr_t suivant, void* proprietaire, unsigned appel,
-    const void* original, const void* methode, void* progression);
+    void* argument, std::uintptr_t next, void* owner, unsigned call,
+    const void* original, const void* methodInfo, void* progress);
 }
 
 namespace shared_engine {
@@ -26,7 +26,7 @@ std::uint8_t* g_trampolineMem = nullptr;
 std::array<RUNTIME_FUNCTION, standalone_patch::UNWIND_COUNT> g_unwindTable{};
 bool g_unwindRegistered = false;
 
-using ProtectionsSites = std::array<DWORD, standalone_patch::SITE_COUNT>;
+using SiteProtections = std::array<DWORD, standalone_patch::SITE_COUNT>;
 
 bool FileDigestMatches(BCRYPT_ALG_HANDLE sha256, const std::wstring& file, const std::uint8_t (&expected)[32]) {
     const HANDLE input = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -49,13 +49,13 @@ bool FileDigestMatches(BCRYPT_ALG_HANDLE sha256, const std::wstring& file, const
     return ok;
 }
 
-[[noreturn]] void ArretePatchNonRestaurable() {
+[[noreturn]] void AbortUnrestorablePatch() {
     Log("patch=restore_failed");
     RaiseFailFastException(nullptr, nullptr, 0);
     std::abort();
 }
 
-void LibereRessourcesPatch(std::uint8_t* mem) {
+void ReleasePatchResources(std::uint8_t* mem) {
     g_trampolineMem = mem;
     if (g_unwindRegistered) {
         if (!RtlDeleteFunctionTable(g_unwindTable.data())) {
@@ -71,33 +71,33 @@ void LibereRessourcesPatch(std::uint8_t* mem) {
     g_trampolineMem = nullptr;
 }
 
-bool EcritOctetsSite(std::uint8_t* dst, const std::uint8_t* octets, std::size_t longueur) {
+bool WriteSiteBytes(std::uint8_t* dst, const std::uint8_t* byteData, std::size_t lenVal) {
     __try {
-        std::memcpy(dst, octets, longueur);
+        std::memcpy(dst, byteData, lenVal);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-bool TermineEcritureSite(std::uint8_t* dst, std::size_t longueur, DWORD protection) {
+bool FinishSiteWrite(std::uint8_t* dst, std::size_t lenVal, DWORD protection) {
     DWORD ignored = 0;
-    const bool restauree = VirtualProtect(dst, longueur, protection, &ignored) != FALSE;
-    const bool cacheVide = FlushInstructionCache(GetCurrentProcess(), dst, longueur) != FALSE;
-    return restauree && cacheVide;
+    const bool restored = VirtualProtect(dst, lenVal, protection, &ignored) != FALSE;
+    const bool emptyCache = FlushInstructionCache(GetCurrentProcess(), dst, lenVal) != FALSE;
+    return restored && emptyCache;
 }
 
-void RestaureSites(std::uint8_t* gameBase, const ProtectionsSites& protections, std::size_t nombre) {
-    while (nombre != 0) {
-        const auto i = --nombre;
+void RestorePatchSites(std::uint8_t* gameBase, const SiteProtections& protections, std::size_t itemCount) {
+    while (itemCount != 0) {
+        const auto i = --itemCount;
         const auto& site = standalone_patch::SITES[i];
         auto* dst = gameBase + site.siteRva;
         DWORD ignored = 0;
         if (!VirtualProtect(dst, site.totalLen, PAGE_EXECUTE_READWRITE, &ignored)
-            || !EcritOctetsSite(dst, site.expected, site.totalLen)
-            || !TermineEcritureSite(dst, site.totalLen, protections[i])) {
+            || !WriteSiteBytes(dst, site.expected, site.totalLen)
+            || !FinishSiteWrite(dst, site.totalLen, protections[i])) {
             // Solo mode requires both the original bytes and the original page protections.
-            ArretePatchNonRestaurable();
+            AbortUnrestorablePatch();
         }
     }
 }
@@ -179,13 +179,13 @@ bool FitsRel32(std::int64_t value) {
     return value >= static_cast<std::int64_t>(INT32_MIN) && value <= static_cast<std::int64_t>(INT32_MAX);
 }
 
-bool ProtectionSiteUniforme(const std::uint8_t* adresse, std::size_t longueur) {
+bool HasUniformSiteProtection(const std::uint8_t* address, std::size_t lenVal) {
     MEMORY_BASIC_INFORMATION region{};
-    if (!VirtualQuery(adresse, &region, sizeof(region)) || region.State != MEM_COMMIT
-        || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || longueur > region.RegionSize) return false;
-    const auto offset = reinterpret_cast<std::uintptr_t>(adresse) - reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+    if (!VirtualQuery(address, &region, sizeof(region)) || region.State != MEM_COMMIT
+        || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || lenVal > region.RegionSize) return false;
+    const auto offset = reinterpret_cast<std::uintptr_t>(address) - reinterpret_cast<std::uintptr_t>(region.BaseAddress);
     // VirtualProtect reports the previous protection of the first page only.
-    return offset <= region.RegionSize - longueur;
+    return offset <= region.RegionSize - lenVal;
 }
 
 } // namespace
@@ -209,7 +209,7 @@ bool CanStartStandaloneHost(std::wstring_view executable) {
     return compatible;
 }
 
-bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*& outOptions) {
+bool ApplyGameAssemblyMemoryPatch(HMODULE gameAssembly, SecondaryOptions*& outOptions) {
     outOptions = nullptr;
     if (g_trampolineMem) return false;
 
@@ -230,7 +230,7 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
             Log("patch=invalid_site_descriptor");
             return false;
         }
-        if (!ProtectionSiteUniforme(gameBase + site.siteRva, site.totalLen)) {
+        if (!HasUniformSiteProtection(gameBase + site.siteRva, site.totalLen)) {
             Log("patch=site_protection_incompatible");
             return false;
         }
@@ -318,7 +318,7 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
         }
     }
     if (!FlushInstructionCache(GetCurrentProcess(), mem, standalone_patch::DATA_OFFSET)) {
-        LibereRessourcesPatch(mem);
+        ReleasePatchResources(mem);
         Log("patch=icache_flush_failed");
         return false;
     }
@@ -334,18 +334,18 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
             static_cast<DWORD>(g_unwindTable.size()),
             static_cast<DWORD64>(memAddr)) != FALSE;
         if (!g_unwindRegistered) {
-            LibereRessourcesPatch(mem);
+            ReleasePatchResources(mem);
             Log("patch=unwind_register_failed");
             return false;
         }
     }
 
-    ProtectionsSites protections{};
-    std::size_t sitesTouches = 0;
-    const auto refusePatch = [&](const char* raison) {
-        Log(raison);
-        RestaureSites(gameBase, protections, sitesTouches);
-        LibereRessourcesPatch(mem);
+    SiteProtections protections{};
+    std::size_t touchedSites = 0;
+    const auto rejectPatch = [&](const char* reasonStr) {
+        Log(reasonStr);
+        RestorePatchSites(gameBase, protections, touchedSites);
+        ReleasePatchResources(mem);
         return false;
     };
     for (std::size_t i = 0; i < standalone_patch::SITE_COUNT; ++i) {
@@ -361,17 +361,17 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
             patch[k] = 0x90;
         }
         if (!VirtualProtect(dst, site.totalLen, PAGE_EXECUTE_READWRITE, &protections[i])) {
-            return refusePatch("patch=virtual_protect_failed");
+            return rejectPatch("patch=virtual_protect_failed");
         }
-        ++sitesTouches;
-        const bool copie = EcritOctetsSite(dst, patch, site.totalLen);
-        const bool termine = TermineEcritureSite(dst, site.totalLen, protections[i]);
-        if (!copie || !termine) return refusePatch("patch=site_write_failed");
+        ++touchedSites;
+        const bool copyVal = WriteSiteBytes(dst, patch, site.totalLen);
+        const bool finished = FinishSiteWrite(dst, site.totalLen, protections[i]);
+        if (!copyVal || !finished) return rejectPatch("patch=site_write_failed");
     }
 
     g_trampolineMem = mem;
     outOptions = standalone_patch::OPTIONS_OFFSET
-        ? reinterpret_cast<OptionsSecondaires*>(mem + standalone_patch::OPTIONS_OFFSET)
+        ? reinterpret_cast<SecondaryOptions*>(mem + standalone_patch::OPTIONS_OFFSET)
         : nullptr;
     char msg[128]{};
     _snprintf_s(msg, sizeof(msg), _TRUNCATE,
@@ -382,8 +382,8 @@ bool AppliquePatchMemoireGameAssembly(HMODULE gameAssembly, OptionsSecondaires*&
 }
 
 
-void LiberePatchMemoireGameAssembly() {
-    LibereRessourcesPatch(g_trampolineMem);
+void ReleaseGameAssemblyMemoryPatch() {
+    ReleasePatchResources(g_trampolineMem);
 }
 
 } // namespace shared_engine

@@ -13,14 +13,14 @@ struct D3D11PresentationStatus {
     std::uint64_t imagesPresented = 0;
 };
 
-bool InitialisePresentateurD3D11(int s, HWND window, void* textureUnity, int width, int height,
+bool InitializeD3D11Presenter(int s, HWND window, void* textureUnity, int width, int height,
                                  const char** failure = nullptr);
-void RedimensionnePresentateurD3D11(int s, std::uint32_t width, std::uint32_t height);
-bool EstPresentateurD3D11Actif(int s);
-D3D11PresentationStatus EtatPresentationD3D11(int s);
-bool ProgrammePresentationD3D11(int s, void* textureUnity);
-void FermePresentateurD3D11(int s);
-bool DiffereDestructionFenetreD3D11(int s, HWND window);
+void ResizeD3D11Presenter(int s, std::uint32_t width, std::uint32_t height);
+bool IsD3D11PresenterActive(int s);
+D3D11PresentationStatus GetD3D11PresentationStatus(int s);
+bool ScheduleD3D11Presentation(int s, void* textureUnity);
+void CloseD3D11Presenter(int s);
+bool DeferD3D11WindowDestruction(int s, HWND window);
 void ReleaseCompletedD3D11Presenters();
 
 } // namespace shared_engine

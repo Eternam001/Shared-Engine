@@ -5,19 +5,19 @@
 
 namespace shared_engine {
 
-struct TamponDib {
-    HDC dessin;
+struct DibBuffer {
+    HDC draw;
     HBITMAP image;
-    HGDIOBJ objetInitial;
+    HGDIOBJ initialObject;
     void* pixels;
 };
 
-using DibBuffers = std::array<TamponDib, 2>;
+using DibBuffers = std::array<DibBuffer, 2>;
 
 inline void ReleaseDibBuffers(DibBuffers& buffers) noexcept {
     for (auto& buffer : buffers) {
-        if (buffer.objetInitial) SelectObject(buffer.dessin, buffer.objetInitial);
-        if (buffer.dessin) DeleteDC(buffer.dessin);
+        if (buffer.initialObject) SelectObject(buffer.draw, buffer.initialObject);
+        if (buffer.draw) DeleteDC(buffer.draw);
         if (buffer.image) DeleteObject(buffer.image);
         buffer = {};
     }
@@ -30,10 +30,10 @@ bool EnsureDibBuffers(DibBuffers& buffers, const BITMAPINFO& bitmap, CreateBitma
     if (buffers[0].pixels && buffers[1].pixels) return true;
     for (auto& buffer : buffers) {
         if (buffer.pixels) continue;
-        buffer.dessin = CreateCompatibleDC(nullptr);
-        if (buffer.dessin) buffer.image = create(buffer.dessin, &bitmap, DIB_RGB_COLORS, &buffer.pixels, nullptr, 0);
-        if (buffer.image) buffer.objetInitial = SelectObject(buffer.dessin, buffer.image);
-        if (!buffer.objetInitial || !buffer.pixels) {
+        buffer.draw = CreateCompatibleDC(nullptr);
+        if (buffer.draw) buffer.image = create(buffer.draw, &bitmap, DIB_RGB_COLORS, &buffer.pixels, nullptr, 0);
+        if (buffer.image) buffer.initialObject = SelectObject(buffer.draw, buffer.image);
+        if (!buffer.initialObject || !buffer.pixels) {
             ReleaseDibBuffers(buffers);
             return false;
         }

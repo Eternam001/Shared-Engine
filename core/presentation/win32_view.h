@@ -6,8 +6,8 @@
 namespace shared_engine {
 
 struct ViewFrame {
-    FramePresentation<MAX_SECONDAIRES> presentation;
-    int focusedSession = SESSION_INDETERMINEE;
+    FramePresentation<MAX_SECONDARY_SESSIONS> presentation;
+    int focusedSession = UNKNOWN_SESSION;
     int windowCount = 0;
     bool hasViews = false;
     bool hasFirstFrame = false;
@@ -15,9 +15,9 @@ struct ViewFrame {
 
 ViewFrame PrepareViewFrame(std::uint64_t frame);
 void PresentViewFrame(const ViewFrame& viewFrame);
-void MaintientCadencePremierPlan(int focus, bool allowUnfocusedCap = false, bool hasVisibleView = false);
-bool EstCadenceHorsFocusActive();
+void MaintainForegroundFrameRate(int focus, bool allowUnfocusedCap = false, bool hasVisibleView = false);
+bool IsUnfocusedFrameRateCapActive();
 void RecordPresentedFrames(int slot, bool foreground, std::uint64_t count);
-void ActualiseVue(int s, const ViewFrame& frame);
+void UpdateView(int s, const ViewFrame& frame);
 
 } // namespace shared_engine

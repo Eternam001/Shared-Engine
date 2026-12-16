@@ -32,7 +32,7 @@ bool Resolve(HMODULE module, const char* symbol, Result (*&fn)(Args...)) {
     else if constexpr (std::is_same_v<Fn, decltype(&fixture::Parameter)>) fn = fixture::Parameter;
     else if constexpr (std::is_same_v<Fn, decltype(&fixture::Size)>) fn = fixture::Size;
     else if constexpr (std::is_same_v<Fn, decltype(&fixture::Offset)>) fn = fixture::Offset;
-    else if constexpr (std::is_same_v<Fn, decltype(vueApi.classFromType)>) {
+    else if constexpr (std::is_same_v<Fn, decltype(viewApi.classFromType)>) {
         if (name == "il2cpp_class_from_type") fn = [](const void* type) { return const_cast<void*>(type); };
     }
     if (!fn) {

@@ -37,16 +37,16 @@ std::array<AudioSessionState, MAX_SESSIONS> audioSessions{};
 AudioFocusPolicy audioFocus;
 AudioEventHistory audioEvents;
 std::atomic<bool> audioAutoMutePreferenceChanged{false};
-void* guidMenuMusiqueObserve = nullptr;
-bool dansAutomateAudioMenu = false;
-bool audioInitSecondaireObservee = false;
+void* observedMenuMusicGuid = nullptr;
+bool inAudioMenuStateMachine = false;
+bool audioSecondaryInitObserved = false;
 bool audioFocusSwitchObserve = false;
-bool audioBasculeContinueObservee = false;
-bool audioEtatFocusObserve = false;
+bool audioContinuousSwitchObserved = false;
+bool audioFocusStateObserved = false;
 bool audioVolumeGlobalObserve = false;
-bool audioSnapshotMasterNeutralise = false;
-bool audioSonAnimeRerouteObserve = false;
-bool audioArretMoteurActif = false;
+bool audioMasterSnapshotNeutralized = false;
+bool audioAnimatedSoundRerouteObserved = false;
+bool audioEngineShutdownActive = false;
 
 void ResetAudioSession(AudioSessionState& session) {
     ReleaseAudioHandle(session.serviceHandle);
@@ -56,589 +56,589 @@ void ResetAudioSession(AudioSessionState& session) {
 }
 
 bool AudioManagerReady() {
-    return apiAudioPrete && apiAudio.getStatus && apiAudio.getStatus(nullptr) == audioManagerInitialized;
+    return audioApiReady && audioApi.getStatus && audioApi.getStatus(nullptr) == audioManagerInitialized;
 }
 
 void RestoreMixer() {
-    if (apiAudio.mute) apiAudio.mute(false, nullptr);
-    if (apiAudio.pause) apiAudio.pause(false, nullptr);
+    if (audioApi.mute) audioApi.mute(false, nullptr);
+    if (audioApi.pause) audioApi.pause(false, nullptr);
 }
 
-void EnregistreEznSession(void* service, int s) {
-    if (audioArretMoteurActif || !service || !EstSessionValide(s)) return;
+void RegisterEznSession(void* service, int s) {
+    if (audioEngineShutdownActive || !service || !IsValidSession(s)) return;
     auto& handle = audioSessions[s].serviceHandle;
     if (AudioHandleTarget(handle) == service) return;
     ReleaseAudioHandle(handle);
-    handle = vueApi.keepWeak(service, false);
+    handle = viewApi.keepWeak(service, false);
 }
 
-void* LitGuidPlaylist(void* playlistSet, void* champSousPlaylist) {
-    if (!playlistSet || !champSousPlaylist || !apiAudio.champPlaylistGuid) return nullptr;
+void* ReadPlaylistGuid(void* playlistSet, void* subPlaylistField) {
+    if (!playlistSet || !subPlaylistField || !audioApi.playlistGuidField) return nullptr;
     void* pl = nullptr;
-    api.fieldGetValue(playlistSet, champSousPlaylist, &pl);
+    api.fieldGetValue(playlistSet, subPlaylistField, &pl);
     if (!pl) return nullptr;
     void* guid = nullptr;
-    api.fieldGetValue(pl, apiAudio.champPlaylistGuid, &guid);
+    api.fieldGetValue(pl, audioApi.playlistGuidField, &guid);
     return guid;
 }
 
-void EnregistreGuidAudioSouhaite(int s, void* guid, bool estAmbiance) {
-    if (!EstSessionValide(s) || !EstChaineAudioNonVide(guid)) return;
-    auto& demande = estAmbiance ? audioSessions[s].ambience : audioSessions[s].music;
-    demande.known = true;
-    if (AudioHandleTarget(demande.guidHandle) == guid) return;
-    ReleaseAudioHandle(demande.guidHandle);
-    demande.guidHandle = vueApi.keep(guid, false);
+void RecordDesiredAudioGuid(int s, void* guid, bool isAmbience) {
+    if (!IsValidSession(s) || !IsNonEmptyAudioString(guid)) return;
+    auto& requested = isAmbience ? audioSessions[s].ambience : audioSessions[s].music;
+    requested.known = true;
+    if (AudioHandleTarget(requested.guidHandle) == guid) return;
+    ReleaseAudioHandle(requested.guidHandle);
+    requested.guidHandle = viewApi.keep(guid, false);
 }
 
-bool EstSessionEnJeuEzn(void* ezn, int s = SESSION_INDETERMINEE) {
-    if (EstSessionSecondaire(s) && (mondes[s].cree || mondes[s].affiche)) return true;
-    if (!ezn || !apiAudio.champPlaylistEzn) return false;
+bool IsEznSessionInGame(void* ezn, int s = UNKNOWN_SESSION) {
+    if (IsSecondarySession(s) && (worlds[s].created || worlds[s].show)) return true;
+    if (!ezn || !audioApi.eznPlaylistField) return false;
     void* playlist = nullptr;
-    api.fieldGetValue(ezn, apiAudio.champPlaylistEzn, &playlist);
+    api.fieldGetValue(ezn, audioApi.eznPlaylistField, &playlist);
     return playlist != nullptr;
 }
 
 int SessionAudioActive() {
-    const int focus = SessionFenetrePremierPlan();
-    const bool hoteNeutre = HoteUnityNeutre();
-    if (EstSessionSecondaire(focus) || (focus == 0 && !hoteNeutre)) return focus;
-    const int precedent = audioFocus.PlaylistSession().value_or(SESSION_INDETERMINEE);
-    if (EstSessionSecondaire(precedent)) return precedent;
-    return hoteNeutre ? SESSION_INDETERMINEE : 0;
+    const int focus = ForegroundWindowSession();
+    const bool neutralHost = IsNeutralUnityHost();
+    if (IsSecondarySession(focus) || (focus == 0 && !neutralHost)) return focus;
+    const int prevItem = audioFocus.PlaylistSession().value_or(UNKNOWN_SESSION);
+    if (IsSecondarySession(prevItem)) return prevItem;
+    return neutralHost ? UNKNOWN_SESSION : 0;
 }
 
 
-bool EstSessionAudioActive(int s) {
-    if (HoteUnityNeutre() && s == 0) return false;
-    if (!MondeSecondaireActif()) return true;
+bool IsAudioSessionActive(int s) {
+    if (IsNeutralUnityHost() && s == 0) return false;
+    if (!IsSecondaryWorldActive()) return true;
     const int active = SessionAudioActive();
-    return EstSessionValide(active) && s == active;
+    return IsValidSession(active) && s == active;
 }
 
 } // namespace
 
 
-void SynchroniseAudioFocus(int focus, std::uint64_t nowMs) {
-    if (GetCurrentThreadId() != mainThread || audioArretMoteurActif || !apiAudio.mute || !AudioManagerReady()) return;
+void SyncAudioFocus(int focus, std::uint64_t nowMs) {
+    if (GetCurrentThreadId() != mainThread || audioEngineShutdownActive || !audioApi.mute || !AudioManagerReady()) return;
 
-    const bool focusInterne = EstSessionSecondaire(focus) || (focus == 0 && !HoteUnityNeutre());
+    const bool internalFocus = IsSecondarySession(focus) || (focus == 0 && !IsNeutralUnityHost());
     if (audioAutoMutePreferenceChanged.load(std::memory_order_acquire)
         && audioAutoMutePreferenceChanged.exchange(false, std::memory_order_acq_rel)) {
         audioFocus.InvalidateInactivePreference();
     }
-    const auto action = audioFocus.UpdateMixer(focusInterne ? std::optional{focus} : std::nullopt, nowMs);
+    const auto action = audioFocus.UpdateMixer(internalFocus ? std::optional{focus} : std::nullopt, nowMs);
     if (action == MixerFocusAction::RestoreForeground) {
         RestoreMixer();
     } else if (action == MixerFocusAction::ApplyInactivePreference) {
-        apiAudio.mute(apiAudio.getAutoMute && apiAudio.getAutoMute(nullptr), nullptr);
+        audioApi.mute(audioApi.getAutoMute && audioApi.getAutoMute(nullptr), nullptr);
     }
 
     // Menu music can outlive character selection when the focused session enters the game.
-    if (focusInterne && MusicPlaying() && guidMenuMusiqueObserve) {
+    if (internalFocus && MusicPlaying() && observedMenuMusicGuid) {
         auto& music = audioSessions[focus].music;
-        void* eznActif = AudioHandleTarget(audioSessions[focus].serviceHandle);
-        void* guidActif = ActiveMusicGuid();
-        void* guidMenu = vueApi.target(guidMenuMusiqueObserve);
-        if (eznActif && guidActif && guidMenu && ChainesAudioEgales(guidActif, guidMenu)
-            && EstSessionEnJeuEzn(eznActif, focus)) {
-            const auto avant = EntreContexteVisuel(focus);
+        void* activeEzn = AudioHandleTarget(audioSessions[focus].serviceHandle);
+        void* activeGuid = ActiveMusicGuid();
+        void* guidMenu = viewApi.target(observedMenuMusicGuid);
+        if (activeEzn && activeGuid && guidMenu && AudioStringsEqual(activeGuid, guidMenu)
+            && IsEznSessionInGame(activeEzn, focus)) {
+            const auto prevVal = EnterVisualContext(focus);
             __try {
-                void* playlistActif = nullptr;
-                if (apiAudio.champPlaylistEzn) {
-                    api.fieldGetValue(eznActif, apiAudio.champPlaylistEzn, &playlistActif);
+                void* activePlaylist = nullptr;
+                if (audioApi.eznPlaylistField) {
+                    api.fieldGetValue(activeEzn, audioApi.eznPlaylistField, &activePlaylist);
                 }
-                void* guidPl = LitGuidPlaylist(playlistActif, apiAudio.champPlaylistMusique);
-                void* guidCible = EstChaineAudioNonVide(guidPl) ? guidPl : nullptr;
-                if (ChainesAudioEgales(AudioHandleTarget(music.guidHandle), guidMenu)) {
+                void* guidPl = ReadPlaylistGuid(activePlaylist, audioApi.playlistMusicField);
+                void* targetGuid = IsNonEmptyAudioString(guidPl) ? guidPl : nullptr;
+                if (AudioStringsEqual(AudioHandleTarget(music.guidHandle), guidMenu)) {
                     ReleaseAudioHandle(music.guidHandle);
                     music.known = false;
                 }
-                if (guidCible) EnregistreGuidAudioSouhaite(focus, guidCible, false);
-                AppliquePisteActiveFmod(eznActif, guidCible, false);
+                if (targetGuid) RecordDesiredAudioGuid(focus, targetGuid, false);
+                ApplyActiveFmodTrack(activeEzn, targetGuid, false);
             } __finally {
-                QuitteContexteVisuel(avant);
+                LeaveVisualContext(prevVal);
             }
         }
     }
 
-    if (focusInterne && audioFocus.SelectPlaylist(focus, nowMs)) {
+    if (internalFocus && audioFocus.SelectPlaylist(focus, nowMs)) {
         auto& session = audioSessions[focus];
-        void* eznNouveau = AudioHandleTarget(session.serviceHandle);
+        void* newEzn = AudioHandleTarget(session.serviceHandle);
 
-        if (eznNouveau) {
-            const auto avant = EntreContexteVisuel(focus);
+        if (newEzn) {
+            const auto prevVal = EnterVisualContext(focus);
             __try {
-                if (apiAudio.appliqueVolumesEzn) {
-                    apiAudio.appliqueVolumesEzn(eznNouveau, nullptr);
+                if (audioApi.applyEznVolumes) {
+                    audioApi.applyEznVolumes(newEzn, nullptr);
                 }
 
-                void* playlistNouveau = nullptr;
-                if (apiAudio.champPlaylistEzn) {
-                    api.fieldGetValue(eznNouveau, apiAudio.champPlaylistEzn, &playlistNouveau);
+                void* newPlaylist = nullptr;
+                if (audioApi.eznPlaylistField) {
+                    api.fieldGetValue(newEzn, audioApi.eznPlaylistField, &newPlaylist);
                 }
 
-                const bool nouveauEnJeu = EstSessionEnJeuEzn(eznNouveau, focus);
-                void* guidMenu = guidMenuMusiqueObserve ? vueApi.target(guidMenuMusiqueObserve) : nullptr;
-                void* guidActif = ActiveMusicGuid();
-                void* guidMusCible = session.music.known
+                const bool newInGame = IsEznSessionInGame(newEzn, focus);
+                void* guidMenu = observedMenuMusicGuid ? viewApi.target(observedMenuMusicGuid) : nullptr;
+                void* activeGuid = ActiveMusicGuid();
+                void* targetMusicGuid = session.music.known
                     ? AudioHandleTarget(session.music.guidHandle)
-                    : LitGuidPlaylist(playlistNouveau, apiAudio.champPlaylistMusique);
+                    : ReadPlaylistGuid(newPlaylist, audioApi.playlistMusicField);
 
                 // A cached menu GUID may survive the transition into the game.
-                if (nouveauEnJeu && guidMenu != nullptr && ChainesAudioEgales(guidMusCible, guidMenu)) {
-                    if (ChainesAudioEgales(AudioHandleTarget(session.music.guidHandle), guidMenu)) {
+                if (newInGame && guidMenu != nullptr && AudioStringsEqual(targetMusicGuid, guidMenu)) {
+                    if (AudioStringsEqual(AudioHandleTarget(session.music.guidHandle), guidMenu)) {
                         ReleaseAudioHandle(session.music.guidHandle);
                         session.music.known = false;
                     }
-                    void* guidPl = LitGuidPlaylist(playlistNouveau, apiAudio.champPlaylistMusique);
-                    guidMusCible = EstChaineAudioNonVide(guidPl) ? guidPl : nullptr;
-                    if (guidMusCible) EnregistreGuidAudioSouhaite(focus, guidMusCible, false);
+                    void* guidPl = ReadPlaylistGuid(newPlaylist, audioApi.playlistMusicField);
+                    targetMusicGuid = IsNonEmptyAudioString(guidPl) ? guidPl : nullptr;
+                    if (targetMusicGuid) RecordDesiredAudioGuid(focus, targetMusicGuid, false);
                 }
 
-                void* guidAmbCible = session.ambience.known
+                void* targetAmbGuid = session.ambience.known
                     ? AudioHandleTarget(session.ambience.guidHandle)
-                    : LitGuidPlaylist(playlistNouveau, apiAudio.champPlaylistAmbiance);
+                    : ReadPlaylistGuid(newPlaylist, audioApi.playlistAmbienceField);
 
-                bool aChangePiste = false;
-                bool aConservePiste = false;
+                bool changedTrack = false;
+                bool keptTrack = false;
 
                 if (HasTrackPlayer()) {
                     // Keep the current track while the new session waits for its own music GUID.
-                    const bool actifEstMenu = (MusicPlaying() && guidMenu != nullptr
-                        && ChainesAudioEgales(guidActif, guidMenu));
-                    if (EstChaineAudioNonVide(guidMusCible)) {
-                        if (AppliquePisteActiveFmod(eznNouveau, guidMusCible, false)) aChangePiste = true;
-                        else if (MusicPlaying()) aConservePiste = true;
-                    } else if (nouveauEnJeu && actifEstMenu) {
-                        if (AppliquePisteActiveFmod(eznNouveau, nullptr, false)) aChangePiste = true;
+                    const bool activeIsMenu = (MusicPlaying() && guidMenu != nullptr
+                        && AudioStringsEqual(activeGuid, guidMenu));
+                    if (IsNonEmptyAudioString(targetMusicGuid)) {
+                        if (ApplyActiveFmodTrack(newEzn, targetMusicGuid, false)) changedTrack = true;
+                        else if (MusicPlaying()) keptTrack = true;
+                    } else if (newInGame && activeIsMenu) {
+                        if (ApplyActiveFmodTrack(newEzn, nullptr, false)) changedTrack = true;
                     } else if (MusicPlaying()) {
-                        aConservePiste = true;
+                        keptTrack = true;
                     }
 
-                    if (EstChaineAudioNonVide(guidAmbCible)) {
-                        if (AppliquePisteActiveFmod(eznNouveau, guidAmbCible, true)) aChangePiste = true;
-                        else if (AmbiencePlaying()) aConservePiste = true;
+                    if (IsNonEmptyAudioString(targetAmbGuid)) {
+                        if (ApplyActiveFmodTrack(newEzn, targetAmbGuid, true)) changedTrack = true;
+                        else if (AmbiencePlaying()) keptTrack = true;
                     } else if (AmbiencePlaying()) {
-                        aConservePiste = true;
+                        keptTrack = true;
                     }
-                } else if (playlistNouveau && apiAudio.appliquePlaylistEzn) {
+                } else if (newPlaylist && audioApi.applyEznPlaylist) {
                     // isFight is false for exploration.
-                    apiAudio.appliquePlaylistEzn(eznNouveau, playlistNouveau, false, nullptr);
-                    aChangePiste = true;
+                    audioApi.applyEznPlaylist(newEzn, newPlaylist, false, nullptr);
+                    changedTrack = true;
                 }
 
-                if (aChangePiste && !audioFocusSwitchObserve) {
+                if (changedTrack && !audioFocusSwitchObserve) {
                     audioFocusSwitchObserve = true;
                     LogVerbose("audio=focus_music_switch");
-                } else if (!aChangePiste && aConservePiste && !audioBasculeContinueObservee) {
-                    audioBasculeContinueObservee = true;
+                } else if (!changedTrack && keptTrack && !audioContinuousSwitchObserved) {
+                    audioContinuousSwitchObserved = true;
                     LogVerbose("audio=focus_music_continued");
                 }
 
-                if (!audioEtatFocusObserve) {
-                    audioEtatFocusObserve = true;
+                if (!audioFocusStateObserved) {
+                    audioFocusStateObserved = true;
                     std::uint8_t fmodMute = 0;
-                    const bool luMute = apiAudio.tryGetMute && apiAudio.tryGetMute(&fmodMute, nullptr);
+                    const bool readMute = audioApi.tryGetMute && audioApi.tryGetMute(&fmodMute, nullptr);
                     std::uint8_t dguo = 0;
-                    if (apiAudio.champDguoEzn) {
-                        api.fieldGetValue(eznNouveau, apiAudio.champDguoEzn, &dguo);
+                    if (audioApi.eznDguoField) {
+                        api.fieldGetValue(newEzn, audioApi.eznDguoField, &dguo);
                     }
                     char msg[160]{};
                     _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                                 "audio=focus_state session=%c status=%d fmod_mute=%d active=%u",
-                                LettreSession(focus), apiAudio.getStatus(nullptr),
-                                luMute ? static_cast<int>(fmodMute != 0) : -1,
+                                SessionLetter(focus), audioApi.getStatus(nullptr),
+                                readMute ? static_cast<int>(fmodMute != 0) : -1,
                                 static_cast<unsigned>(dguo));
                     LogVerbose(msg);
                 }
             } __finally {
-                QuitteContexteVisuel(avant);
+                LeaveVisualContext(prevVal);
             }
         }
     }
 }
 
 
-void ReappliqueVolumesAudioSession(int s) {
-    if (GetCurrentThreadId() != mainThread || audioArretMoteurActif || !EstSessionValide(s)
-        || !AudioManagerReady() || !FenetreSecondaireAuPremierPlan()) {
+void ReapplySessionAudioVolumes(int s) {
+    if (GetCurrentThreadId() != mainThread || audioEngineShutdownActive || !IsValidSession(s)
+        || !AudioManagerReady() || !BringSecondaryWindowToFront()) {
         return;
     }
     RestoreMixer();
-    if (!apiAudio.appliqueVolumesEzn) return;
+    if (!audioApi.applyEznVolumes) return;
     if (void* service = AudioHandleTarget(audioSessions[s].serviceHandle)) {
-        const auto avant = EntreContexteVisuel(s);
+        const auto prevVal = EnterVisualContext(s);
         __try {
-            apiAudio.appliqueVolumesEzn(service, nullptr);
+            audioApi.applyEznVolumes(service, nullptr);
         } __finally {
-            QuitteContexteVisuel(avant);
+            LeaveVisualContext(prevVal);
         }
     }
 }
 
 
-void CoupeAudioSessionFermee(int s) {
-    if (GetCurrentThreadId() != mainThread || !EstSessionValide(s)) return;
+void MuteClosedSessionAudio(int s) {
+    if (GetCurrentThreadId() != mainThread || !IsValidSession(s)) return;
     auto& session = audioSessions[s];
-    if (apiAudioPrete) {
-        if (void* eznCible = AudioHandleTarget(session.serviceHandle)) {
-            const auto avant = EntreContexteVisuel(s);
+    if (audioApiReady) {
+        if (void* targetEzn = AudioHandleTarget(session.serviceHandle)) {
+            const auto prevVal = EnterVisualContext(s);
             __try {
-                if (apiAudio.champAmbianceEzn) {
+                if (audioApi.eznAmbienceField) {
                     std::uint64_t zero = 0;
-                    apiAmorcage.ecritChamp(eznCible, apiAudio.champAmbianceEzn, &zero);
+                    bootstrapApi.writeField(targetEzn, audioApi.eznAmbienceField, &zero);
                 }
-                if (apiAudio.champMusiqueEzn) {
+                if (audioApi.eznMusicField) {
                     std::uint64_t zero = 0;
-                    apiAmorcage.ecritChamp(eznCible, apiAudio.champMusiqueEzn, &zero);
+                    bootstrapApi.writeField(targetEzn, audioApi.eznMusicField, &zero);
                 }
-                if (apiAudio.champGuidMusiqueEzn) {
-                    apiAmorcage.ecritReference(eznCible, apiAudio.champGuidMusiqueEzn, nullptr);
+                if (audioApi.eznMusicGuidField) {
+                    bootstrapApi.writeRefField(targetEzn, audioApi.eznMusicGuidField, nullptr);
                 }
-                if (apiAudio.champGuidAmbianceEzn) {
-                    apiAmorcage.ecritReference(eznCible, apiAudio.champGuidAmbianceEzn, nullptr);
+                if (audioApi.eznAmbienceGuidField) {
+                    bootstrapApi.writeRefField(targetEzn, audioApi.eznAmbienceGuidField, nullptr);
                 }
-                if (apiAudio.stopSonsLocalisesEzn) {
-                    apiAudio.stopSonsLocalisesEzn(eznCible, nullptr);
+                if (audioApi.stopEznPositionalSounds) {
+                    audioApi.stopEznPositionalSounds(targetEzn, nullptr);
                 }
             } __finally {
-                QuitteContexteVisuel(avant);
+                LeaveVisualContext(prevVal);
             }
         }
     }
     ResetAudioSession(session);
-    audioEvents.ForgetSession(s, vueApi.release);
+    audioEvents.ForgetSession(s, viewApi.release);
     audioFocus.ForgetSession(s);
 }
 
 
-void RelacheServiceAudioSession(int s) {
-    if (GetCurrentThreadId() == mainThread && EstSessionValide(s)) {
+void ReleaseSessionAudioService(int s) {
+    if (GetCurrentThreadId() == mainThread && IsValidSession(s)) {
         ReleaseAudioHandle(audioSessions[s].serviceHandle);
     }
 }
 
 
-void CoupeAudioArretMoteur() {
-    if (GetCurrentThreadId() != mainThread || audioArretMoteurActif) return;
-    audioArretMoteurActif = true;
+void MuteEngineShutdownAudio() {
+    if (GetCurrentThreadId() != mainThread || audioEngineShutdownActive) return;
+    audioEngineShutdownActive = true;
     StopActiveTracks();
-    ReleaseAudioHandle(guidMenuMusiqueObserve);
-    audioEvents.Clear(vueApi.release);
+    ReleaseAudioHandle(observedMenuMusicGuid);
+    audioEvents.Clear(viewApi.release);
     for (auto& session : audioSessions) ResetAudioSession(session);
     if (AudioManagerReady()) {
-        if (apiAudio.mute) apiAudio.mute(true, nullptr);
-        if (apiAudio.pause) apiAudio.pause(true, nullptr);
+        if (audioApi.mute) audioApi.mute(true, nullptr);
+        if (audioApi.pause) audioApi.pause(true, nullptr);
     }
 }
 
 
-std::uintptr_t AppelInitAudioManager(void* settings, void* runtimeSettings,
-                                     const void* original, const void* methode) {
+std::uintptr_t HandleInitAudioManager(void* settings, void* runtimeSettings,
+                                     const void* original, const void* methodInfo) {
     // AudioManager initializes once per process. A second call throws and aborts the
     // session's coroutine. An empty enumerator lets it complete without reinitializing FMOD.
-    if (GetCurrentThreadId() == mainThread && apiAudioPrete && apiAudio.getStatus
-        && apiAudio.getStatus(nullptr) != 0) {
-        void* tabVide = apiAudio.tableauVideHandle ? vueApi.target(apiAudio.tableauVideHandle) : nullptr;
-        if (tabVide && apiAudio.arrayGetEnumerator) {
-            void* enumerator = apiAudio.arrayGetEnumerator(tabVide, nullptr);
+    if (GetCurrentThreadId() == mainThread && audioApiReady && audioApi.getStatus
+        && audioApi.getStatus(nullptr) != 0) {
+        void* emptyArray = audioApi.emptyArrayHandle ? viewApi.target(audioApi.emptyArrayHandle) : nullptr;
+        if (emptyArray && audioApi.arrayGetEnumerator) {
+            void* enumerator = audioApi.arrayGetEnumerator(emptyArray, nullptr);
             if (enumerator) {
-                if (!audioInitSecondaireObservee) {
-                    audioInitSecondaireObservee = true;
+                if (!audioSecondaryInitObserved) {
+                    audioSecondaryInitObserved = true;
                     LogVerbose("audio=manager_shared");
                 }
                 return reinterpret_cast<std::uintptr_t>(enumerator);
             }
         }
     }
-    return reinterpret_cast<std::uintptr_t (*)(void*, void*, const void*)>(original)(settings, runtimeSettings, methode);
+    return reinterpret_cast<std::uintptr_t (*)(void*, void*, const void*)>(original)(settings, runtimeSettings, methodInfo);
 }
 
 
-void AppelAutomateAudioInitEzn(void* automate, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && automate) {
+void HandleAudioInitStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x18, sizeof(service));
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x18, sizeof(service));
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateAudioMenuEzn(void* automate, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
+void HandleAudioMenuStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
     void* service = nullptr;
-    if (GetCurrentThreadId() == mainThread && automate) {
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x10, sizeof(service));
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
-        if (HoteUnityNeutre() && s == 0) return;
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x10, sizeof(service));
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
+        if (IsNeutralUnityHost() && s == 0) return;
         // PlayMenuWhenDoneInit can finish after the session has entered the game.
-        if (EstSessionEnJeuEzn(service, s)) return;
+        if (IsEznSessionInGame(service, s)) return;
     }
-    const auto avant = EntreContexteVisuel(s);
-    const bool prevMenu = dansAutomateAudioMenu;
-    dansAutomateAudioMenu = true;
+    const auto prevVal = EnterVisualContext(s);
+    const bool prevMenu = inAudioMenuStateMachine;
+    inAudioMenuStateMachine = true;
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        dansAutomateAudioMenu = prevMenu;
-        QuitteContexteVisuel(avant);
+        inAudioMenuStateMachine = prevMenu;
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateAudioInitEzn10(void* automate, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && automate) {
+void HandleAudioInitStateMachineEzn10(void* stateMachine, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x10, sizeof(service));
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x10, sizeof(service));
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelPauseAudioApplication(void* source, bool enPause, const void* original, const void* methode) {
-    if (GetCurrentThreadId() == mainThread && enPause && (HoteUnityNeutre() || MondeSecondaireActif() || FenetreSecondaireAuPremierPlan())) {
+void HandleAudioAppPause(void* source, bool isPaused, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() == mainThread && isPaused && (IsNeutralUnityHost() || IsSecondaryWorldActive() || BringSecondaryWindowToFront())) {
         return;
     }
-    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(source, enPause, methode);
+    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(source, isPaused, methodInfo);
 }
 
 
-void AppelFocusAudioApplication(void* source, bool aLeFocus, const void* original, const void* methode) {
-    if (GetCurrentThreadId() == mainThread && !aLeFocus && (HoteUnityNeutre() || MondeSecondaireActif() || FenetreSecondaireAuPremierPlan())) {
-        static bool journalise = false;
-        if (!journalise) {
-            journalise = true;
+void HandleAudioAppFocus(void* source, bool hasFocus, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() == mainThread && !hasFocus && (IsNeutralUnityHost() || IsSecondaryWorldActive() || BringSecondaryWindowToFront())) {
+        static bool log = false;
+        if (!log) {
+            log = true;
             LogVerbose("audio=focus_mute_ignored");
         }
         return;
     }
-    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(source, aLeFocus, methode);
+    reinterpret_cast<void (*)(void*, bool, const void*)>(original)(source, hasFocus, methodInfo);
 }
 
 
-void AppelAutoMuteAudioInactif(bool valeur, const void* original, const void* methode) {
+void HandleAudioAutoMuteInactive(bool fieldVal, const void* original, const void* methodInfo) {
     // The hidden host never has focus, so Unity's auto-mute setter would mute every view.
-    reinterpret_cast<void (*)(bool, const void*)>(original)(valeur, methode);
+    reinterpret_cast<void (*)(bool, const void*)>(original)(fieldVal, methodInfo);
     audioAutoMutePreferenceChanged.store(true, std::memory_order_release);
-    if (GetCurrentThreadId() == mainThread && valeur && AudioManagerReady() && apiAudio.mute
-        && FenetreSecondaireAuPremierPlan()) {
-        apiAudio.mute(false, nullptr);
+    if (GetCurrentThreadId() == mainThread && fieldVal && AudioManagerReady() && audioApi.mute
+        && BringSecondaryWindowToFront()) {
+        audioApi.mute(false, nullptr);
     }
 }
 
 
-void AppelVolumeGlobalAudioEzn(void* service, void* message, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
+void HandleAudioGlobalVolumeEzn(void* service, void* message, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
     if (GetCurrentThreadId() == mainThread && service) {
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
-        if (HoteUnityNeutre() && s == 0) return;
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
+        if (IsNeutralUnityHost() && s == 0) return;
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, message, methode);
-        if (GetCurrentThreadId() == mainThread && EstSessionSecondaire(s) && !audioVolumeGlobalObserve) {
+        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, message, methodInfo);
+        if (GetCurrentThreadId() == mainThread && IsSecondarySession(s) && !audioVolumeGlobalObserve) {
             audioVolumeGlobalObserve = true;
             int muteVal = -1;
             int volVal = -1;
-            if (message && apiEtatOptionsPrete && apiEtatOptions.champSliderMute && apiEtatOptions.champSliderValue) {
+            if (message && optionsStateApiReady && optionsStateApi.sliderMuteField && optionsStateApi.sliderValueField) {
                 void* slider = nullptr;
                 std::memcpy(&slider, static_cast<const char*>(message) + 0x18, sizeof(slider));
                 if (slider) {
                     std::uint8_t m = 0;
                     std::int32_t v = 0;
-                    api.fieldGetValue(slider, apiEtatOptions.champSliderMute, &m);
-                    api.fieldGetValue(slider, apiEtatOptions.champSliderValue, &v);
+                    api.fieldGetValue(slider, optionsStateApi.sliderMuteField, &m);
+                    api.fieldGetValue(slider, optionsStateApi.sliderValueField, &v);
                     muteVal = m ? 1 : 0;
                     volVal = v;
                 }
             }
             std::uint8_t fmodMute = 0;
-            const bool luMute = apiAudioPrete && apiAudio.tryGetMute && apiAudio.tryGetMute(&fmodMute, nullptr);
+            const bool readMute = audioApiReady && audioApi.tryGetMute && audioApi.tryGetMute(&fmodMute, nullptr);
             char msg[160]{};
             _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                         "audio=global_volume_applied session=%c mute=%d val=%d fmod_mute=%d",
-                        LettreSession(s), muteVal, volVal,
-                        luMute ? static_cast<int>(fmodMute != 0) : -1);
+                        SessionLetter(s), muteVal, volVal,
+                        readMute ? static_cast<int>(fmodMute != 0) : -1);
             LogVerbose(msg);
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAudioMasterEyo(void* service, const void* original, const void* methode) {
+void HandleAudioMasterEyo(void* service, const void* original, const void* methodInfo) {
     // FMOD's master snapshot affects the entire process. Losing the local audio
     // election to the hidden host would silence every session.
-    if (GetCurrentThreadId() == mainThread && service && (HoteUnityNeutre() || MondeSecondaireActif())) {
-        const std::uint8_t vrai = 1;
-        if (apiAudioPrete && apiAudio.champIsMasterEyo && apiAmorcagePrete) {
-            apiAmorcage.ecritChamp(service, apiAudio.champIsMasterEyo, const_cast<std::uint8_t*>(&vrai));
+    if (GetCurrentThreadId() == mainThread && service && (IsNeutralUnityHost() || IsSecondaryWorldActive())) {
+        const std::uint8_t trueVal = 1;
+        if (audioApiReady && audioApi.eyoIsMasterField && bootstrapApiReady) {
+            bootstrapApi.writeField(service, audioApi.eyoIsMasterField, const_cast<std::uint8_t*>(&trueVal));
         } else {
-            std::memcpy(static_cast<char*>(service) + 0x50, &vrai, sizeof(vrai));
+            std::memcpy(static_cast<char*>(service) + 0x50, &trueVal, sizeof(trueVal));
         }
-        if (!audioSnapshotMasterNeutralise) {
-            audioSnapshotMasterNeutralise = true;
+        if (!audioMasterSnapshotNeutralized) {
+            audioMasterSnapshotNeutralized = true;
             LogVerbose("audio=master_snapshot_neutralized");
         }
         return;
     }
-    reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+    reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
 }
 
 
-void AppelAppliqueVolumesAudioEzn(void* service, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
+void HandleApplyAudioVolumesEzn(void* service, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
     if (GetCurrentThreadId() == mainThread && service) {
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
-        if (HoteUnityNeutre() && s == 0) return;
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
+        if (IsNeutralUnityHost() && s == 0) return;
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelJoueMusiqueAudioEzn(void* service, void* guid, bool estAmbiance, const void* original, const void* methode) {
+void HandlePlayAudioMusicEzn(void* service, void* guid, bool isAmbience, const void* original, const void* methodInfo) {
     if (GetCurrentThreadId() == mainThread) {
-        if (audioArretMoteurActif) return;
+        if (audioEngineShutdownActive) return;
         if (service) {
-            const int s = SessionDeEzn(service);
-            EnregistreEznSession(service, s);
-            if (EstSessionValide(s)) {
-                if (EstChaineAudioNonVide(guid)) {
-                    EnregistreGuidAudioSouhaite(s, guid, estAmbiance);
+            const int s = SessionFromEzn(service);
+            RegisterEznSession(service, s);
+            if (IsValidSession(s)) {
+                if (IsNonEmptyAudioString(guid)) {
+                    RecordDesiredAudioGuid(s, guid, isAmbience);
                 }
-                if (!EstSessionAudioActive(s)) {
-                    void* champGuid = estAmbiance ? apiAudio.champGuidAmbianceEzn : apiAudio.champGuidMusiqueEzn;
-                    if (EstChaineAudioNonVide(guid) && champGuid) {
-                        apiAmorcage.ecritReference(service, champGuid, guid);
+                if (!IsAudioSessionActive(s)) {
+                    void* guidField = isAmbience ? audioApi.eznAmbienceGuidField : audioApi.eznMusicGuidField;
+                    if (IsNonEmptyAudioString(guid) && guidField) {
+                        bootstrapApi.writeRefField(service, guidField, guid);
                     }
                     return;
                 }
             }
         }
     }
-    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, guid, methode);
+    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, guid, methodInfo);
 }
 
 
-void AppelJouePisteAudioEzn(void* service, void* guid, bool estAmbiance, const void* original, const void* methode) {
+void HandlePlayAudioTrackEzn(void* service, void* guid, bool isAmbience, const void* original, const void* methodInfo) {
     if (GetCurrentThreadId() == mainThread) {
-        if (audioArretMoteurActif) return;
-        RememberTrackPlayer(estAmbiance, original, methode);
+        if (audioEngineShutdownActive) return;
+        RememberTrackPlayer(isAmbience, original, methodInfo);
         if (service) {
-            const int s = SessionDeEzn(service);
-            EnregistreEznSession(service, s);
-            const bool enJeu = EstSessionEnJeuEzn(service, s);
+            const int s = SessionFromEzn(service);
+            RegisterEznSession(service, s);
+            const bool inGame = IsEznSessionInGame(service, s);
             // Learn the menu GUID before gameplay or during PlayMenuWhenDoneInit.
-            if (!estAmbiance && EstChaineAudioNonVide(guid) && (dansAutomateAudioMenu || !enJeu)) {
-                MetAJourGuidActifFmod(guidMenuMusiqueObserve, guid);
+            if (!isAmbience && IsNonEmptyAudioString(guid) && (inAudioMenuStateMachine || !inGame)) {
+                UpdateActiveFmodGuid(observedMenuMusicGuid, guid);
             }
-            if (dansAutomateAudioMenu && !estAmbiance && enJeu) {
+            if (inAudioMenuStateMachine && !isAmbience && inGame) {
                 return;
             }
-            if (EstSessionValide(s)) {
-                if (EstChaineAudioNonVide(guid)) {
-                    EnregistreGuidAudioSouhaite(s, guid, estAmbiance);
+            if (IsValidSession(s)) {
+                if (IsNonEmptyAudioString(guid)) {
+                    RecordDesiredAudioGuid(s, guid, isAmbience);
                 }
-                if (!EstSessionAudioActive(s)) return;
+                if (!IsAudioSessionActive(s)) return;
             }
-            AppliquePisteActiveFmod(service, guid, estAmbiance);
+            ApplyActiveFmodTrack(service, guid, isAmbience);
             return;
         }
     }
-    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, guid, methode);
+    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, guid, methodInfo);
 }
 
 
-void AppelSonsCarteAudioEzn(void* service, void* arg, const void* original, const void* methode) {
+void HandleAudioMapSoundsEzn(void* service, void* arg, const void* original, const void* methodInfo) {
     if (GetCurrentThreadId() == mainThread && service) {
-        const int s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
-        if (EstSessionValide(s) && !EstSessionAudioActive(s)) return;
+        const int s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
+        if (IsValidSession(s) && !IsAudioSessionActive(s)) return;
     }
-    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, arg, methode);
+    reinterpret_cast<void (*)(void*, void*, const void*)>(original)(service, arg, methodInfo);
 }
 
 
-void AppelSonsPositionAudioEzn(void* service, void* guid, void* position,
-                               const void* original, const void* methode) {
+void HandleAudioPositionalSoundsEzn(void* service, void* guid, void* position,
+                               const void* original, const void* methodInfo) {
     if (GetCurrentThreadId() == mainThread && service) {
-        const int s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
-        if (EstSessionValide(s) && !EstSessionAudioActive(s)) return;
+        const int s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
+        if (IsValidSession(s) && !IsAudioSessionActive(s)) return;
     }
-    reinterpret_cast<void (*)(void*, void*, void*, const void*)>(original)(service, guid, position, methode);
+    reinterpret_cast<void (*)(void*, void*, void*, const void*)>(original)(service, guid, position, methodInfo);
 }
 
 
-void AppelAutomateSonEventEzn(void* automate, const void* original, const void* methode) {
-    int s = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && automate) {
+void HandleSoundEventStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo) {
+    int s = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x20, sizeof(service));
-        s = SessionDeEzn(service);
-        EnregistreEznSession(service, s);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x20, sizeof(service));
+        s = SessionFromEzn(service);
+        RegisterEznSession(service, s);
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateSonAnimeEzn(void* automate, const void* original, const void* methode) {
+void HandleAnimatedSoundStateMachineEzn(void* stateMachine, const void* original, const void* methodInfo) {
     // Animator2D invokes a static delegate outside the view context. Resolve the session
     // from the emitter's scene (+0x38) before assigning the coroutine receiver (+0x20).
-    int s = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && automate) {
+    int s = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
         void* service = nullptr;
         void* emitter = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x20, sizeof(service));
-        std::memcpy(&emitter, static_cast<const char*>(automate) + 0x38, sizeof(emitter));
-        if (emitter && apiMondePrete) {
-            void* obj = apiMonde.objetComposant(emitter, nullptr);
-            if (vueApi.isAlive(obj, nullptr)) {
-                const int sEmitter = SessionDeScene(apiMonde.sceneObjet(obj, nullptr));
-                if (EstSessionSecondaire(sEmitter)) {
-                    if (void* eznCible = AudioHandleTarget(audioSessions[sEmitter].serviceHandle)) {
-                        if (eznCible != service) {
-                            if (apiCompositionVuePrete && apiCompositionVue.ecritElement) {
-                                apiCompositionVue.ecritElement(
-                                    automate,
-                                    reinterpret_cast<void**>(static_cast<char*>(automate) + 0x20),
-                                    eznCible);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x20, sizeof(service));
+        std::memcpy(&emitter, static_cast<const char*>(stateMachine) + 0x38, sizeof(emitter));
+        if (emitter && worldApiReady) {
+            void* obj = worldApi.componentGameObject(emitter, nullptr);
+            if (viewApi.isAlive(obj, nullptr)) {
+                const int sEmitter = SessionFromScene(worldApi.objectScene(obj, nullptr));
+                if (IsSecondarySession(sEmitter)) {
+                    if (void* targetEzn = AudioHandleTarget(audioSessions[sEmitter].serviceHandle)) {
+                        if (targetEzn != service) {
+                            if (viewCompositionApiReady && viewCompositionApi.writeArrayElement) {
+                                viewCompositionApi.writeArrayElement(
+                                    stateMachine,
+                                    reinterpret_cast<void**>(static_cast<char*>(stateMachine) + 0x20),
+                                    targetEzn);
                             } else {
-                                std::memcpy(static_cast<char*>(automate) + 0x20, &eznCible, sizeof(eznCible));
+                                std::memcpy(static_cast<char*>(stateMachine) + 0x20, &targetEzn, sizeof(targetEzn));
                             }
-                            if (!audioSonAnimeRerouteObserve) {
-                                audioSonAnimeRerouteObserve = true;
+                            if (!audioAnimatedSoundRerouteObserved) {
+                                audioAnimatedSoundRerouteObserved = true;
                                 LogVerbose("audio=animated_sound_rerouted");
                             }
                         }
@@ -649,36 +649,36 @@ void AppelAutomateSonAnimeEzn(void* automate, const void* original, const void* 
                 }
             }
         }
-        if (!EstSessionValide(s)) {
-            s = SessionDeEzn(service);
-            EnregistreEznSession(service, s);
+        if (!IsValidSession(s)) {
+            s = SessionFromEzn(service);
+            RegisterEznSession(service, s);
         }
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-std::uintptr_t AppelJoueSonEventBbsz(void* guid, void* transform, void* outEvent, void* automate,
-                                     const void* original, const void* methode) {
-    if (GetCurrentThreadId() == mainThread && automate) {
+std::uintptr_t HandlePlaySoundEventBbsz(void* guid, void* transform, void* outEvent, void* stateMachine,
+                                     const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() == mainThread && stateMachine) {
         void* service = nullptr;
         // PlaySoundEventInstance stores the source at +0x28 (1 for PlaySound, 0 for
         // RequestAnimatedSound) and the independent playWhenUnfocused flag at +0x29.
         std::uint8_t playWhenUnfocused = 0;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x20, sizeof(service));
-        std::memcpy(&playWhenUnfocused, static_cast<const char*>(automate) + 0x29, sizeof(playWhenUnfocused));
-        int s = SessionDeEzn(service);
-        if (!EstSessionValide(s)) s = sessionVisuelle;
-        const bool estActif = EstSessionAudioActive(s);
-        const bool partage = MondeSecondaireActif() && EstSessionValide(s);
-        const bool bloque = audioArretMoteurActif || (HoteUnityNeutre() && s == 0)
-            || (partage && !estActif && playWhenUnfocused == 0);
-        if (bloque) {
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x20, sizeof(service));
+        std::memcpy(&playWhenUnfocused, static_cast<const char*>(stateMachine) + 0x29, sizeof(playWhenUnfocused));
+        int s = SessionFromEzn(service);
+        if (!IsValidSession(s)) s = visualSession;
+        const bool isActive = IsAudioSessionActive(s);
+        const bool sharedFlag = IsSecondaryWorldActive() && IsValidSession(s);
+        const bool blocked = audioEngineShutdownActive || (IsNeutralUnityHost() && s == 0)
+            || (sharedFlag && !isActive && playWhenUnfocused == 0);
+        if (blocked) {
             if (outEvent) {
                 std::uint64_t zero = 0;
                 std::memcpy(outEvent, &zero, sizeof(zero));
@@ -687,15 +687,15 @@ std::uintptr_t AppelJoueSonEventBbsz(void* guid, void* transform, void* outEvent
         }
 
         // A focus switch can replay alerts already heard in another window.
-        if (partage && EstChaineAudioNonVide(guid)) {
-            const ULONGLONG maintenant = GetTickCount64();
-            const auto fenetreMs = audioFocus.DuplicateWindowMs(estActif, maintenant);
-            if (fenetreMs != 0 && audioEvents.SuppressDuplicate(s, maintenant, fenetreMs, [guid](void* handle) {
-                    return ChainesAudioEgales(vueApi.target(handle), guid);
+        if (sharedFlag && IsNonEmptyAudioString(guid)) {
+            const ULONGLONG nowTick = GetTickCount64();
+            const auto windowMs = audioFocus.DuplicateWindowMs(isActive, nowTick);
+            if (windowMs != 0 && audioEvents.SuppressDuplicate(s, nowTick, windowMs, [guid](void* handle) {
+                    return AudioStringsEqual(viewApi.target(handle), guid);
                 })) {
-                static bool doublonFiltreObserve = false;
-                if (!doublonFiltreObserve) {
-                    doublonFiltreObserve = true;
+                static bool duplicateFilterObserved = false;
+                if (!duplicateFilterObserved) {
+                    duplicateFilterObserved = true;
                     LogVerbose("audio=duplicate_sound_filtered");
                 }
                 if (outEvent) {
@@ -704,12 +704,12 @@ std::uintptr_t AppelJoueSonEventBbsz(void* guid, void* transform, void* outEvent
                 }
                 return 0;
             }
-            if (void* evicted = audioEvents.Remember(s, maintenant, vueApi.keep(guid, false))) {
-                vueApi.release(evicted);
+            if (void* evicted = audioEvents.Remember(s, nowTick, viewApi.keep(guid, false))) {
+                viewApi.release(evicted);
             }
         }
     }
-    return reinterpret_cast<bool (*)(void*, void*, void*, const void*)>(original)(guid, transform, outEvent, methode);
+    return reinterpret_cast<bool (*)(void*, void*, void*, const void*)>(original)(guid, transform, outEvent, methodInfo);
 }
 
 #endif // DOFUS_SHARED_ENGINE

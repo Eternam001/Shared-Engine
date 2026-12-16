@@ -8,124 +8,124 @@ namespace shared_engine {
 
 namespace {
 
-std::array<DispositionInterface, MAX_SESSIONS> dispositionsInterface{};
-std::array<void*, MAX_SESSIONS> referenceCalquesSessions{};
-std::array<void*, NOMBRE_CALQUES> calquesOriginauxA{};
-bool originauxAInitialises = false;
-void* referenceCalquesA = nullptr;
-int calquesVisuelsActifs = 0;
+std::array<UiLayout, MAX_SESSIONS> uiLayouts{};
+std::array<void*, MAX_SESSIONS> sessionLayersHandles{};
+std::array<void*, LAYER_COUNT> hostOriginalLayers{};
+bool hostOriginalsInit = false;
+void* hostLayersHandle = nullptr;
+int activeVisualLayers = 0;
 
-bool ConstruitCalques(int s, DispositionInterface& disposition) {
-    if (!EstSessionSecondaire(s)) return false;
+bool BuildLayers(int s, UiLayout& layout) {
+    if (!IsSecondarySession(s)) return false;
     void* exception = nullptr;
-    void* listeA = nullptr;
-    if (referenceCalquesA) {
-        listeA = vueApi.target(referenceCalquesA);
+    void* hostList = nullptr;
+    if (hostLayersHandle) {
+        hostList = viewApi.target(hostLayersHandle);
     } else {
-        pointeurApi.litStatique(apiInterface.champListe, &listeA);
-        if (!listeA) return false;
-        referenceCalquesA = vueApi.keep(listeA, false);
-        if (!referenceCalquesA) return false;
+        pointerApi.readStatic(uiApi.listField, &hostList);
+        if (!hostList) return false;
+        hostLayersHandle = viewApi.keep(hostList, false);
+        if (!hostLayersHandle) return false;
     }
-    if (!listeA) return false;
-    void* classeListe = api.objectGetClass(listeA);
-    const void* constructeur = vueApi.method(classeListe, ".ctor", 0);
-    const void* ajoute = vueApi.method(classeListe, "Add", 1);
-    if (!constructeur || !ajoute) return false;
-    disposition.liste = pointeurApi.alloueObjet(classeListe);
-    if (!disposition.liste) return false;
-    referenceCalquesSessions[s] = vueApi.keep(disposition.liste, true);
-    if (!referenceCalquesSessions[s]) return false;
-    pointeurApi.appelle(constructeur, disposition.liste, nullptr, &exception);
+    if (!hostList) return false;
+    void* listClass = api.objectGetClass(hostList);
+    const void* ctorMethod = viewApi.method(listClass, ".ctor", 0);
+    const void* added = viewApi.method(listClass, "Add", 1);
+    if (!ctorMethod || !added) return false;
+    layout.listPtr = pointerApi.allocObject(listClass);
+    if (!layout.listPtr) return false;
+    sessionLayersHandles[s] = viewApi.keep(layout.listPtr, true);
+    if (!sessionLayersHandles[s]) return false;
+    pointerApi.invoke(ctorMethod, layout.listPtr, nullptr, &exception);
     if (exception) return false;
 
     // Preserve the original host descriptors so slot 0 can be restored after the last view closes.
-    for (size_t i = 0; i < disposition.calques.size(); ++i) {
+    for (size_t i = 0; i < layout.visualLayers.size(); ++i) {
         void* original = nullptr;
-        void* nom = nullptr;
-        int ordre = -1;
-        if (originauxAInitialises) {
-            original = calquesOriginauxA[i];
+        void* nameStr = nullptr;
+        int orderVal = -1;
+        if (hostOriginalsInit) {
+            original = hostOriginalLayers[i];
         } else {
-            pointeurApi.litStatique(apiInterface.champsCalques[i], &original);
+            pointerApi.readStatic(uiApi.layerFields[i], &original);
         }
-        if (!original || api.objectGetClass(original) != apiInterface.classeCalque) return false;
-        api.fieldGetValue(original, apiInterface.champOrdre, &ordre);
-        api.fieldGetValue(original, apiInterface.champNom, &nom);
-        if (ordre != static_cast<int>(i) || !nom) return false;
-        void* calque = pointeurApi.alloueObjet(apiInterface.classeCalque);
-        if (!calque) return false;
-        void* description[]{&ordre, nom};
-        pointeurApi.appelle(apiInterface.constructeurCalque, calque, description, &exception);
+        if (!original || api.objectGetClass(original) != uiApi.visualLayerClass) return false;
+        api.fieldGetValue(original, uiApi.layerOrderField, &orderVal);
+        api.fieldGetValue(original, uiApi.layerNameField, &nameStr);
+        if (orderVal != static_cast<int>(i) || !nameStr) return false;
+        void* layerObj = pointerApi.allocObject(uiApi.visualLayerClass);
+        if (!layerObj) return false;
+        void* description[]{&orderVal, nameStr};
+        pointerApi.invoke(uiApi.layerCtor, layerObj, description, &exception);
         if (exception) return false;
-        void* entree[]{calque};
-        pointeurApi.appelle(ajoute, disposition.liste, entree, &exception);
+        void* entryItem[]{layerObj};
+        pointerApi.invoke(added, layout.listPtr, entryItem, &exception);
         if (exception) return false;
-        disposition.calques[i] = calque;
-        disposition.originaux[i] = original;
+        layout.visualLayers[i] = layerObj;
+        layout.originalLayers[i] = original;
     }
-    if (!originauxAInitialises) {
-        calquesOriginauxA = disposition.originaux;
-        originauxAInitialises = true;
+    if (!hostOriginalsInit) {
+        hostOriginalLayers = layout.originalLayers;
+        hostOriginalsInit = true;
     }
     return true;
 }
 
 } // namespace
 
-int ActiveLayerSlot() noexcept { return calquesVisuelsActifs; }
+int ActiveLayerSlot() noexcept { return activeVisualLayers; }
 
-bool PrepareCalquesSecondaires(int s) {
-    auto* opt = OptionsDeSession(s);
+bool PrepareSecondaryLayers(int s) {
+    auto* opt = SessionOptionsFor(s);
     if (!opt) return false;
-    DispositionInterface nouvelle{};
-    if (!ConstruitCalques(s, nouvelle)) {
-        if (referenceCalquesSessions[s]) {
-            vueApi.release(referenceCalquesSessions[s]);
-            referenceCalquesSessions[s] = nullptr;
+    UiLayout newObj{};
+    if (!BuildLayers(s, newObj)) {
+        if (sessionLayersHandles[s]) {
+            viewApi.release(sessionLayersHandles[s]);
+            sessionLayersHandles[s] = nullptr;
         }
         Log("ui=layers_unavailable");
         return false;
     }
-    dispositionsInterface[s] = nouvelle;
-    InterlockedExchangePointer(&opt->disposition, &dispositionsInterface[s]);
+    uiLayouts[s] = newObj;
+    InterlockedExchangePointer(&opt->layout, &uiLayouts[s]);
     LogVerbose("ui=layers_isolated");
     return true;
 }
 
-void LibereCalquesSecondaires(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    if (calquesVisuelsActifs == s) {
-        BasculeCalquesVisuels(0);
+void ReleaseSecondaryLayers(int s) {
+    if (!IsSecondarySession(s)) return;
+    if (activeVisualLayers == s) {
+        SwitchVisualLayers(0);
     }
-    if (auto* opt = OptionsDeSession(s)) {
-        InterlockedExchangePointer(&opt->disposition, nullptr);
+    if (auto* opt = SessionOptionsFor(s)) {
+        InterlockedExchangePointer(&opt->layout, nullptr);
     }
-    if (referenceCalquesSessions[s]) {
-        vueApi.release(referenceCalquesSessions[s]);
-        referenceCalquesSessions[s] = nullptr;
+    if (sessionLayersHandles[s]) {
+        viewApi.release(sessionLayersHandles[s]);
+        sessionLayersHandles[s] = nullptr;
     }
-    dispositionsInterface[s] = {};
+    uiLayouts[s] = {};
 }
 
-void BasculeCalquesVisuels(int cible) {
-    if (!EstSessionValide(cible) || cible == calquesVisuelsActifs || !referenceCalquesA) return;
-    if (EstSessionSecondaire(cible)) {
-        if (!referenceCalquesSessions[cible]) return;
-        const auto& calques = dispositionsInterface[cible].calques;
-        for (size_t i = 0; i < calques.size(); ++i) {
-            apiInterface.ecritStatique(apiInterface.champsCalques[i], calques[i]);
+void SwitchVisualLayers(int destTarget) {
+    if (!IsValidSession(destTarget) || destTarget == activeVisualLayers || !hostLayersHandle) return;
+    if (IsSecondarySession(destTarget)) {
+        if (!sessionLayersHandles[destTarget]) return;
+        const auto& visualLayers = uiLayouts[destTarget].visualLayers;
+        for (size_t i = 0; i < visualLayers.size(); ++i) {
+            uiApi.writeStatic(uiApi.layerFields[i], visualLayers[i]);
         }
-        apiInterface.ecritStatique(apiInterface.champListe, vueApi.target(referenceCalquesSessions[cible]));
-        calquesVisuelsActifs = cible;
+        uiApi.writeStatic(uiApi.listField, viewApi.target(sessionLayersHandles[destTarget]));
+        activeVisualLayers = destTarget;
         return;
     }
-    if (!originauxAInitialises) return;
-    for (size_t i = 0; i < calquesOriginauxA.size(); ++i) {
-        apiInterface.ecritStatique(apiInterface.champsCalques[i], calquesOriginauxA[i]);
+    if (!hostOriginalsInit) return;
+    for (size_t i = 0; i < hostOriginalLayers.size(); ++i) {
+        uiApi.writeStatic(uiApi.layerFields[i], hostOriginalLayers[i]);
     }
-    apiInterface.ecritStatique(apiInterface.champListe, vueApi.target(referenceCalquesA));
-    calquesVisuelsActifs = 0;
+    uiApi.writeStatic(uiApi.listField, viewApi.target(hostLayersHandle));
+    activeVisualLayers = 0;
 }
 
 #endif // DOFUS_SHARED_ENGINE

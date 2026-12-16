@@ -7,7 +7,7 @@
 
 namespace {
 struct Visual {
-    shared_engine::SceneUnity scene;
+    shared_engine::UnityScene scene;
     int layer;
     unsigned moves = 0;
     unsigned paints = 0;
@@ -17,24 +17,24 @@ unsigned messages = 0;
 
 namespace shared_engine {
 void Log(const char*) { ++messages; }
-int SessionDeScene(SceneUnity scene) {
-    for (int i = 1; i < MAX_SESSIONS; ++i) if (rendusSessions[i].scene == scene) return i;
-    return SESSION_INDETERMINEE;
+int SessionFromScene(UnityScene scene) {
+    for (int i = 1; i < MAX_SESSIONS; ++i) if (sessionRenders[i].scene == scene) return i;
+    return UNKNOWN_SESSION;
 }
-void RattacheRacineCarte(int slot, void* object) {
+void AttachMapRoot(int slot, void* object) {
     auto& visual = *static_cast<Visual*>(object);
-    visual.scene = rendusSessions[slot].scene;
+    visual.scene = sessionRenders[slot].scene;
     ++visual.moves;
 }
-void AppliqueCoucheArbre(void* object, int layer, unsigned*, unsigned*, bool) {
+void ApplyLayerToHierarchy(void* object, int layer, unsigned*, unsigned*, bool) {
     auto& visual = *static_cast<Visual*>(object);
-    CHECK(layer == CoucheSession(SessionDeScene(visual.scene)));
+    CHECK(layer == SessionLayer(SessionFromScene(visual.scene)));
     visual.layer = layer;
     ++visual.paints;
 }
-unsigned RepareCouchesArbreSessionA(void* object) {
+unsigned RepairHostHierarchyLayers(void* object) {
     auto& visual = *static_cast<Visual*>(object);
-    if (!EstCoucheSecondaire(visual.layer)) return 0;
+    if (!IsSecondaryLayer(visual.layer)) return 0;
     visual.layer = 0;
     return 1;
 }
@@ -43,9 +43,9 @@ unsigned RepareCouchesArbreSessionA(void* object) {
 int main() {
     using namespace shared_engine;
     verboseLogging.store(true);
-    vueApi.isAlive = [](void* item, const void*) { return item != nullptr; };
-    apiMonde.sceneObjet = [](void* item, const void*) { return static_cast<Visual*>(item)->scene; };
-    for (int i = 1; i < MAX_SESSIONS; ++i) rendusSessions[i].scene = 100 + i;
+    viewApi.isAlive = [](void* item, const void*) { return item != nullptr; };
+    worldApi.objectScene = [](void* item, const void*) { return static_cast<Visual*>(item)->scene; };
+    for (int i = 1; i < MAX_SESSIONS; ++i) sessionRenders[i].scene = 100 + i;
     Visual visual{42, 0};
     CHECK(!PlaceSceneVisual(0, &visual));
     CHECK(!PlaceSceneVisual(MAX_SESSIONS, &visual));
@@ -54,13 +54,13 @@ int main() {
     CHECK(visual.moves == 0 && visual.paints == 0 && messages == 0);
     for (int i = 1; i < MAX_SESSIONS; ++i) {
         CHECK(PlaceSceneVisual(i, &visual));
-        CHECK(visual.scene == 100 + i && visual.layer == CoucheSession(i));
+        CHECK(visual.scene == 100 + i && visual.layer == SessionLayer(i));
         visual.layer = 0;
         CHECK(PlaceSceneVisual(i, &visual));
-        CHECK(visual.moves == static_cast<unsigned>(i) && visual.layer == CoucheSession(i));
+        CHECK(visual.moves == static_cast<unsigned>(i) && visual.layer == SessionLayer(i));
         visual.layer = 0;
         ApplyGroundLayer(&visual);
-        CHECK(visual.layer == CoucheSession(i) && visual.paints == 3u * i);
+        CHECK(visual.layer == SessionLayer(i) && visual.paints == 3u * i);
         visual.scene = 42;
         ApplyGroundLayer(&visual);
         CHECK(visual.layer == 0);

@@ -30,25 +30,25 @@ bool IsValue(void* field) {
 }
 
 void InstallCollections() {
-    apiStatiquesGeneriquesPrete = apiCompositionVuePrete = apiFabriqueEntitesPrete = true;
-    apiMonde.enteteTableau = [] { return 0u; };
-    apiCompositionVue.alloueTableau = [](void*, size_t n) -> void* {
+    genericStaticsApiReady = viewCompositionApiReady = entityFactoryApiReady = true;
+    worldApi.arrayHeaderBytes = [] { return 0u; };
+    viewCompositionApi.allocArray = [](void*, size_t n) -> void* {
         return arrays.emplace_back(n, nullptr).data();
     };
-    apiCompositionVue.ecritElement = [](void*, void** entry, void* value) { *entry = value; };
-    vueApi.keep = [](void* obj, bool) { CHECK(retained.insert(obj).second); return obj; };
-    vueApi.release = [](void* handle) { CHECK(retained.erase(handle) == 1); };
-    apiEtatOptions.typeChamp = [](const void* field) { return field; };
-    vueApi.classFromType = [](const void* type) { return const_cast<void*>(type); };
+    viewCompositionApi.writeArrayElement = [](void*, void** entry, void* value) { *entry = value; };
+    viewApi.keep = [](void* obj, bool) { CHECK(retained.insert(obj).second); return obj; };
+    viewApi.release = [](void* handle) { CHECK(retained.erase(handle) == 1); };
+    optionsStateApi.getFieldType = [](const void* field) { return field; };
+    viewApi.classFromType = [](const void* type) { return const_cast<void*>(type); };
     api.classGetName = [](void*) { return "List`1"; };
-    vueApi.method = [](void*, const char* name, int arity) -> const void* {
+    viewApi.method = [](void*, const char* name, int arity) -> const void* {
         if (std::string_view(name) == ".ctor" && !arity) return &constructor;
         CHECK(std::string_view(name) == "Add" && arity == 1);
         return &add;
     };
-    pointeurApi.initialiseClasse = [](void*) {};
-    pointeurApi.alloueObjet = [](const void*) -> void* { return &collections.emplace_back(); };
-    pointeurApi.appelle = [](const void* method, void* obj, void** args, void** exception) -> void* {
+    pointerApi.initClass = [](void*) {};
+    pointerApi.allocObject = [](const void*) -> void* { return &collections.emplace_back(); };
+    pointerApi.invoke = [](const void* method, void* obj, void** args, void** exception) -> void* {
         if (method == &constructor) {
             if (failConstruction && !--failConstruction) *exception = &constructor;
         } else {
@@ -59,11 +59,11 @@ void InstallCollections() {
         }
         return nullptr;
     };
-    pointeurApi.litStatique = [](void* field, void* out) {
+    pointerApi.readStatic = [](void* field, void* out) {
         if (IsValue(field)) std::memcpy(out, field, sizeof(std::int32_t));
         else *static_cast<void**>(out) = *static_cast<void**>(field);
     };
-    apiInterface.ecritStatique = apiFabriqueEntites.ecritStatique = [](void* field, void* value) {
+    uiApi.writeStatic = entityFactoryApi.writeStatic = [](void* field, void* value) {
         if (IsValue(field)) std::memcpy(field, value, sizeof(std::int32_t));
         else *static_cast<void**>(field) = value;
     };
@@ -76,19 +76,19 @@ void CheckStaticCollections() {
     Collection hostRows{{4}}, hostList{{7}};
     void* rows = &hostRows;
     void* list = &hostList;
-    apiStatiquesGeneriques.refs = {{&rows, &rows, true, true}, {&list, &list, false}};
-    ChampValStatique value{};
-    value.champ = &selected;
-    value.taille = sizeof(selected);
-    apiStatiquesGeneriques.vals.push_back(value);
+    genericStaticsApi.refs = {{&rows, &rows, true, true}, {&list, &list, false}};
+    StaticValueField value{};
+    value.fieldPtr = &selected;
+    value.byteSize = sizeof(selected);
+    genericStaticsApi.vals.push_back(value);
 
     failRow = 6;
-    CHECK(!PrepareStatiquesGeneriques(1));
-    CHECK(!statiquesGeneriquesRefs[1] && retained.size() == 1);
+    CHECK(!PrepareGenericStatics(1));
+    CHECK(!genericStaticsRefs[1] && retained.size() == 1);
     CHECK(rows == &hostRows && list == &hostList);
     failRow = 0;
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     auto* first = static_cast<Collection*>(rows);
     const std::vector<int> initial{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     CHECK(first && first != &hostRows && first->rows == initial);
@@ -98,50 +98,50 @@ void CheckStaticCollections() {
     selected = 5;
 
     // A view created while another is active must inherit the host's collection policy.
-    CHECK(PrepareStatiquesGeneriques(otherSlot));
-    ChangeStatiquesGeneriques(otherSlot);
+    CHECK(PrepareGenericStatics(otherSlot));
+    SwitchGenericStatics(otherSlot);
     CHECK(list && list != &hostList && selected == -1);
     CHECK(rows != first && static_cast<Collection*>(rows)->rows == initial);
     selected = 8;
-    ChangeStatiquesGeneriques(1);
+    SwitchGenericStatics(1);
     CHECK(rows == first && first->rows.size() == 11 && !list && selected == 5);
-    LibereStatiquesGeneriques(1);
+    ReleaseGenericStatics(1);
     CHECK(rows == &hostRows && list == &hostList && selected == -1);
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     CHECK(rows != first && selected == -1 && static_cast<Collection*>(rows)->rows == initial);
-    ChangeStatiquesGeneriques(otherSlot);
+    SwitchGenericStatics(otherSlot);
     CHECK(selected == 8);
-    LibereStatiquesGeneriques();
+    ReleaseGenericStatics();
     CHECK(retained.empty() && rows == &hostRows && list == &hostList && selected == -1);
 
     // Two plain static service references (matching StatBoostUI + StatBoostMinimizedUI) across reopen.
     int hostSvc[2]{}, bSvc[2]{}, cSvc[2]{};
     void* svcMain = &hostSvc[0];
     void* svcMini = &hostSvc[1];
-    apiStatiquesGeneriques.refs = {{&svcMain, nullptr, false}, {&svcMini, nullptr, false}};
-    apiStatiquesGeneriques.vals.clear();
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    genericStaticsApi.refs = {{&svcMain, nullptr, false}, {&svcMini, nullptr, false}};
+    genericStaticsApi.vals.clear();
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     CHECK(!svcMain && !svcMini);
     svcMain = &bSvc[0];
     svcMini = &bSvc[1];
-    CHECK(PrepareStatiquesGeneriques(2));
-    ChangeStatiquesGeneriques(2);
+    CHECK(PrepareGenericStatics(2));
+    SwitchGenericStatics(2);
     CHECK(!svcMain && !svcMini);
     svcMain = &cSvc[0];
     svcMini = &cSvc[1];
-    ChangeStatiquesGeneriques(1);
+    SwitchGenericStatics(1);
     CHECK(svcMain == &bSvc[0] && svcMini == &bSvc[1]);
-    ChangeStatiquesGeneriques(0);
+    SwitchGenericStatics(0);
     CHECK(svcMain == &hostSvc[0] && svcMini == &hostSvc[1]);
-    LibereStatiquesGeneriques(1);
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    ReleaseGenericStatics(1);
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     CHECK(!svcMain && !svcMini);
-    ChangeStatiquesGeneriques(2);
+    SwitchGenericStatics(2);
     CHECK(svcMain == &cSvc[0] && svcMini == &cSvc[1]);
-    LibereStatiquesGeneriques();
+    ReleaseGenericStatics();
     CHECK(retained.empty() && svcMain == &hostSvc[0] && svcMini == &hostSvc[1]);
 
     // TradeUiHub dynamic detection: isolate only static initonly List<AuctionHouseItemsList>
@@ -171,20 +171,20 @@ void CheckStaticCollections() {
     static FakeClass clsHubReversed{"gmk", {&fChey, &fChex, &fChew}};
     static FakeClass clsHubWithoutCards{"gmk", {&fChew, &fChex}};
 
-    const auto prevNextField = apiEtatOptions.champSuivant;
-    const auto prevFieldFlags = apiEtatOptions.drapeauxChamp;
-    const auto prevFieldType = apiEtatOptions.typeChamp;
+    const auto prevNextField = optionsStateApi.nextField;
+    const auto prevFieldFlags = optionsStateApi.fieldFlags;
+    const auto prevFieldType = optionsStateApi.getFieldType;
     const auto prevClassName = api.classGetName;
     const auto prevGetField = api.classGetFieldFromName;
-    apiEtatOptions.champSuivant = [](void* cls, void** cursor) -> void* {
+    optionsStateApi.nextField = [](void* cls, void** cursor) -> void* {
         auto& fields = static_cast<FakeClass*>(cls)->fields;
         const size_t idx = reinterpret_cast<size_t>(*cursor);
         if (idx >= fields.size()) return nullptr;
         *cursor = reinterpret_cast<void*>(idx + 1);
         return fields[idx];
     };
-    apiEtatOptions.drapeauxChamp = [](const void* field) { return static_cast<const FakeField*>(field)->flags; };
-    apiEtatOptions.typeChamp = [](const void* field) -> const void* { return static_cast<const FakeField*>(field)->type; };
+    optionsStateApi.fieldFlags = [](const void* field) { return static_cast<const FakeField*>(field)->flags; };
+    optionsStateApi.getFieldType = [](const void* field) -> const void* { return static_cast<const FakeField*>(field)->type; };
     api.classGetName = [](void* cls) { return static_cast<FakeClass*>(cls)->name; };
     api.classGetFieldFromName = [](void* cls, const char* name) -> void* {
         return std::string_view(name) == "_items" ? static_cast<FakeClass*>(cls)->itemsField : nullptr;
@@ -197,9 +197,9 @@ void CheckStaticCollections() {
     CHECK(FindTradeHubAuctionListField(nullptr, &clsAuctionItemsList, getElem) == nullptr);
     CHECK(FindTradeHubAuctionListField(&clsHubForward, &clsAuctionItemsList, nullptr) == nullptr);
 
-    apiEtatOptions.champSuivant = prevNextField;
-    apiEtatOptions.drapeauxChamp = prevFieldFlags;
-    apiEtatOptions.typeChamp = prevFieldType;
+    optionsStateApi.nextField = prevNextField;
+    optionsStateApi.fieldFlags = prevFieldFlags;
+    optionsStateApi.getFieldType = prevFieldType;
     api.classGetName = prevClassName;
     api.classGetFieldFromName = prevGetField;
 
@@ -208,81 +208,81 @@ void CheckStaticCollections() {
     // exposing a null list to the secondary session.
     Collection hostCards{{421}};
     void* cards = &hostCards;
-    apiStatiquesGeneriques.refs = {{&cards, &cards, true, false}};
+    genericStaticsApi.refs = {{&cards, &cards, true, false}};
     failConstruction = 1;
-    CHECK(!PrepareStatiquesGeneriques(1));
-    CHECK(!statiquesGeneriquesRefs[1] && cards == &hostCards && retained.size() == 1);
+    CHECK(!PrepareGenericStatics(1));
+    CHECK(!genericStaticsRefs[1] && cards == &hostCards && retained.size() == 1);
     failConstruction = 0;
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     auto* cardsB = static_cast<Collection*>(cards);
     CHECK(cardsB && cardsB != &hostCards && cardsB->rows.empty());
     cardsB->rows.push_back(6625);
-    CHECK(PrepareStatiquesGeneriques(2));
-    ChangeStatiquesGeneriques(2);
+    CHECK(PrepareGenericStatics(2));
+    SwitchGenericStatics(2);
     auto* cardsC = static_cast<Collection*>(cards);
     CHECK(cardsC && cardsC != &hostCards && cardsC != cardsB && cardsC->rows.empty());
-    LibereStatiquesGeneriques(1);
-    CHECK(PrepareStatiquesGeneriques(1));
-    ChangeStatiquesGeneriques(1);
+    ReleaseGenericStatics(1);
+    CHECK(PrepareGenericStatics(1));
+    SwitchGenericStatics(1);
     CHECK(cards != cardsB && cards != &hostCards && static_cast<Collection*>(cards)->rows.empty());
-    ChangeStatiquesGeneriques(0);
+    SwitchGenericStatics(0);
     CHECK(cards == &hostCards && hostCards.rows == std::vector<int>{421});
-    LibereStatiquesGeneriques();
+    ReleaseGenericStatics();
     CHECK(retained.empty() && cards == &hostCards);
 }
 
 void CheckFactoryLifetime() {
     InstallCollections();
-    auto& factory = apiFabriqueEntites;
+    auto& factory = entityFactoryApi;
     decltype(factory.references) fields{};
     int host{}, child{}, registry{};
     fields[0] = &host;
     for (size_t i = 0; i < fields.size(); ++i) factory.references[i] = &fields[i];
-    factory.bornes = {&bounds[0], &bounds[1]};
+    factory.tileBounds = {&bounds[0], &bounds[1]};
     void* converters[] = {&host, nullptr};
-    factory.convertisseurs = {&converters[0], &converters[1]};
+    factory.previousConverters = {&converters[0], &converters[1]};
     void* owner = &registry;
-    SessionSecondaire session{};
-    session.compositeur = &owner;
-    sessionsPubliees[1].store(&session);
+    SecondarySession session{};
+    session.compObj = &owner;
+    publishedSessions[1].store(&session);
     api.fieldGetValue = [](void* obj, void*, void* out) { *static_cast<void**>(out) = *static_cast<void**>(obj); };
 
     failConstruction = 2;
-    CHECK(!PrepareFabriqueEntites(1));
-    CHECK(!fabriquesEntites[1].references && retained.size() == 1 && fields[0] == &host);
-    CHECK(PrepareFabriqueEntites(1));
+    CHECK(!PrepareEntityFactory(1));
+    CHECK(!entityFactories[1].references && retained.size() == 1 && fields[0] == &host);
+    CHECK(PrepareEntityFactory(1));
     failConstruction = 1;
-    CHECK(!PrepareConvertisseursActeurs(1));
-    CHECK(!convertisseursActeurs[1]);
-    CHECK(PrepareConvertisseursActeurs(1));
-    ChangeFabriqueEntites(1);
-    ChangeConvertisseursActeurs(1);
+    CHECK(!PrepareActorConverters(1));
+    CHECK(!actorConverters[1]);
+    CHECK(PrepareActorConverters(1));
+    SwitchEntityFactory(1);
+    SwitchActorConverters(1);
     CHECK(!fields[0] && fields[5] && fields[9] && fields[5] != fields[9]);
     CHECK(bounds[0] == INT32_MAX && bounds[1] == INT32_MIN);
     CHECK(converters[0] && converters[0] != &host && converters[1] == &registry);
     auto* queue = fields[5];
     fields[0] = &child;
     bounds = {-3, 10};
-    CHECK(PrepareFabriqueEntites(otherSlot));
-    ChangeFabriqueEntites(otherSlot);
+    CHECK(PrepareEntityFactory(otherSlot));
+    SwitchEntityFactory(otherSlot);
     CHECK(!fields[0] && fields[5] != queue && bounds[0] == INT32_MAX);
-    ChangeFabriqueEntites(1);
+    SwitchEntityFactory(1);
     CHECK(fields[0] == &child && fields[5] == queue && bounds[0] == -3 && bounds[1] == 10);
 
     int handles[5]{};
     for (auto& h : handles) retained.insert(&h);
-    entitesEnAttente = {{&handles[0], &handles[1], &handles[2], 11, 0, 1},
+    pendingEntities = {{&handles[0], &handles[1], &handles[2], 11, 0, 1},
                         {nullptr, &handles[3], nullptr, 12, 0, otherSlot},
                         {nullptr, &handles[4], nullptr, 13, 0, 1}};
-    LibereFabriquesEntites(1);
+    ReleaseEntityFactories(1);
     CHECK(fields[0] == &host && bounds[0] == 7 && bounds[1] == 42);
     CHECK(converters[0] == &host && !converters[1]);
-    CHECK(entitesEnAttente.size() == 1 && entitesEnAttente.front().id == 12);
+    CHECK(pendingEntities.size() == 1 && pendingEntities.front().id == 12);
     CHECK(retained.count(&handles[3]) == 1 && !retained.count(&handles[4]));
-    sessionsPubliees[1].store(nullptr);
-    LibereFabriquesEntites();
-    CHECK(retained.empty() && entitesEnAttente.empty());
+    publishedSessions[1].store(nullptr);
+    ReleaseEntityFactories();
+    CHECK(retained.empty() && pendingEntities.empty());
 }
 
 void CheckPanelEviction() {
@@ -293,21 +293,21 @@ void CheckPanelEviction() {
     static Element active{&host}, closed{&child}, orphan{}, transient{}, rejected{&child};
     static Dictionary a{{{1, &active}, {2, &closed}, {3, &orphan}, {-1, &closed}}, 5};
     static Dictionary b{{{4, &transient}, {5, &orphan}, {6, &rejected}, {7, nullptr}}, 4};
-    apiStatiquesGeneriquesPrete = apiInterfacePrete = apiMondePrete = pointeurApiPret = true;
+    genericStaticsApiReady = uiApiReady = worldApiReady = pointerApiReady = true;
     for (auto* dict : {&a, &b}) {
-        apiStatiquesGeneriques.dictsVisualElementPv.push_back(
+        genericStaticsApi.pvVisualElementDicts.push_back(
             {dict, &entriesField, &countField, sizeof(Entry), offsetof(Entry, hash), offsetof(Entry, key), &remove});
     }
-    apiMonde.enteteTableau = [] { return 0u; };
-    apiMonde.tailleTableau = [](void*) { return 4u; };
-    apiInterface.panneauVisuel = [](void* key, const void*) { return static_cast<Element*>(key)->panel; };
-    pointeurApi.litStatique = [](void* field, void* out) { *static_cast<void**>(out) = field; };
+    worldApi.arrayHeaderBytes = [] { return 0u; };
+    worldApi.arrayLength = [](void*) { return 4u; };
+    uiApi.visualElementPanel = [](void* key, const void*) { return static_cast<Element*>(key)->panel; };
+    pointerApi.readStatic = [](void* field, void* out) { *static_cast<void**>(out) = field; };
     api.fieldGetValue = [](void* obj, void* field, void* out) {
         auto& dict = *static_cast<Dictionary*>(obj);
         if (field == &entriesField) *static_cast<void**>(out) = dict.entries;
         else { CHECK(field == &countField); *static_cast<int*>(out) = dict.count; }
     };
-    pointeurApi.appelle = [](const void* method, void* obj, void** args, void** error) -> void* {
+    pointerApi.invoke = [](const void* method, void* obj, void** args, void** error) -> void* {
         CHECK(method == &remove);
         for (auto& entry : static_cast<Dictionary*>(obj)->entries) {
             if (entry.hash < 0 || entry.key != args[0]) continue;
@@ -318,15 +318,15 @@ void CheckPanelEviction() {
         CHECK(false);
         return nullptr;
     };
-    CHECK(PurgeDictionnairesVisualElementPanneau(&child) == 1);
+    CHECK(PurgePanelVisualElementDicts(&child) == 1);
     CHECK(a.entries[1].hash < 0 && b.entries[2].hash == 6);
     // Detached VisualElements (panel == nullptr) belong to pooled ListViews / cached UIHub
     // windows on surviving sessions and must stay tracked when another session closes so
     // UIUtils.Clear can remove the previous item's manipulator on rebind.
     CHECK(a.entries[0].hash == 1 && a.entries[2].hash == 3);
     CHECK(b.entries[0].hash == 4 && b.entries[1].hash == 5);
-    CHECK(PurgeDictionnairesVisualElementPanneau(&child) == 0);
-    CHECK(PurgeDictionnairesVisualElementPanneau(nullptr) == 0);
+    CHECK(PurgePanelVisualElementDicts(&child) == 0);
+    CHECK(PurgePanelVisualElementDicts(nullptr) == 0);
     CHECK(a.entries[2].hash == 3 && b.entries[0].hash == 4 && b.entries[1].hash == 5);
 
     // Rebinding a detached pooled auction house row (previously Bilboquet) to Ortie must still find

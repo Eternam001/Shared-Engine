@@ -6,25 +6,25 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void AfficheVue(HWND fenetre) {
-    ShowWindow(fenetre, SW_SHOWNA);
-    if (HoteUnityNeutre() && AdjustWindowForDisplay(fenetre, nullptr)) {
+void RevealView(HWND wnd) {
+    ShowWindow(wnd, SW_SHOWNA);
+    if (IsNeutralUnityHost() && AdjustWindowForDisplay(wnd, nullptr)) {
         LogVerbose("view=window_repositioned_on_screen");
     }
 }
 
-bool AfficheVuesGroupees(const std::bitset<MAX_SESSIONS>& comptes) {
-    std::array<HWND, MAX_SECONDAIRES> aAfficher{};
-    std::size_t nombre = 0;
-    for (int s = PREMIERE_SESSION_SECONDAIRE; s < MAX_SESSIONS; ++s) {
-        if (!comptes.test(s)) continue;
-        const auto& vue = vues[s];
-        if (!vue.window || !vue.hasFrame) return false;
-        if (!IsWindowVisible(vue.window)) aAfficher[nombre++] = vue.window;
+bool RevealGroupedViews(const std::bitset<MAX_SESSIONS>& slots) {
+    std::array<HWND, MAX_SECONDARY_SESSIONS> toReveal{};
+    std::size_t itemCount = 0;
+    for (int s = FIRST_SECONDARY_SESSION; s < MAX_SESSIONS; ++s) {
+        if (!slots.test(s)) continue;
+        const auto& viewObj = views[s];
+        if (!viewObj.window || !viewObj.hasFrame) return false;
+        if (!IsWindowVisible(viewObj.window)) toReveal[itemCount++] = viewObj.window;
     }
-    if (!nombre) return false;
-    for (std::size_t i = 0; i < nombre; ++i) AfficheVue(aAfficher[i]);
-    InvalideOcclusionFenetres();
+    if (!itemCount) return false;
+    for (std::size_t i = 0; i < itemCount; ++i) RevealView(toReveal[i]);
+    InvalidateWindowOcclusion();
     return true;
 }
 

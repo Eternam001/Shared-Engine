@@ -6,75 +6,75 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-LONG HauteurVue(int s) {
-    if (!EstSessionSecondaire(s)) return 0;
-    const LONG hauteurDib = vues[s].bitmap.bmiHeader.biHeight;
-    if (hauteurDib == INT32_MIN) return 0;
-    return hauteurDib < 0 ? -hauteurDib : hauteurDib;
+LONG ViewHeight(int s) {
+    if (!IsSecondarySession(s)) return 0;
+    const LONG dibHeight = views[s].bitmap.bmiHeader.biHeight;
+    if (dibHeight == INT32_MIN) return 0;
+    return dibHeight < 0 ? -dibHeight : dibHeight;
 }
 
 
-RECT RectangleImage(int s, const RECT& client) {
-    if (!EstSessionSecondaire(s)) return {};
-    const LONG largeurSource = vues[s].bitmap.bmiHeader.biWidth;
-    const LONG hauteurSource = HauteurVue(s);
+RECT ImageRect(int s, const RECT& client) {
+    if (!IsSecondarySession(s)) return {};
+    const LONG sourceWidth = views[s].bitmap.bmiHeader.biWidth;
+    const LONG sourceHeight = ViewHeight(s);
     const auto width = std::int64_t{client.right} - client.left;
     const auto height = std::int64_t{client.bottom} - client.top;
-    if (largeurSource <= 0 || hauteurSource <= 0 || width <= 0 || height <= 0
+    if (sourceWidth <= 0 || sourceHeight <= 0 || width <= 0 || height <= 0
         || width > INT32_MAX || height > INT32_MAX) return {};
     // Choose the limiting axis before MulDiv so the rounded result always fits a LONG.
-    LONG largeur = static_cast<LONG>(width);
-    LONG hauteur = static_cast<LONG>(height);
-    if (height * largeurSource > width * hauteurSource) {
-        hauteur = MulDiv(largeur, hauteurSource, largeurSource);
+    LONG widthPx = static_cast<LONG>(width);
+    LONG heightPx = static_cast<LONG>(height);
+    if (height * sourceWidth > width * sourceHeight) {
+        heightPx = MulDiv(widthPx, sourceHeight, sourceWidth);
     } else {
-        largeur = MulDiv(hauteur, largeurSource, hauteurSource);
+        widthPx = MulDiv(heightPx, sourceWidth, sourceHeight);
     }
-    if (largeur <= 0 || hauteur <= 0) return {};
-    const LONG gauche = client.left + static_cast<LONG>((width - largeur) / 2);
-    const LONG haut = client.top + static_cast<LONG>((height - hauteur) / 2);
-    return {gauche, haut, gauche + largeur, haut + hauteur};
+    if (widthPx <= 0 || heightPx <= 0) return {};
+    const LONG dstLeft = client.left + static_cast<LONG>((width - widthPx) / 2);
+    const LONG dstTop = client.top + static_cast<LONG>((height - heightPx) / 2);
+    return {dstLeft, dstTop, dstLeft + widthPx, dstTop + heightPx};
 }
 
-void PeintImageVue(int s, HDC dc, const RECT& bounds, bool effaceMarges) {
-    if (!EstSessionSecondaire(s) || !dc) return;
-    auto& v = vues[s];
+void PaintViewImage(int s, HDC dc, const RECT& bounds, bool clearMargins) {
+    if (!IsSecondarySession(s) || !dc) return;
+    auto& v = views[s];
     const int saved = SaveDC(dc);
     if (!saved) return;
-    if (v.hasFrame && v.tamponAffiche < v.tampons.size() && v.tampons[v.tamponAffiche].dessin) {
-        const RECT image = RectangleImage(s, bounds);
+    if (v.hasFrame && v.displayedBuffer < v.dibBuffers.size() && v.dibBuffers[v.displayedBuffer].draw) {
+        const RECT image = ImageRect(s, bounds);
         const LONG width = image.right - image.left;
         const LONG height = image.bottom - image.top;
         if (width > 0 && height > 0) {
-            HDC source = v.tampons[v.tamponAffiche].dessin;
+            HDC source = v.dibBuffers[v.displayedBuffer].draw;
             BOOL drawn;
-            if (width == v.bitmap.bmiHeader.biWidth && height == HauteurVue(s)) {
+            if (width == v.bitmap.bmiHeader.biWidth && height == ViewHeight(s)) {
                 drawn = BitBlt(dc, image.left, image.top, width, height, source, 0, 0, SRCCOPY);
             } else {
                 SetStretchBltMode(dc, COLORONCOLOR);
                 drawn = StretchBlt(dc, image.left, image.top, width, height, source, 0, 0,
-                                   v.bitmap.bmiHeader.biWidth, HauteurVue(s), SRCCOPY);
+                                   v.bitmap.bmiHeader.biWidth, ViewHeight(s), SRCCOPY);
             }
-            if (effaceMarges && drawn) {
+            if (clearMargins && drawn) {
                 ExcludeClipRect(dc, image.left, image.top, image.right, image.bottom);
             }
         }
     }
-    if (effaceMarges) {
+    if (clearMargins) {
         FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
     }
     RestoreDC(dc, saved);
 }
 
-bool AssureTamponsDib(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    auto& v = vues[s];
-    return EnsureDibBuffers(v.tampons, v.bitmap, CreateDIBSection);
+bool EnsureViewDibBuffers(int s) {
+    if (!IsSecondarySession(s)) return false;
+    auto& v = views[s];
+    return EnsureDibBuffers(v.dibBuffers, v.bitmap, CreateDIBSection);
 }
 
-void LibereTamponsDib(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    ReleaseDibBuffers(vues[s].tampons);
+void ReleaseViewDibBuffers(int s) {
+    if (!IsSecondarySession(s)) return;
+    ReleaseDibBuffers(views[s].dibBuffers);
 }
 
 #endif // DOFUS_SHARED_ENGINE

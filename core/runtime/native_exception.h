@@ -4,6 +4,6 @@
 
 namespace shared_engine {
 
-LONG CALLBACK DiagnosticCrashVeh(PEXCEPTION_POINTERS info);
+LONG CALLBACK VehCrashDiagnostic(PEXCEPTION_POINTERS info);
 
 } // namespace shared_engine

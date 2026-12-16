@@ -27,9 +27,9 @@ int distances = 0;
 } // namespace
 
 namespace shared_engine {
-bool InstanceVivante(void* object, void*) { return object != nullptr; }
-void AppliqueCoucheArbre(void*, int, unsigned*, unsigned*, bool) {}
-void PerfCompteSynchroCouches(OrigineSynchroCouches) {}
+bool IsInstanceAlive(void* object, void*) { return object != nullptr; }
+void ApplyLayerToHierarchy(void*, int, unsigned*, unsigned*, bool) {}
+void CountPerfLayerSync(LayerSyncOrigin) {}
 void Log(const char*) {}
 } // namespace shared_engine
 
@@ -37,39 +37,39 @@ int main() {
     using namespace shared_engine;
     constexpr int slot = 1;
     int object{};
-    vueApi.target = [](void* handle) { return handle; };
-    rendusSessions[0].camera = &primary;
-    amorcages[slot].cameraB = &secondary;
-    apiMonde.sceneObjet = [](void*, const void*) -> SceneUnity { return 7; };
-    apiMonde.objetsRendus = [](void*, void*, bool, const void*) -> void* { return items; };
-    apiMonde.tailleTableau = [](void*) { return static_cast<std::uint32_t>(std::size(items)); };
-    apiMonde.enteteTableau = [] { return 0u; };
-    apiInstancesVues.estCanvasRacine = [](void* c, const void*) { return static_cast<Canvas*>(c)->root; };
-    apiInstancesVues.modeCanvas = [](void* c, const void*) { return static_cast<Canvas*>(c)->mode; };
-    apiInstancesVues.cameraCanvas = [](void* c, const void*) { return static_cast<Canvas*>(c)->camera; };
-    apiInstancesVues.distanceCanvas = [](void* c, const void*) { return static_cast<Canvas*>(c)->distance; };
-    apiInstancesVues.planProche = [](void*, const void*) { return 2.0f; };
-    apiInstancesVues.planLointain = [](void*, const void*) { return 10.0f; };
-    apiInstancesVues.fixeDistanceCanvas = [](void* c, float value, const void*) {
+    viewApi.target = [](void* handle) { return handle; };
+    sessionRenders[0].camera = &primary;
+    bootstraps[slot].secondaryCamera = &secondary;
+    worldApi.objectScene = [](void*, const void*) -> UnityScene { return 7; };
+    worldApi.getRenderersInChildren = [](void*, void*, bool, const void*) -> void* { return items; };
+    worldApi.arrayLength = [](void*) { return static_cast<std::uint32_t>(std::size(items)); };
+    worldApi.arrayHeaderBytes = [] { return 0u; };
+    viewInstancesApi.isRootCanvas = [](void* c, const void*) { return static_cast<Canvas*>(c)->root; };
+    viewInstancesApi.canvasRenderMode = [](void* c, const void*) { return static_cast<Canvas*>(c)->mode; };
+    viewInstancesApi.canvasCamera = [](void* c, const void*) { return static_cast<Canvas*>(c)->camera; };
+    viewInstancesApi.canvasDistance = [](void* c, const void*) { return static_cast<Canvas*>(c)->distance; };
+    viewInstancesApi.nearClipPlane = [](void*, const void*) { return 2.0f; };
+    viewInstancesApi.farClipPlane = [](void*, const void*) { return 10.0f; };
+    viewInstancesApi.setCanvasDistance = [](void* c, float value, const void*) {
         static_cast<Canvas*>(c)->distance = value;
         ++distances;
     };
-    apiAmorcage.modeCanvas = [](void* c, int mode, const void*) { static_cast<Canvas*>(c)->mode = mode; };
-    apiAmorcage.cameraCanvas = [](void* c, void* camera, const void*) {
+    bootstrapApi.canvasRenderMode = [](void* c, int mode, const void*) { static_cast<Canvas*>(c)->mode = mode; };
+    bootstrapApi.canvasCamera = [](void* c, void* camera, const void*) {
         static_cast<Canvas*>(c)->camera = camera;
         ++changes;
     };
-    RaccordeInstanceVue(slot, &object);
-    mondes[slot].cree = true;
-    RaccordeInstanceVue(slot, &object);
+    ConnectViewInstance(slot, &object);
+    worlds[slot].created = true;
+    ConnectViewInstance(slot, &object);
     CHECK(changes == 0 && distances == 0);
-    rendusSessions[slot].scene = 7;
-    RaccordeInstanceVue(slot, &object);
+    sessionRenders[slot].scene = 7;
+    ConnectViewInstance(slot, &object);
     CHECK(changes == 3 && distances == 2);
     CHECK(overlay.mode == 1 && overlay.camera == &secondary && overlay.distance == 6);
     CHECK(visible.camera == &secondary && visible.distance == 4);
     CHECK(farPlane.camera == &secondary && farPlane.distance == 6);
     CHECK(nested.camera == nullptr && unrelated.camera == &other && worldSpace.camera == nullptr);
-    RaccordeInstanceVue(slot, &object);
+    ConnectViewInstance(slot, &object);
     CHECK(changes == 3 && distances == 2);
 }

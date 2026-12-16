@@ -13,15 +13,15 @@ void RotateFocus() {
     constexpr std::size_t framesPerMinute = 60 * 60;
     constexpr std::size_t minutes = 4 * 60;
     constexpr std::size_t previewPeriod = 60;
-    static_assert(Count > 0 && Count <= MAX_SECONDAIRES);
-    WindowOcclusion<std::size_t, MAX_SECONDAIRES> cache;
-    std::array<std::size_t, MAX_SECONDAIRES> windows{};
+    static_assert(Count > 0 && Count <= MAX_SECONDARY_SESSIONS);
+    WindowOcclusion<std::size_t, MAX_SECONDARY_SESSIONS> cache;
+    std::array<std::size_t, MAX_SECONDARY_SESSIONS> windows{};
     for (std::size_t i = 0; i < Count; ++i) windows[i] = i + 1;
     std::size_t probes = 0;
     for (std::size_t minute = 0; minute < minutes; ++minute) {
         const auto focus = minute % Count;
         const auto hidden = (focus + 1) % Count;
-        std::array<std::size_t, MAX_SECONDAIRES> totals{};
+        std::array<std::size_t, MAX_SECONDARY_SESSIONS> totals{};
         std::size_t lastPreview = 0;
         for (std::size_t tick = 0; tick < framesPerMinute; ++tick) {
             const auto frame = minute * framesPerMinute + tick;
@@ -30,7 +30,7 @@ void RotateFocus() {
                     ++probes;
                     return target != foreground && target == windows[hidden];
                 });
-            std::array<ViewPresentation, MAX_SECONDAIRES> views{};
+            std::array<ViewPresentation, MAX_SECONDARY_SESSIONS> views{};
             for (std::size_t i = 0; i < Count; ++i) {
                 if (i == focus) views[i] = ViewPresentation::Foreground;
                 else views[i] = cache.Covered(i) ? ViewPresentation::Covered : ViewPresentation::VisibleBackground;

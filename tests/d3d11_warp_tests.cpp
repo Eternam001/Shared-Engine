@@ -57,9 +57,9 @@ HWND CreateHiddenWindow(int width, int height) {
 
 namespace shared_engine {
 void Log(const char* line) { logs.emplace_back(line ? line : ""); }
-void* PointeurNatifUnity(void* obj) { return obj; }
-void PerfEnregistreSkipD3D12(bool) {}
-void PerfEnregistreRenderThreadD3D12(std::uint64_t, std::uint64_t) {}
+void* UnityNativePointer(void* obj) { return obj; }
+void RecordD3D12SkipPerf(bool) {}
+void RecordD3D12RenderThreadPerf(std::uint64_t, std::uint64_t) {}
 } // namespace shared_engine
 
 static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
@@ -105,18 +105,18 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     HWND hwnd = CreateHiddenWindow(64, 64);
     CHECK(hwnd != nullptr);
 
-    vueApi.typeAppareilGraphique = [](const void*) { return DIRECT3D11; };
-    vueApi.resolveIcall = &FakeResolveIcall;
-    vueApi.pointeurTextureNatifIcall = nullptr;
-    vueApi.evenementPluginGlIcall = nullptr;
+    viewApi.graphicsDeviceType = [](const void*) { return DIRECT3D11; };
+    viewApi.resolveIcall = &FakeResolveIcall;
+    viewApi.nativeTexturePtrIcall = nullptr;
+    viewApi.glPluginEventIcall = nullptr;
 
     int fakeUnityTexture = 1;
     const char* failure = nullptr;
 
     // 1. Test initialization when Unity returns ID3D11ShaderResourceView* (standard Unity D3D11 path).
     currentNativePtr = sourceSrv.Get();
-    CHECK(InitialisePresentateurD3D11(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
-    CHECK(EstPresentateurD3D11Actif(1));
+    CHECK(InitializeD3D11Presenter(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
+    CHECK(IsD3D11PresenterActive(1));
     CHECK(!logs.empty() && logs.back().find("view=presenter_ready session=B backend=d3d11") == 0);
 
     // Render targets and pixel shader UAVs share the same output slots.
@@ -143,8 +143,8 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     context->RSSetViewports(1, &unityVp);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
 
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
-    const auto status1 = EtatPresentationD3D11(1);
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
+    const auto status1 = GetD3D11PresentationStatus(1);
     CHECK(status1.active && !status1.failed && status1.imagesPresented == 1);
 
     // Verify Unity's D3D11 immediate-context state was preserved cleanly.
@@ -170,9 +170,9 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     // Resize also clears the output merger. Exercise a UAV-only pass at slot zero.
     context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 1, &unityUav, nullptr);
     checkUav(0);
-    RedimensionnePresentateurD3D11(1, 128, 64);
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
-    const auto status2 = EtatPresentationD3D11(1);
+    ResizeD3D11Presenter(1, 128, 64);
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
+    const auto status2 = GetD3D11PresentationStatus(1);
     CHECK(status2.active && !status2.failed && status2.imagesPresented == 2);
     checkUav(0);
 
@@ -180,7 +180,7 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     deferPluginEvents = true;
     deferredCallback = nullptr;
     deferredEventId = 0;
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
     CHECK(deferredCallback != nullptr && deferredEventId != 0);
     void* const oldSourceCallback = deferredCallback;
     const int oldSourceEventId = deferredEventId;
@@ -188,50 +188,50 @@ static void CheckPresentation(D3D_FEATURE_LEVEL featureLevel) {
     deferredCallback = nullptr;
     deferredEventId = 0;
     currentNativePtr = sourceSrv.Get();
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
     CHECK(deferredCallback != nullptr && deferredEventId != 0 && deferredEventId != oldSourceEventId);
     void* const newSourceCallback = deferredCallback;
     const int newSourceEventId = deferredEventId;
     deferPluginEvents = false;
 
     reinterpret_cast<void(__stdcall*)(int)>(oldSourceCallback)(oldSourceEventId);
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 2);
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 2);
     // Allow WARP's flip-model waitable latency object to signal before presenting the new source.
-    for (int attempt = 0; attempt < 20 && EtatPresentationD3D11(1).imagesPresented == 2; ++attempt) {
+    for (int attempt = 0; attempt < 20 && GetD3D11PresentationStatus(1).imagesPresented == 2; ++attempt) {
         if (attempt > 0) Sleep(10);
         reinterpret_cast<void(__stdcall*)(int)>(newSourceCallback)(newSourceEventId);
     }
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 3);
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 3);
 
     // 2b. Verify stale generation events queued before close/recreate are rejected cleanly.
     deferPluginEvents = true;
     deferredCallback = nullptr;
     deferredEventId = 0;
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
     CHECK(deferredCallback != nullptr && deferredEventId != 0);
     void* const staleCallback = deferredCallback;
     const int staleEventId = deferredEventId;
     deferPluginEvents = false;
 
-    FermePresentateurD3D11(1);
-    CHECK(!EstPresentateurD3D11Actif(1));
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 0);
+    CloseD3D11Presenter(1);
+    CHECK(!IsD3D11PresenterActive(1));
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 0);
 
     currentNativePtr = sourceSrv.Get();
-    CHECK(InitialisePresentateurD3D11(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
+    CHECK(InitializeD3D11Presenter(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
     reinterpret_cast<void(__stdcall*)(int)>(staleCallback)(staleEventId);
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 0);
-    CHECK(ProgrammePresentationD3D11(1, &fakeUnityTexture));
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 1);
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 0);
+    CHECK(ScheduleD3D11Presentation(1, &fakeUnityTexture));
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 1);
 
-    FermePresentateurD3D11(1);
-    CHECK(!EstPresentateurD3D11Actif(1));
-    CHECK(EtatPresentationD3D11(1).imagesPresented == 0);
+    CloseD3D11Presenter(1);
+    CHECK(!IsD3D11PresenterActive(1));
+    CHECK(GetD3D11PresentationStatus(1).imagesPresented == 0);
 
     // 3. Reject incompatible graphics device type cleanly.
-    vueApi.typeAppareilGraphique = [](const void*) { return 18; }; // D3D12
+    viewApi.graphicsDeviceType = [](const void*) { return 18; }; // D3D12
     failure = nullptr;
-    CHECK(!InitialisePresentateurD3D11(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
+    CHECK(!InitializeD3D11Presenter(1, hwnd, &fakeUnityTexture, 64, 64, &failure));
     CHECK(failure && std::strcmp(failure, "d3d11_device_incompatible") == 0);
 
     DestroyWindow(hwnd);

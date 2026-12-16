@@ -2,13 +2,13 @@
 
 namespace shared_engine {
 
-constexpr int PREMIERE_SESSION_SECONDAIRE = 1;
-constexpr int MAX_SECONDAIRES = 8;
-constexpr int MAX_SESSIONS = MAX_SECONDAIRES + 1;
-constexpr int SESSION_INDETERMINEE = -1;
+constexpr int FIRST_SECONDARY_SESSION = 1;
+constexpr int MAX_SECONDARY_SESSIONS = 8;
+constexpr int MAX_SESSIONS = MAX_SECONDARY_SESSIONS + 1;
+constexpr int UNKNOWN_SESSION = -1;
 
-constexpr bool EstSessionValide(int s) { return s >= 0 && s < MAX_SESSIONS; }
-constexpr bool EstSessionSecondaire(int s) { return s >= PREMIERE_SESSION_SECONDAIRE && s < MAX_SESSIONS; }
-constexpr char LettreSession(int s) { return EstSessionValide(s) ? static_cast<char>('A' + s) : '?'; }
+constexpr bool IsValidSession(int s) { return s >= 0 && s < MAX_SESSIONS; }
+constexpr bool IsSecondarySession(int s) { return s >= FIRST_SECONDARY_SESSION && s < MAX_SESSIONS; }
+constexpr char SessionLetter(int s) { return IsValidSession(s) ? static_cast<char>('A' + s) : '?'; }
 
 } // namespace shared_engine

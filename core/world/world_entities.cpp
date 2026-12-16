@@ -22,86 +22,86 @@ static void* layerComponentList = nullptr;
 static bool layerComponentListInUse = false;
 
 static bool ClearLayerList(void* handle, const void* clear) {
-    void* liste = handle && clear ? vueApi.target(handle) : nullptr;
-    if (!liste) return true;
+    void* listPtr = handle && clear ? viewApi.target(handle) : nullptr;
+    if (!listPtr) return true;
     void* exception = nullptr;
-    pointeurApi.appelle(clear, liste, nullptr, &exception);
+    pointerApi.invoke(clear, listPtr, nullptr, &exception);
     return exception == nullptr;
 }
 
 static void ClearLayerComponents() {
-    if (!layerComponentListInUse && !ClearLayerList(layerComponentList, apiMonde.videListeComposants)) {
-        vueApi.release(layerComponentList);
+    if (!layerComponentListInUse && !ClearLayerList(layerComponentList, worldApi.clearComponentList)) {
+        viewApi.release(layerComponentList);
         layerComponentList = nullptr;
     }
 }
 
-static void* GardeListeUnity(void* classe, const void* constructeur) {
-    void* liste = pointeurApi.alloueObjet(classe);
+static void* UnityListGuard(void* clsPtr, const void* ctorMethod) {
+    void* listPtr = pointerApi.allocObject(clsPtr);
     void* exception = nullptr;
-    if (liste) pointeurApi.appelle(constructeur, liste, nullptr, &exception);
-    return (liste && !exception) ? vueApi.keep(liste, false) : nullptr;
+    if (listPtr) pointerApi.invoke(ctorMethod, listPtr, nullptr, &exception);
+    return (listPtr && !exception) ? viewApi.keep(listPtr, false) : nullptr;
 }
 
 
-void MaintientCameraSecondaireActive(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& amorce = amorcages[s];
-    if (amorce.objetCameraB && apiAmorcagePrete && vueApi.isAlive(amorce.objetCameraB, nullptr)
-        && !apiAmorcage.objetActif(amorce.objetCameraB, nullptr)) {
-        apiAmorcage.activeObjet(amorce.objetCameraB, true, nullptr);
+void MaintainSecondaryCameraActive(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& bootstrap = bootstraps[s];
+    if (bootstrap.secondaryCameraObject && bootstrapApiReady && viewApi.isAlive(bootstrap.secondaryCameraObject, nullptr)
+        && !bootstrapApi.isObjectActive(bootstrap.secondaryCameraObject, nullptr)) {
+        bootstrapApi.setObjectActive(bootstrap.secondaryCameraObject, true, nullptr);
     }
 }
 
 
-bool SceneDisponible(SceneUnity scene) {
-    return apiMonde.sceneValide(&scene, nullptr) && apiMonde.sceneChargee(&scene, nullptr);
+bool IsSceneAvailable(UnityScene scene) {
+    return worldApi.isSceneValid(&scene, nullptr) && worldApi.isSceneLoaded(&scene, nullptr);
 }
 
 
-bool MaintientSceneCamera(RenduSession& rendu, void* camera) {
-    if (!SceneDisponible(rendu.scene)) return false;
-    if (apiMonde.sceneCamera(camera, nullptr) == rendu.scene) return true;
-    apiMonde.affecteSceneCamera(camera, rendu.scene, nullptr);
-    if (apiMonde.sceneCamera(camera, nullptr) != rendu.scene) return false;
-    rendu.sceneAffectee = true;
-    rendu.sceneCameraAppliquee = rendu.scene;
+bool MaintainCameraScene(SessionRender& render, void* camera) {
+    if (!IsSceneAvailable(render.scene)) return false;
+    if (worldApi.getCameraScene(camera, nullptr) == render.scene) return true;
+    worldApi.setCameraScene(camera, render.scene, nullptr);
+    if (worldApi.getCameraScene(camera, nullptr) != render.scene) return false;
+    render.sceneAssigned = true;
+    render.cameraSceneApplied = render.scene;
     return true;
 }
 
 
-void RelacheCameraScene(RenduSession& rendu, int s) {
-    if (!rendu.camera) return;
-    void* camera = vueApi.target(rendu.camera);
-    if (InstanceVivante(camera, vueApi.cameraClass)) {
-        if (rendu.sceneAffectee && apiMonde.sceneCamera(camera, nullptr) == rendu.sceneCameraAppliquee) {
-            apiMonde.affecteSceneCamera(camera, rendu.sceneCameraInitiale, nullptr);
+void ReleaseSceneCamera(SessionRender& render, int s) {
+    if (!render.camera) return;
+    void* camera = viewApi.target(render.camera);
+    if (IsInstanceAlive(camera, viewApi.cameraClass)) {
+        if (render.sceneAssigned && worldApi.getCameraScene(camera, nullptr) == render.cameraSceneApplied) {
+            worldApi.setCameraScene(camera, render.initialCameraScene, nullptr);
         }
-        if (rendu.masqueInitialConnu && s == 0) {
-            apiMonde.affecteMasqueCamera(camera, rendu.masqueCameraInitial, nullptr);
+        if (render.initialMaskKnown && s == 0) {
+            worldApi.setCameraCullingMask(camera, render.initialCameraMask, nullptr);
         }
     }
-    vueApi.release(rendu.camera);
-    rendu.camera = nullptr;
-    rendu.sceneAffectee = false;
-    rendu.masqueInitialConnu = false;
+    viewApi.release(render.camera);
+    render.camera = nullptr;
+    render.sceneAssigned = false;
+    render.initialMaskKnown = false;
 }
 
 
-void* PointeurNatifUnity(void* objet) {
-    if (!objet || !apiMonde.champPointeurNatif) return nullptr;
-    void* natif = nullptr;
-    api.fieldGetValue(objet, apiMonde.champPointeurNatif, &natif);
-    return natif;
+void* UnityNativePointer(void* objPtr) {
+    if (!objPtr || !worldApi.nativePtrField) return nullptr;
+    void* nativePtr = nullptr;
+    api.fieldGetValue(objPtr, worldApi.nativePtrField, &nativePtr);
+    return nativePtr;
 }
 
 
-bool ExtraitOffsetsCullingScene(std::uint32_t& offsetCameraScene, std::uint32_t& offsetSceneHandle,
-                                std::uint32_t& offsetSceneMasque) {
+bool ExtractSceneCullingOffsets(std::uint32_t& cameraSceneOffset, std::uint32_t& sceneHandleOffset,
+                                std::uint32_t& sceneMaskOffset) {
     // Unity's standalone player initializes new scenes with mask 0xe000000000000000.
     // Validate all three native offsets against the internal calls under SEH.
-    const auto* getScene = static_cast<const std::uint8_t*>(apiMonde.icallSceneCamera);
-    const auto* getMask = reinterpret_cast<const std::uint8_t*>(apiMonde.masqueSceneObjet);
+    const auto* getScene = static_cast<const std::uint8_t*>(worldApi.cameraSceneIcall);
+    const auto* getMask = reinterpret_cast<const std::uint8_t*>(worldApi.getObjectSceneMask);
     if (!getScene || !getMask) return false;
     __try {
         if (getScene[0] != 0x48 || getScene[1] != 0x8b || getScene[2] != 0x81
@@ -111,22 +111,22 @@ bool ExtraitOffsetsCullingScene(std::uint32_t& offsetCameraScene, std::uint32_t&
             || getScene[15] != 0x89 || getScene[16] != 0x02 || getScene[17] != 0xc3) {
             return false;
         }
-        std::memcpy(&offsetCameraScene, getScene + 3, sizeof(offsetCameraScene));
-        offsetSceneHandle = getScene[14];
-        if (offsetCameraScene < 0x100 || offsetCameraScene > 0x2000 || offsetSceneHandle > 0x40) return false;
+        std::memcpy(&cameraSceneOffset, getScene + 3, sizeof(cameraSceneOffset));
+        sceneHandleOffset = getScene[14];
+        if (cameraSceneOffset < 0x100 || cameraSceneOffset > 0x2000 || sceneHandleOffset > 0x40) return false;
 
-        const std::uint8_t* corpsMasque = getMask;
-        if (corpsMasque[0] == 0xe9) {
-            std::int32_t deplacement = 0;
-            std::memcpy(&deplacement, corpsMasque + 1, sizeof(deplacement));
-            corpsMasque = corpsMasque + 5 + deplacement;
+        const std::uint8_t* bodyMask = getMask;
+        if (bodyMask[0] == 0xe9) {
+            std::int32_t moveEvent = 0;
+            std::memcpy(&moveEvent, bodyMask + 1, sizeof(moveEvent));
+            bodyMask = bodyMask + 5 + moveEvent;
         }
         for (size_t i = 0; i + 15 <= 128; ++i) {
-            if (corpsMasque[i] == 0x48 && corpsMasque[i + 1] == 0x8b && corpsMasque[i + 2] == 0x81
-                && corpsMasque[i + 7] == 0x48 && corpsMasque[i + 8] == 0x8b && corpsMasque[i + 9] == 0x80
-                && corpsMasque[i + 14] == 0xc3) {
-                std::memcpy(&offsetSceneMasque, corpsMasque + i + 10, sizeof(offsetSceneMasque));
-                return offsetSceneMasque >= 0x20 && offsetSceneMasque <= 0x400;
+            if (bodyMask[i] == 0x48 && bodyMask[i + 1] == 0x8b && bodyMask[i + 2] == 0x81
+                && bodyMask[i + 7] == 0x48 && bodyMask[i + 8] == 0x8b && bodyMask[i + 9] == 0x80
+                && bodyMask[i + 14] == 0xc3) {
+                std::memcpy(&sceneMaskOffset, bodyMask + i + 10, sizeof(sceneMaskOffset));
+                return sceneMaskOffset >= 0x20 && sceneMaskOffset <= 0x400;
             }
         }
         return false;
@@ -136,308 +136,308 @@ bool ExtraitOffsetsCullingScene(std::uint32_t& offsetCameraScene, std::uint32_t&
 }
 
 
-bool IsoleMasqueSceneSecondaire(int s, void* cameraA, void* cameraB, SceneUnity sceneA, SceneUnity sceneB) {
-    if (!EstSessionSecondaire(s)) return false;
-    std::uint32_t offsetCameraScene = 0, offsetSceneHandle = 0, offsetSceneMasque = 0;
-    if (!ExtraitOffsetsCullingScene(offsetCameraScene, offsetSceneHandle, offsetSceneMasque)) return false;
-    auto* natifA = static_cast<std::uint8_t*>(PointeurNatifUnity(cameraA));
-    auto* natifB = static_cast<std::uint8_t*>(PointeurNatifUnity(cameraB));
-    if (!natifA || !natifB || natifA == natifB) return false;
+bool IsolateSecondarySceneMask(int s, void* hostCamera, void* secondaryCamera, UnityScene hostScene, UnityScene secondaryScene) {
+    if (!IsSecondarySession(s)) return false;
+    std::uint32_t cameraSceneOffset = 0, sceneHandleOffset = 0, sceneMaskOffset = 0;
+    if (!ExtractSceneCullingOffsets(cameraSceneOffset, sceneHandleOffset, sceneMaskOffset)) return false;
+    auto* nativePtrA = static_cast<std::uint8_t*>(UnityNativePointer(hostCamera));
+    auto* nativePtrB = static_cast<std::uint8_t*>(UnityNativePointer(secondaryCamera));
+    if (!nativePtrA || !nativePtrB || nativePtrA == nativePtrB) return false;
     std::uint8_t* unitySceneA = nullptr;
     std::uint8_t* unitySceneB = nullptr;
-    std::memcpy(&unitySceneA, natifA + offsetCameraScene, sizeof(unitySceneA));
-    std::memcpy(&unitySceneB, natifB + offsetCameraScene, sizeof(unitySceneB));
+    std::memcpy(&unitySceneA, nativePtrA + cameraSceneOffset, sizeof(unitySceneA));
+    std::memcpy(&unitySceneB, nativePtrB + cameraSceneOffset, sizeof(unitySceneB));
     if (!unitySceneA || !unitySceneB || unitySceneA == unitySceneB) return false;
-    SceneUnity handleA = 0, handleB = 0;
-    std::memcpy(&handleA, unitySceneA + offsetSceneHandle, sizeof(handleA));
-    std::memcpy(&handleB, unitySceneB + offsetSceneHandle, sizeof(handleB));
-    if (handleA != sceneA || handleB != sceneB) return false;
-    std::uint64_t masqueA = 0, masqueB = 0;
-    std::memcpy(&masqueA, unitySceneA + offsetSceneMasque, sizeof(masqueA));
-    std::memcpy(&masqueB, unitySceneB + offsetSceneMasque, sizeof(masqueB));
-    const std::uint64_t masqueCible = MasqueCullingScene(s);
-    if (!masqueA || !masqueB || !masqueCible || (masqueA & masqueCible) != 0) return false;
-    std::memcpy(unitySceneB + offsetSceneMasque, &masqueCible, sizeof(masqueCible));
-    if (!masqueCullingSceneA) masqueCullingSceneA = masqueA;
+    UnityScene handleA = 0, handleB = 0;
+    std::memcpy(&handleA, unitySceneA + sceneHandleOffset, sizeof(handleA));
+    std::memcpy(&handleB, unitySceneB + sceneHandleOffset, sizeof(handleB));
+    if (handleA != hostScene || handleB != secondaryScene) return false;
+    std::uint64_t hostMask = 0, secondaryMask = 0;
+    std::memcpy(&hostMask, unitySceneA + sceneMaskOffset, sizeof(hostMask));
+    std::memcpy(&secondaryMask, unitySceneB + sceneMaskOffset, sizeof(secondaryMask));
+    const std::uint64_t targetMask = SceneCullingMask(s);
+    if (!hostMask || !secondaryMask || !targetMask || (hostMask & targetMask) != 0) return false;
+    std::memcpy(unitySceneB + sceneMaskOffset, &targetMask, sizeof(targetMask));
+    if (!hostSceneCullingMask) hostSceneCullingMask = hostMask;
     return true;
 }
 
 
-bool VerifieMasquesObjetsDisjoints(int s, void* cameraA, void* objetSceneB) {
-    if (!EstSessionSecondaire(s) || !apiMonde.masqueSceneObjet || !masqueCullingSceneA) return false;
-    void* objetCameraA = apiMonde.objetComposant(cameraA, nullptr);
-    void* natifA = PointeurNatifUnity(objetCameraA);
-    void* natifB = PointeurNatifUnity(objetSceneB);
-    if (!natifA || !natifB) return false;
-    const std::uint64_t masqueA = apiMonde.masqueSceneObjet(natifA);
-    const std::uint64_t masqueB = apiMonde.masqueSceneObjet(natifB);
-    return masqueA == masqueCullingSceneA && masqueB == MasqueCullingScene(s) && (masqueA & masqueB) == 0;
+bool VerifyDisjointObjectMasks(int s, void* hostCamera, void* secondarySceneObject) {
+    if (!IsSecondarySession(s) || !worldApi.getObjectSceneMask || !hostSceneCullingMask) return false;
+    void* hostCameraObj = worldApi.componentGameObject(hostCamera, nullptr);
+    void* nativePtrA = UnityNativePointer(hostCameraObj);
+    void* nativePtrB = UnityNativePointer(secondarySceneObject);
+    if (!nativePtrA || !nativePtrB) return false;
+    const std::uint64_t hostMask = worldApi.getObjectSceneMask(nativePtrA);
+    const std::uint64_t secondaryMask = worldApi.getObjectSceneMask(nativePtrB);
+    return hostMask == hostSceneCullingMask && secondaryMask == SceneCullingMask(s) && (hostMask & secondaryMask) == 0;
 }
 
 
-bool OuvreMondeSecondaire(int s, void* cameraA) {
-    if (!EstSessionSecondaire(s) || !apiMondePrete) return false;
-    if (!LieApiRenduArrierePlan() || (!apiMonde.creeScene
-        && (!LieAppelUnity("UnityEngine.SceneManagement.SceneManager::CreateScene_Injected", apiMonde.creeScene)
-            || !LieAppelUnity("UnityEngine.PhysicsSceneExtensions::GetPhysicsScene_Internal_Injected", apiMonde.litPhysique)
-            || !LieAppelUnity("UnityEngine.PhysicsScene::IsValid_Internal_Injected", apiMonde.physiqueValide)
-            || !LieAppelUnity("UnityEngine.Physics::Simulate_Internal_Injected", apiMonde.simule)
-            || !LieAppelUnity("UnityEngine.Time::get_frameCount", apiMonde.trame)
-            || !LieAppelUnity("UnityEngine.Time::get_fixedTimeAsDouble", apiMonde.tempsPhysique)
-            || !LieAppelUnity("UnityEngine.Time::get_fixedDeltaTime", apiMonde.pasPhysique)
-            || !LieAppelUnity("UnityEngine.Camera::get_scene_Injected", apiMonde.icallSceneCamera)
-            || !LieAppelUnity("UnityEngine.GameObject::get_sceneCullingMask_Injected", apiMonde.masqueSceneObjet)))) {
+bool OpenSecondaryWorld(int s, void* hostCamera) {
+    if (!IsSecondarySession(s) || !worldApiReady) return false;
+    if (!BindBackgroundRenderApi() || (!worldApi.createScene
+        && (!BindUnityCall("UnityEngine.SceneManagement.SceneManager::CreateScene_Injected", worldApi.createScene)
+            || !BindUnityCall("UnityEngine.PhysicsSceneExtensions::GetPhysicsScene_Internal_Injected", worldApi.getPhysicsScene)
+            || !BindUnityCall("UnityEngine.PhysicsScene::IsValid_Internal_Injected", worldApi.isPhysicsSceneValid)
+            || !BindUnityCall("UnityEngine.Physics::Simulate_Internal_Injected", worldApi.simulatePhysics)
+            || !BindUnityCall("UnityEngine.Time::get_frameCount", worldApi.frameCount)
+            || !BindUnityCall("UnityEngine.Time::get_fixedTimeAsDouble", worldApi.physicsAccumulator)
+            || !BindUnityCall("UnityEngine.Time::get_fixedDeltaTime", worldApi.physicsStep)
+            || !BindUnityCall("UnityEngine.Camera::get_scene_Injected", worldApi.cameraSceneIcall)
+            || !BindUnityCall("UnityEngine.GameObject::get_sceneCullingMask_Injected", worldApi.getObjectSceneMask)))) {
         Log("world=unity_icalls_unavailable");
         return false;
     }
-    InitialiseCurseurUnity();
-    auto& renduA = rendusSessions[0];
-    auto& renduS = rendusSessions[s];
-    auto& m = mondes[s];
-    auto& amorce = amorcages[s];
-    if (!renduA.camera) {
-        renduA.sceneCameraInitiale = apiMonde.sceneCamera(cameraA, nullptr);
-        renduA.scene = SceneDisponible(renduA.sceneCameraInitiale) ? renduA.sceneCameraInitiale : apiMonde.sceneActive(nullptr);
-        if (!SceneDisponible(renduA.scene)) return false;
-        renduA.camera = vueApi.keepWeak(cameraA, false);
-        renduA.masqueCameraInitial = apiMonde.masqueCamera(cameraA, nullptr);
-        renduA.masqueInitialConnu = true;
+    InitializeUnityCursor();
+    auto& rendererA = sessionRenders[0];
+    auto& rendererS = sessionRenders[s];
+    auto& m = worlds[s];
+    auto& bootstrap = bootstraps[s];
+    if (!rendererA.camera) {
+        rendererA.initialCameraScene = worldApi.getCameraScene(hostCamera, nullptr);
+        rendererA.scene = IsSceneAvailable(rendererA.initialCameraScene) ? rendererA.initialCameraScene : worldApi.activeScene(nullptr);
+        if (!IsSceneAvailable(rendererA.scene)) return false;
+        rendererA.camera = viewApi.keepWeak(hostCamera, false);
+        rendererA.initialCameraMask = worldApi.getCameraCullingMask(hostCamera, nullptr);
+        rendererA.initialMaskKnown = true;
     }
-    if (!SceneDisponible(renduA.scene)) return false;
-    wchar_t titre[32]{};
-    const int lenTitre = _snwprintf_s(titre, std::size(titre), _TRUNCATE, L"Carte Dofus %c", static_cast<wchar_t>(LettreSession(s)));
-    if (lenTitre <= 0) return false;
-    const NomSceneUnity nom{titre, static_cast<std::int32_t>(lenTitre)};
-    constexpr int physique2DEt3D = 3; // LocalPhysicsMode.Physics2D | LocalPhysicsMode.Physics3D
-    apiMonde.creeScene(&nom, &physique2DEt3D, &renduS.scene);
-    m.cree = apiMonde.sceneValide(&renduS.scene, nullptr) && renduS.scene != renduA.scene;
-    if (!m.cree) {
+    if (!IsSceneAvailable(rendererA.scene)) return false;
+    wchar_t title[32]{};
+    const int titleLen = _snwprintf_s(title, std::size(title), _TRUNCATE, L"Carte Dofus %c", static_cast<wchar_t>(SessionLetter(s)));
+    if (titleLen <= 0) return false;
+    const UnitySceneName nameStr{title, static_cast<std::int32_t>(titleLen)};
+    constexpr int physics2DAnd3D = 3; // LocalPhysicsMode.Physics2D | LocalPhysicsMode.Physics3D
+    worldApi.createScene(&nameStr, &physics2DAnd3D, &rendererS.scene);
+    m.created = worldApi.isSceneValid(&rendererS.scene, nullptr) && rendererS.scene != rendererA.scene;
+    if (!m.created) {
         Log("world=scene_create_rejected");
         return false;
     }
-    apiMonde.litPhysique(&renduS.scene, &m.physique);
-    const ScenePhysique principal = apiMonde.physiqueParDefaut(nullptr);
-    if (!apiMonde.physiqueValide(&m.physique)
-        || (principal.index == m.physique.index && principal.version == m.physique.version)) {
+    worldApi.getPhysicsScene(&rendererS.scene, &m.physicsScene);
+    const PhysicsScene mainObj = worldApi.defaultPhysicsScene(nullptr);
+    if (!worldApi.isPhysicsSceneValid(&m.physicsScene)
+        || (mainObj.index == m.physicsScene.index && mainObj.version == m.physicsScene.version)) {
         Log("world=physics_not_isolated");
         return false;
     }
-    renduS.camera = vueApi.keepWeak(amorce.cameraB, false);
-    renduS.sceneCameraInitiale = apiMonde.sceneCamera(amorce.cameraB, nullptr);
-    if (!typeRendererPartage) typeRendererPartage = TypeUnity(apiMonde.classeRenderer);
-    if (!listeRacinesScenePartagee) {
-        listeRacinesScenePartagee = GardeListeUnity(apiMonde.classeListeObjets, apiMonde.constructeurListeObjets);
+    rendererS.camera = viewApi.keepWeak(bootstrap.secondaryCamera, false);
+    rendererS.initialCameraScene = worldApi.getCameraScene(bootstrap.secondaryCamera, nullptr);
+    if (!sharedRendererType) sharedRendererType = UnityType(worldApi.rendererClass);
+    if (!sharedSceneRootsList) {
+        sharedSceneRootsList = UnityListGuard(worldApi.objectListClass, worldApi.objectListCtor);
     }
-    if (!layerComponentList && apiMonde.objetsRendusDansListe) {
-        layerComponentList = GardeListeUnity(apiMonde.classeListeComposants, apiMonde.constructeurListeComposants);
+    if (!layerComponentList && worldApi.getRenderersInChildrenList) {
+        layerComponentList = UnityListGuard(worldApi.componentListClass, worldApi.componentListCtor);
         if (layerComponentList) LogVerbose("world=component_list_reused");
     }
-    if (!renduA.camera || !renduS.camera || !typeRendererPartage || !listeRacinesScenePartagee
-        || !MaintientSceneCamera(renduS, amorce.cameraB) || !MaintientSceneCamera(renduA, cameraA)) {
+    if (!rendererA.camera || !rendererS.camera || !sharedRendererType || !sharedSceneRootsList
+        || !MaintainCameraScene(rendererS, bootstrap.secondaryCamera) || !MaintainCameraScene(rendererA, hostCamera)) {
         Log("world=camera_assignment_rejected");
         return false;
     }
-    MaintientMasqueCamera(cameraA, 0);
-    MaintientMasqueCamera(amorce.cameraB, s);
-    if (!IsoleMasqueSceneSecondaire(s, cameraA, amorce.cameraB, renduA.scene, renduS.scene)) {
+    MaintainCameraMask(hostCamera, 0);
+    MaintainCameraMask(bootstrap.secondaryCamera, s);
+    if (!IsolateSecondarySceneMask(s, hostCamera, bootstrap.secondaryCamera, rendererA.scene, rendererS.scene)) {
         Log("world=culling_mask_unavailable");
         return false;
     }
     LogVerbose("world=cameras_bound_to_distinct_scenes");
-    if (!restaureArrierePlanPartage && !apiMonde.arrierePlan()) {
-        restaureArrierePlanPartage = true;
-        apiMonde.setArrierePlan(true);
+    if (!sharedRestoreRunInBackground && !worldApi.background()) {
+        sharedRestoreRunInBackground = true;
+        worldApi.setRunInBackground(true);
     }
-    m.tempsPhysique = apiMonde.tempsPhysique();
+    m.physicsAccumulator = worldApi.physicsAccumulator();
     LogVerbose("world=physics_scene_isolated");
     return true;
 }
 
 
-void LibereFrustumSecondaire(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    for (void** handle : {&fbeSecondaires[s], &frustumSurvoles[s], &frustumPresses[s]}) {
+void ReleaseSecondaryFrustum(int s) {
+    if (!IsSecondarySession(s)) return;
+    for (void** handle : {&secondaryFbeServices[s], &hoveredFrustumElements[s], &pressedFrustumElements[s]}) {
         if (*handle) {
-            vueApi.release(*handle);
+            viewApi.release(*handle);
             *handle = nullptr;
         }
     }
-    frustumBoutonGauchePrecedent[s] = false;
+    prevFrustumLeftButton[s] = false;
 }
 
 
-void FermeMondeSecondaire(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    LibereFrustumSecondaire(s);
-    auto& m = mondes[s];
-    for (void* handle : m.racines) {
+void CloseSecondaryWorld(int s) {
+    if (!IsSecondarySession(s)) return;
+    ReleaseSecondaryFrustum(s);
+    auto& m = worlds[s];
+    for (void* handle : m.rootsList) {
         if (handle) {
-            void* objet = vueApi.target(handle);
-            if (vueApi.isAlive(objet, nullptr)) apiAmorcage.activeObjet(objet, false, nullptr);
-            vueApi.release(handle);
+            void* objPtr = viewApi.target(handle);
+            if (viewApi.isAlive(objPtr, nullptr)) bootstrapApi.setObjectActive(objPtr, false, nullptr);
+            viewApi.release(handle);
         }
     }
-    RelacheCameraScene(rendusSessions[s], s);
-    if (rendusSessions[s].proprietaireCarte) {
-        vueApi.release(rendusSessions[s].proprietaireCarte);
-        rendusSessions[s].proprietaireCarte = nullptr;
+    ReleaseSceneCamera(sessionRenders[s], s);
+    if (sessionRenders[s].mapOwner) {
+        viewApi.release(sessionRenders[s].mapOwner);
+        sessionRenders[s].mapOwner = nullptr;
     }
-    if (snapshotTuGlobales[s]) {
-        vueApi.release(snapshotTuGlobales[s]);
-        snapshotTuGlobales[s] = nullptr;
+    if (tuGlobalsSnapshot[s]) {
+        viewApi.release(tuGlobalsSnapshot[s]);
+        tuGlobalsSnapshot[s] = nullptr;
     }
-    drapeauRefractionTu[s] = 0;
-    RelacheServiceAudioSession(s);
-    if (m.cree && SceneDisponible(rendusSessions[s].scene)) {
-        apiMonde.dechargeScene(rendusSessions[s].scene, 0, nullptr);
+    tuRefractionFlag[s] = 0;
+    ReleaseSessionAudioService(s);
+    if (m.created && IsSceneAvailable(sessionRenders[s].scene)) {
+        worldApi.unloadScene(sessionRenders[s].scene, 0, nullptr);
     }
     m = {};
-    rendusSessions[s] = {};
+    sessionRenders[s] = {};
     ClearLayerComponents();
-    ClearLayerList(listeRacinesScenePartagee, apiMonde.clearRootList);
+    ClearLayerList(sharedSceneRootsList, worldApi.clearRootList);
 
-    if (!MondeSecondaireActif()) {
-        LibereCachesAssetsDifferes(true);
-        if (snapshotTuGlobales[0]) {
-            vueApi.release(snapshotTuGlobales[0]);
-            snapshotTuGlobales[0] = nullptr;
+    if (!IsSecondaryWorldActive()) {
+        ReleaseDeferredAssetCaches(true);
+        if (tuGlobalsSnapshot[0]) {
+            viewApi.release(tuGlobalsSnapshot[0]);
+            tuGlobalsSnapshot[0] = nullptr;
         }
-        drapeauRefractionTu[0] = 0;
-        LibereEtatCarteStatique();
-        RelacheCameraScene(rendusSessions[0], 0);
-        if (rendusSessions[0].proprietaireCarte) {
-            vueApi.release(rendusSessions[0].proprietaireCarte);
-            rendusSessions[0].proprietaireCarte = nullptr;
+        tuRefractionFlag[0] = 0;
+        ReleaseStaticMapState();
+        ReleaseSceneCamera(sessionRenders[0], 0);
+        if (sessionRenders[0].mapOwner) {
+            viewApi.release(sessionRenders[0].mapOwner);
+            sessionRenders[0].mapOwner = nullptr;
         }
-        for (void** handle : {&listeRacinesScenePartagee, &layerComponentList}) {
+        for (void** handle : {&sharedSceneRootsList, &layerComponentList}) {
             if (*handle) {
-                vueApi.release(*handle);
+                viewApi.release(*handle);
                 *handle = nullptr;
             }
         }
-        if (restaureArrierePlanPartage) {
-            apiMonde.setArrierePlan(false);
-            restaureArrierePlanPartage = false;
+        if (sharedRestoreRunInBackground) {
+            worldApi.setRunInBackground(false);
+            sharedRestoreRunInBackground = false;
         }
-        rendusSessions[0] = {};
-        masqueCullingSceneA = 0;
+        sessionRenders[0] = {};
+        hostSceneCullingMask = 0;
     } else {
-        PurgeAssetsApresFermetureSession();
+        PurgeAssetsAfterSessionClose();
     }
 }
 
 
-static void** LitElementsListeUnity(void* liste, void* champItems, void* champTaille, std::uint32_t& nombre) {
-    int taille = 0;
-    void* tableau = nullptr;
-    api.fieldGetValue(liste, champTaille, &taille);
-    api.fieldGetValue(liste, champItems, &tableau);
-    nombre = 0;
-    if (taille <= 0 || !tableau) return nullptr;
-    nombre = (std::min)(static_cast<std::uint32_t>(taille), apiMonde.tailleTableau(tableau));
-    return reinterpret_cast<void**>(static_cast<char*>(tableau) + apiMonde.enteteTableau());
+static void** ReadUnityListItems(void* listPtr, void* itemsFieldPtr, void* sizeFieldPtr, std::uint32_t& itemCount) {
+    int byteSize = 0;
+    void* arrObj = nullptr;
+    api.fieldGetValue(listPtr, sizeFieldPtr, &byteSize);
+    api.fieldGetValue(listPtr, itemsFieldPtr, &arrObj);
+    itemCount = 0;
+    if (byteSize <= 0 || !arrObj) return nullptr;
+    itemCount = (std::min)(static_cast<std::uint32_t>(byteSize), worldApi.arrayLength(arrObj));
+    return reinterpret_cast<void**>(static_cast<char*>(arrObj) + worldApi.arrayHeaderBytes());
 }
 
 
 // The standalone player culls renderers by camera.cullingMask. Isolate renderers
 // and canvases on unused layers while preserving cell collider layers. Reapply
 // the mask before each RenderCameraStack.
-static void AppliqueCoucheComposants(void* racine, void* typeComposant, int couche,
-                                     unsigned* compteur, unsigned* compteurCorriges, bool inclutInactifs,
+static void ApplyComponentsLayer(void* rootNode, void* compType, int layer,
+                                     unsigned* counterVal, unsigned* fixedCount, bool includeInactive,
                                      bool repairPrimary = false) {
-    if (!typeComposant) return;
+    if (!compType) return;
     // The full scene passes also include inactive renderers. Reuse the list to avoid
     // allocating two managed arrays per root during map changes and periodic repairs.
-    void* liste = GetCurrentThreadId() == mainThread && !layerComponentListInUse && layerComponentList
-        ? vueApi.target(layerComponentList) : nullptr;
-    if (liste) layerComponentListInUse = true;
+    void* listPtr = GetCurrentThreadId() == mainThread && !layerComponentListInUse && layerComponentList
+        ? viewApi.target(layerComponentList) : nullptr;
+    if (listPtr) layerComponentListInUse = true;
     __try {
-        std::uint32_t nombre = 0;
-        void** composants = nullptr;
-        if (liste) {
-            apiMonde.objetsRendusDansListe(racine, typeComposant, false, true, inclutInactifs, false, liste, nullptr);
-            composants = LitElementsListeUnity(liste, apiMonde.champItemsListeComposants,
-                                              apiMonde.champTailleListeComposants, nombre);
-        } else if (void* tableau = apiMonde.objetsRendus(racine, typeComposant, inclutInactifs, nullptr)) {
-            nombre = apiMonde.tailleTableau(tableau);
-            composants = reinterpret_cast<void**>(static_cast<char*>(tableau) + apiMonde.enteteTableau());
+        std::uint32_t itemCount = 0;
+        void** compArray = nullptr;
+        if (listPtr) {
+            worldApi.getRenderersInChildrenList(rootNode, compType, false, true, includeInactive, false, listPtr, nullptr);
+            compArray = ReadUnityListItems(listPtr, worldApi.componentListItemsField,
+                                              worldApi.componentListSizeField, itemCount);
+        } else if (void* arrObj = worldApi.getRenderersInChildren(rootNode, compType, includeInactive, nullptr)) {
+            itemCount = worldApi.arrayLength(arrObj);
+            compArray = reinterpret_cast<void**>(static_cast<char*>(arrObj) + worldApi.arrayHeaderBytes());
         }
-        for (std::uint32_t i = 0; i < nombre; ++i) {
-            void* composant = composants[i];
-            if (!vueApi.isAlive(composant, nullptr)) continue;
-            void* objet = apiMonde.objetComposant(composant, nullptr);
-            if (!vueApi.isAlive(objet, nullptr)) continue;
-            if (compteur) ++(*compteur);
-            const int currentLayer = apiMonde.coucheObjet(objet, nullptr);
-            if (repairPrimary ? EstCoucheSecondaire(currentLayer) : currentLayer != couche) {
-                apiMonde.affecteCoucheObjet(objet, couche, nullptr);
-                if (compteurCorriges) ++(*compteurCorriges);
+        for (std::uint32_t i = 0; i < itemCount; ++i) {
+            void* compPtr = compArray[i];
+            if (!viewApi.isAlive(compPtr, nullptr)) continue;
+            void* objPtr = worldApi.componentGameObject(compPtr, nullptr);
+            if (!viewApi.isAlive(objPtr, nullptr)) continue;
+            if (counterVal) ++(*counterVal);
+            const int currentLayer = worldApi.getObjectLayer(objPtr, nullptr);
+            if (repairPrimary ? IsSecondaryLayer(currentLayer) : currentLayer != layer) {
+                worldApi.setObjectLayer(objPtr, layer, nullptr);
+                if (fixedCount) ++(*fixedCount);
             }
         }
     } __finally {
-        if (liste) layerComponentListInUse = false;
+        if (listPtr) layerComponentListInUse = false;
     }
 }
 
 
-void AppliqueCoucheArbre(void* racine, int couche,
-                         unsigned* compteurRenderers, unsigned* compteurCorriges, bool inclutInactifs) {
-    if (!vueApi.isAlive(racine, nullptr)) return;
-    if (!inclutInactifs && apiCarte.objetActifHierarchie && !apiCarte.objetActifHierarchie(racine, nullptr)) return;
-    if (apiMonde.coucheObjet(racine, nullptr) != couche) {
-        apiMonde.affecteCoucheObjet(racine, couche, nullptr);
-        if (compteurCorriges) ++(*compteurCorriges);
+void ApplyLayerToHierarchy(void* rootNode, int layer,
+                         unsigned* rendererCount, unsigned* fixedCount, bool includeInactive) {
+    if (!viewApi.isAlive(rootNode, nullptr)) return;
+    if (!includeInactive && mapApi.isObjectActiveInHierarchy && !mapApi.isObjectActiveInHierarchy(rootNode, nullptr)) return;
+    if (worldApi.getObjectLayer(rootNode, nullptr) != layer) {
+        worldApi.setObjectLayer(rootNode, layer, nullptr);
+        if (fixedCount) ++(*fixedCount);
     }
-    AppliqueCoucheComposants(racine, typeRendererPartage, couche, compteurRenderers, compteurCorriges, inclutInactifs);
-    AppliqueCoucheComposants(racine, typeCanvasPartage, couche, nullptr, compteurCorriges, inclutInactifs);
+    ApplyComponentsLayer(rootNode, sharedRendererType, layer, rendererCount, fixedCount, includeInactive);
+    ApplyComponentsLayer(rootNode, sharedCanvasType, layer, nullptr, fixedCount, includeInactive);
 }
 
 
-bool LitRacinesScene(SceneUnity scene, void**& objets, std::uint32_t& nombre) {
-    objets = nullptr;
-    nombre = 0;
-    if (!listeRacinesScenePartagee || !SceneDisponible(scene)) return false;
-    void* liste = vueApi.target(listeRacinesScenePartagee);
-    if (!liste) return false;
-    apiMonde.racinesScene(&scene, liste, nullptr);
-    objets = LitElementsListeUnity(liste, apiMonde.champItemsListe, apiMonde.champTailleListe, nombre);
+bool ReadSceneRoots(UnityScene scene, void**& objList, std::uint32_t& itemCount) {
+    objList = nullptr;
+    itemCount = 0;
+    if (!sharedSceneRootsList || !IsSceneAvailable(scene)) return false;
+    void* listPtr = viewApi.target(sharedSceneRootsList);
+    if (!listPtr) return false;
+    worldApi.getSceneRoots(&scene, listPtr, nullptr);
+    objList = ReadUnityListItems(listPtr, worldApi.listItemsField, worldApi.listSizeField, itemCount);
     return true;
 }
 
 
-unsigned RepareCouchesArbreSessionA(void* racine) {
-    if (!vueApi.isAlive(racine, nullptr)) return 0;
-    unsigned corriges = 0;
-    if (EstCoucheSecondaire(apiMonde.coucheObjet(racine, nullptr))) {
-        apiMonde.affecteCoucheObjet(racine, 0, nullptr);
-        ++corriges;
+unsigned RepairHostHierarchyLayers(void* rootNode) {
+    if (!viewApi.isAlive(rootNode, nullptr)) return 0;
+    unsigned repairedCount = 0;
+    if (IsSecondaryLayer(worldApi.getObjectLayer(rootNode, nullptr))) {
+        worldApi.setObjectLayer(rootNode, 0, nullptr);
+        ++repairedCount;
     }
-    AppliqueCoucheComposants(racine, typeRendererPartage, 0, nullptr, &corriges, true, true);
-    AppliqueCoucheComposants(racine, typeCanvasPartage, 0, nullptr, &corriges, true, true);
-    return corriges;
+    ApplyComponentsLayer(rootNode, sharedRendererType, 0, nullptr, &repairedCount, true, true);
+    ApplyComponentsLayer(rootNode, sharedCanvasType, 0, nullptr, &repairedCount, true, true);
+    return repairedCount;
 }
 
 
-static void RepareCouchesParentTuilesA() {
+static void RepairHostTileParentLayers() {
     // The host tile parent can live in DontDestroyOnLoad. Recycled tiles outside the
     // host scene must also shed their secondary layer to stay visible.
-    void* parentTuilesA = nullptr;
-    if (parentsTuilesSessions && etatCarteStatiqueActif != 0) {
-        if (void* tableau = vueApi.target(parentsTuilesSessions)) {
-            parentTuilesA = DonneesReferencesFabrique(tableau)[0];
+    void* hostTilesParent = nullptr;
+    if (sessionTileParents && activeStaticMapSession != 0) {
+        if (void* arrObj = viewApi.target(sessionTileParents)) {
+            hostTilesParent = FactoryReferenceSlots(arrObj)[0];
         }
-    } else if (apiCartePrete && apiCarte.champParentTuilesStatique) {
-        pointeurApi.litStatique(apiCarte.champParentTuilesStatique, &parentTuilesA);
+    } else if (mapApiReady && mapApi.staticTilesParentField) {
+        pointerApi.readStatic(mapApi.staticTilesParentField, &hostTilesParent);
     }
-    if (vueApi.isAlive(parentTuilesA, nullptr)
-        && !EstSessionSecondaire(SessionDeScene(apiMonde.sceneObjet(parentTuilesA, nullptr)))) {
-        const unsigned corriges = RepareCouchesArbreSessionA(parentTuilesA);
-        static bool selectionACorrigee = false;
-        if (tuilesCombatAASynchroniser && corriges > 0 && !selectionACorrigee) {
-            selectionACorrigee = true;
+    if (viewApi.isAlive(hostTilesParent, nullptr)
+        && !IsSecondarySession(SessionFromScene(worldApi.objectScene(hostTilesParent, nullptr)))) {
+        const unsigned repairedCount = RepairHostHierarchyLayers(hostTilesParent);
+        static bool primarySelectionFixed = false;
+        if (hostCombatTilesToSync && repairedCount > 0 && !primarySelectionFixed) {
+            primarySelectionFixed = true;
             LogVerbose("combat=primary_cell_selection_layer_repaired");
         }
-        tuilesCombatAASynchroniser = false;
+        hostCombatTilesToSync = false;
     }
 }
 
@@ -446,46 +446,46 @@ static void RepareCouchesParentTuilesA() {
 // can appear on layer 0 between full sweeps. Static tiles need no per-frame scan.
 // Secondary cameras cull strictly to their own layer, so only the rendering session
 // needs a pre-render repair; the primary camera sees layer 0 and syncs all sessions.
-void SynchroniseCouchesEntitesSecondaires(int sessionCible) {
-    if (!MondeSecondaireActif() || !apiMondePrete || !apiFabriqueEntitesPrete) return;
-    static std::array<int, MAX_SESSIONS> trameDerniereSynchro = [] {
+void SyncSecondaryEntityLayers(int targetSession) {
+    if (!IsSecondaryWorldActive() || !worldApiReady || !entityFactoryApiReady) return;
+    static std::array<int, MAX_SESSIONS> lastSyncFrame = [] {
         std::array<int, MAX_SESSIONS> init;
         init.fill(-1);
         return init;
     }();
-    const int trame = apiMonde.trame();
-    const int debut = EstSessionSecondaire(sessionCible) ? sessionCible : PREMIERE_SESSION_SECONDAIRE;
-    const int fin = EstSessionSecondaire(sessionCible) ? (sessionCible + 1) : MAX_SESSIONS;
+    const int frameCount = worldApi.frameCount();
+    const int start = IsSecondarySession(targetSession) ? targetSession : FIRST_SECONDARY_SESSION;
+    const int endPos = IsSecondarySession(targetSession) ? (targetSession + 1) : MAX_SESSIONS;
 
-    bool aTraiter = false;
-    for (int s = debut; s < fin; ++s) {
-        if (trameDerniereSynchro[s] != trame && mondes[s].cree && fabriquesEntites[s].references) {
-            aTraiter = true;
+    bool toProcess = false;
+    for (int s = start; s < endPos; ++s) {
+        if (lastSyncFrame[s] != frameCount && worlds[s].created && entityFactories[s].references) {
+            toProcess = true;
             break;
         }
     }
-    if (!aTraiter) return;
-    GardeSectionPerf mesure(SectionPerf::SynchroEntitesActives);
+    if (!toProcess) return;
+    PerfSectionGuard elapsed(PerfSection::ActiveEntitiesSync);
 
-    static std::array<bool, MAX_SESSIONS> correctionJournalisee{};
-    for (int s = debut; s < fin; ++s) {
-        if (trameDerniereSynchro[s] == trame) continue;
-        trameDerniereSynchro[s] = trame;
-        if (!mondes[s].cree || !fabriquesEntites[s].references) continue;
-        void* tableau = vueApi.target(fabriquesEntites[s].references);
-        if (!tableau) continue;
-        void** racines = DonneesReferencesFabrique(tableau);
-        const int couche = CoucheSession(s);
-        unsigned corriges = 0;
-        for (void* objet : {racines[3], racines[4]}) {
-            AppliqueCoucheArbre(objet, couche, nullptr, &corriges, false);
+    static std::array<bool, MAX_SESSIONS> loggedFix{};
+    for (int s = start; s < endPos; ++s) {
+        if (lastSyncFrame[s] == frameCount) continue;
+        lastSyncFrame[s] = frameCount;
+        if (!worlds[s].created || !entityFactories[s].references) continue;
+        void* arrObj = viewApi.target(entityFactories[s].references);
+        if (!arrObj) continue;
+        void** rootsList = FactoryReferenceSlots(arrObj);
+        const int layer = SessionLayer(s);
+        unsigned repairedCount = 0;
+        for (void* objPtr : {rootsList[3], rootsList[4]}) {
+            ApplyLayerToHierarchy(objPtr, layer, nullptr, &repairedCount, false);
         }
-        if (corriges > 0 && !correctionJournalisee[s]) {
-            correctionJournalisee[s] = true;
+        if (repairedCount > 0 && !loggedFix[s]) {
+            loggedFix[s] = true;
             char msg[128]{};
             _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                          "world=entity_layer_repaired_before_render session=%c repaired=%u",
-                         LettreSession(s), corriges);
+                         SessionLetter(s), repairedCount);
             LogVerbose(msg);
         }
     }
@@ -495,13 +495,13 @@ void SynchroniseCouchesEntitesSecondaires(int sessionCible) {
 
 static void ScanSceneLayers(int s, bool fullScan, ULONGLONG now) {
     const bool primary = s == 0;
-    auto& scene = rendusSessions[s];
+    auto& scene = sessionRenders[s];
     if (fullScan || scene.layerSweepScene != scene.scene) {
         scene.layerSweepScene = scene.scene;
         scene.nextLayerRoot = 0;
     }
 
-    const auto scanStart = PerfHorloge();
+    const auto scanStart = PerfClock();
     using Clock = std::chrono::steady_clock;
     const auto deadline = fullScan ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(1);
     unsigned roots = 0;
@@ -509,16 +509,16 @@ static void ScanSceneLayers(int s, bool fullScan, ULONGLONG now) {
     void** objects = nullptr;
     std::uint32_t count = 0;
     __try {
-        if (LitRacinesScene(scene.scene, objects, count)) {
+        if (ReadSceneRoots(scene.scene, objects, count)) {
             // Read a fresh root list for every slice. Unity objects can move or be destroyed
             // between frames, and a background sweep must not retain those objects.
             while (scene.nextLayerRoot < count) {
                 void* root = objects[scene.nextLayerRoot++];
                 if (primary) {
-                    RepareCouchesArbreSessionA(root);
-                } else if (vueApi.isAlive(root, nullptr)) {
+                    RepairHostHierarchyLayers(root);
+                } else if (viewApi.isAlive(root, nullptr)) {
                     ++roots;
-                    AppliqueCoucheArbre(root, CoucheSession(s), fullScan ? &renderers : nullptr);
+                    ApplyLayerToHierarchy(root, SessionLayer(s), fullScan ? &renderers : nullptr);
                 }
                 if (!fullScan && Clock::now() >= deadline) break;
             }
@@ -526,76 +526,76 @@ static void ScanSceneLayers(int s, bool fullScan, ULONGLONG now) {
         if (scene.nextLayerRoot >= count) {
             scene.nextLayerRoot = 0;
             scene.nextLayerSweep = now + (primary ? 2000 : 500);
-            if (primary) RepareCouchesParentTuilesA();
+            if (primary) RepairHostTileParentLayers();
         }
         if (fullScan && !primary) {
-            mondes[s].dernieresRacinesB = roots;
-            mondes[s].derniersRenderersB = renderers;
+            worlds[s].lastSecondaryRoots = roots;
+            worlds[s].lastSecondaryRenderers = renderers;
         }
     } __finally {
         ClearLayerComponents();
-        ClearLayerList(listeRacinesScenePartagee, apiMonde.clearRootList);
-        PerfAjouteSection(primary ? SectionPerf::SynchroPoolA : SectionPerf::SynchroCouchesB, scanStart);
+        ClearLayerList(sharedSceneRootsList, worldApi.clearRootList);
+        AddPerfSection(primary ? PerfSection::HostPoolSync : PerfSection::SecondaryLayerSync, scanStart);
     }
 }
 
 
-void SynchroniseCouchesScenes(int firstReadyScene) {
-    if (!MondeSecondaireActif()) return;
-    const ULONGLONG maintenant = GetTickCount64();
-    const bool firstReadyPass = EstSessionSecondaire(firstReadyScene);
+void SyncSceneLayers(int firstReadyScene) {
+    if (!IsSecondaryWorldActive()) return;
+    const ULONGLONG nowTick = GetTickCount64();
+    const bool firstReadyPass = IsSecondarySession(firstReadyScene);
     bool fullScanRan = false;
-    int nbCamerasConnues = 1;
+    int knownCameraCount = 1;
     std::array<bool, MAX_SESSIONS> due{};
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        auto& m = mondes[s];
-        const auto& scene = rendusSessions[s];
-        if (!m.cree || !SceneDisponible(scene.scene)) continue;
-        ++nbCamerasConnues;
-        if (firstReadyPass ? s == firstReadyScene : (m.couchesASynchroniser && !fullScanRan)) {
-            m.couchesASynchroniser = false;
-            ScanSceneLayers(s, true, maintenant);
+        auto& m = worlds[s];
+        const auto& scene = sessionRenders[s];
+        if (!m.created || !IsSceneAvailable(scene.scene)) continue;
+        ++knownCameraCount;
+        if (firstReadyPass ? s == firstReadyScene : (m.layersToSync && !fullScanRan)) {
+            m.layersToSync = false;
+            ScanSceneLayers(s, true, nowTick);
             fullScanRan = true;
         } else if (!firstReadyPass) {
-            due[s] = scene.layerSweepScene != scene.scene || maintenant >= scene.nextLayerSweep;
+            due[s] = scene.layerSweepScene != scene.scene || nowTick >= scene.nextLayerSweep;
         }
     }
 
     if (fullScanRan) {
         due.fill(false);
     } else if (!firstReadyPass) {
-        const auto& primary = rendusSessions[0];
-        due[0] = (primary.layerSweepScene != primary.scene || maintenant >= primary.nextLayerSweep)
-            && SceneDisponible(primary.scene);
+        const auto& primary = sessionRenders[0];
+        due[0] = (primary.layerSweepScene != primary.scene || nowTick >= primary.nextLayerSweep)
+            && IsSceneAvailable(primary.scene);
     }
     static SceneSweepSchedule<MAX_SESSIONS> schedule;
-    const int periodicScene = schedule.Select(apiMonde.trame(), due);
-    if (EstSessionValide(periodicScene)) {
-        if (periodicScene > 0 && rendusSessions[periodicScene].nextLayerRoot == 0) {
-            PerfCompteSynchroCouches(OrigineSynchroCouches::Timer500ms);
+    const int periodicScene = schedule.Select(worldApi.frameCount(), due);
+    if (IsValidSession(periodicScene)) {
+        if (periodicScene > 0 && sessionRenders[periodicScene].nextLayerRoot == 0) {
+            CountPerfLayerSync(LayerSyncOrigin::Timer500ms);
         }
-        ScanSceneLayers(periodicScene, false, maintenant);
+        ScanSceneLayers(periodicScene, false, nowTick);
     }
-    if (!fullScanRan && (!EstSessionValide(periodicScene) || rendusSessions[periodicScene].nextLayerRoot != 0)) return;
+    if (!fullScanRan && (!IsValidSession(periodicScene) || sessionRenders[periodicScene].nextLayerRoot != 0)) return;
 
-    if (apiMonde.nombreCameras(nullptr) > nbCamerasConnues) {
-        if (void* cameras = apiMonde.toutesCameras(nullptr)) {
-            const auto nbCameras = apiMonde.tailleTableau(cameras);
-            auto* tableau = reinterpret_cast<void**>(static_cast<char*>(cameras) + apiMonde.enteteTableau());
-            for (std::uint32_t i = 0; i < nbCameras; ++i) {
-                void* cam = tableau[i];
-                if (!InstanceVivante(cam, vueApi.cameraClass)) continue;
-                bool estCamSecondaire = false;
+    if (worldApi.cameraCount(nullptr) > knownCameraCount) {
+        if (void* cameras = worldApi.getAllCameras(nullptr)) {
+            const auto camCount = worldApi.arrayLength(cameras);
+            auto* arrObj = reinterpret_cast<void**>(static_cast<char*>(cameras) + worldApi.arrayHeaderBytes());
+            for (std::uint32_t i = 0; i < camCount; ++i) {
+                void* cam = arrObj[i];
+                if (!IsInstanceAlive(cam, viewApi.cameraClass)) continue;
+                bool isSecondaryCam = false;
                 for (int s = 1; s < MAX_SESSIONS; ++s) {
-                    if (cam == amorcages[s].cameraB) {
-                        estCamSecondaire = true;
+                    if (cam == bootstraps[s].secondaryCamera) {
+                        isSecondaryCam = true;
                         break;
                     }
                 }
-                if (estCamSecondaire) continue;
-                const int masque = apiMonde.masqueCamera(cam, nullptr);
-                if ((masque & MASQUE_TOUTES_SECONDAIRES) != 0) {
-                    apiMonde.affecteMasqueCamera(cam, masque & ~MASQUE_TOUTES_SECONDAIRES, nullptr);
+                if (isSecondaryCam) continue;
+                const int maskVal = worldApi.getCameraCullingMask(cam, nullptr);
+                if ((maskVal & ALL_SECONDARY_LAYERS_MASK) != 0) {
+                    worldApi.setCameraCullingMask(cam, maskVal & ~ALL_SECONDARY_LAYERS_MASK, nullptr);
                 }
             }
         }
@@ -603,49 +603,49 @@ void SynchroniseCouchesScenes(int firstReadyScene) {
 }
 
 
-void MaintientMasqueCamera(void* camera, int s) {
-    const int masque = apiMonde.masqueCamera(camera, nullptr);
-    if (EstSessionSecondaire(s)) {
-        const int cible = MasqueCoucheSession(s);
-        if (masque != 0 && masque != cible) {
-            apiMonde.affecteMasqueCamera(camera, cible, nullptr);
+void MaintainCameraMask(void* camera, int s) {
+    const int maskVal = worldApi.getCameraCullingMask(camera, nullptr);
+    if (IsSecondarySession(s)) {
+        const int destTarget = SessionLayerMask(s);
+        if (maskVal != 0 && maskVal != destTarget) {
+            worldApi.setCameraCullingMask(camera, destTarget, nullptr);
         }
         return;
     }
-    if ((masque & MASQUE_TOUTES_SECONDAIRES) != 0) {
-        apiMonde.affecteMasqueCamera(camera, masque & ~MASQUE_TOUTES_SECONDAIRES, nullptr);
+    if ((maskVal & ALL_SECONDARY_LAYERS_MASK) != 0) {
+        worldApi.setCameraCullingMask(camera, maskVal & ~ALL_SECONDARY_LAYERS_MASK, nullptr);
     }
 }
 
 
-void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* original, const void* methode) {
+void HandleCameraRender(void* context, void* camera, bool last, const void* original, const void* methodInfo) {
     const auto rend = reinterpret_cast<void (*)(void*, void*, bool, const void*)>(original);
-    const bool threadRendu = GetCurrentThreadId() == mainThread;
-    if (!MondeSecondaireActif() || !threadRendu || !camera) {
-        rend(contexte, camera, derniere, methode);
-        if (threadRendu && camera && ValidationMoteurNeutre()) {
+    const bool renderThread = GetCurrentThreadId() == mainThread;
+    if (!IsSecondaryWorldActive() || !renderThread || !camera) {
+        rend(context, camera, last, methodInfo);
+        if (renderThread && camera && IsNeutralEngineValidation()) {
             static bool observe = false;
-            static unsigned trames = 0;
-            static ULONGLONG prochainReleve = GetTickCount64() + 5000;
+            static unsigned frameTotal = 0;
+            static ULONGLONG nextSampleMs = GetTickCount64() + 5000;
             if (!observe) {
                 observe = true;
                 LogVerbose("neutral_host=camera_render_observed");
             }
-            ++trames;
-            const ULONGLONG maintenant = GetTickCount64();
-            if (maintenant >= prochainReleve) {
+            ++frameTotal;
+            const ULONGLONG nowTick = GetTickCount64();
+            if (nowTick >= nextSampleMs) {
                 char message[80]{};
-                _snprintf_s(message, sizeof(message), _TRUNCATE, "neutral_host=camera_frames count=%u", trames);
+                _snprintf_s(message, sizeof(message), _TRUNCATE, "neutral_host=camera_frames count=%u", frameTotal);
                 LogVerbose(message);
-                prochainReleve = maintenant + 5000;
-                trames = 0;
+                nextSampleMs = nowTick + 5000;
+                frameTotal = 0;
             }
         }
         return;
     }
     int s = 0;
     for (int k = 1; k < MAX_SESSIONS; ++k) {
-        if (mondes[k].cree && camera == amorcages[k].cameraB) {
+        if (worlds[k].created && camera == bootstraps[k].secondaryCamera) {
             s = k;
             break;
         }
@@ -653,322 +653,322 @@ void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* o
     // Throttle the hidden host separately from covered account windows, which still
     // need live taskbar and Alt-Tab previews. Check before per-frame layer repairs
     // so skipped host frames do not walk secondary entity trees.
-    static std::uint64_t dernierRenduHoteNeutreMs = 0;
-    if (s == 0 && HoteUnityNeutre() && !ValidationMoteurNeutre()) {
-        if ((compteurTramesRendu % 60ULL) != 0ULL
-            || !AllowThrottledRender(GetTickCount64(), dernierRenduHoteNeutreMs, NeutralHostMinIntervalMs)) {
+    static std::uint64_t lastNeutralHostRenderMs = 0;
+    if (s == 0 && IsNeutralUnityHost() && !IsNeutralEngineValidation()) {
+        if ((renderedFrameCount % 60ULL) != 0ULL
+            || !AllowThrottledRender(GetTickCount64(), lastNeutralHostRenderMs, NeutralHostMinIntervalMs)) {
             return;
         }
     }
-    static std::uint64_t dernierRenduPrimaireCouvertMs = 0;
-    if (s == 0 && IsViewCovered(0) && FenetreSecondaireAuPremierPlan()) {
-        if ((compteurTramesRendu % CoveredPreviewFrameInterval) != 0ULL
-            || !AllowThrottledRender(GetTickCount64(), dernierRenduPrimaireCouvertMs, CoveredPreviewMinIntervalMs)) {
+    static std::uint64_t lastCoveredPrimaryRenderMs = 0;
+    if (s == 0 && IsViewCovered(0) && BringSecondaryWindowToFront()) {
+        if ((renderedFrameCount % CoveredPreviewFrameInterval) != 0ULL
+            || !AllowThrottledRender(GetTickCount64(), lastCoveredPrimaryRenderMs, CoveredPreviewMinIntervalMs)) {
             return;
         }
     }
     static int lastLayerCheck = -1;
-    const int frame = apiMonde.trame();
+    const int frame = worldApi.frameCount();
     if (lastLayerCheck != frame) {
         lastLayerCheck = frame;
-        SynchroniseCouchesScenes();
-    } else if (EstSessionSecondaire(s) && mondes[s].couchesASynchroniser) {
+        SyncSceneLayers();
+    } else if (IsSecondarySession(s) && worlds[s].layersToSync) {
         // Limit mid-frame repairs to the rendering camera's scene during concurrent logins.
-        SynchroniseCouchesScenes(s);
+        SyncSceneLayers(s);
     }
-    SynchroniseCouchesEntitesSecondaires(s);
-    MaintientMasqueCamera(camera, s);
-    auto& rendu = rendusSessions[s];
-    if (s == 0 && (!rendu.camera || camera != vueApi.target(rendu.camera))) {
-        if (camera != apiAmorcage.cameraPrincipale(nullptr)) {
-            rend(contexte, camera, derniere, methode);
+    SyncSecondaryEntityLayers(s);
+    MaintainCameraMask(camera, s);
+    auto& render = sessionRenders[s];
+    if (s == 0 && (!render.camera || camera != viewApi.target(render.camera))) {
+        if (camera != bootstrapApi.mainCamera(nullptr)) {
+            rend(context, camera, last, methodInfo);
             return;
         }
-        RelacheCameraScene(rendu, 0);
-        rendu.camera = vueApi.keepWeak(camera, false);
-        rendu.sceneCameraInitiale = apiMonde.sceneCamera(camera, nullptr);
-        rendu.masqueCameraInitial = apiMonde.masqueCamera(camera, nullptr);
-        rendu.masqueInitialConnu = true;
-        MaintientMasqueCamera(camera, 0);
-        IsoleVolumeCameraPrincipale(camera);
-        if (SceneDisponible(rendu.sceneCameraInitiale) && SessionDeScene(rendu.sceneCameraInitiale) == 0) {
-            rendu.scene = rendu.sceneCameraInitiale;
+        ReleaseSceneCamera(render, 0);
+        render.camera = viewApi.keepWeak(camera, false);
+        render.initialCameraScene = worldApi.getCameraScene(camera, nullptr);
+        render.initialCameraMask = worldApi.getCameraCullingMask(camera, nullptr);
+        render.initialMaskKnown = true;
+        MaintainCameraMask(camera, 0);
+        IsolateHostCameraVolume(camera);
+        if (IsSceneAvailable(render.initialCameraScene) && SessionFromScene(render.initialCameraScene) == 0) {
+            render.scene = render.initialCameraScene;
         }
     }
-    if (s == 0 && !SceneDisponible(rendu.scene)) rendu.scene = apiMonde.sceneActive(nullptr);
-    const bool sceneInvalide = !rendu.camera || (s == 0 && SessionDeScene(rendu.scene) != 0) || !MaintientSceneCamera(rendu, camera);
-    if (sceneInvalide) {
-        if (EstSessionSecondaire(s)) {
-            if (amorcages[s].etat != EtatAmorcage::AArreter) Log("world=camera_scene_lost");
-            amorcages[s].etat = EtatAmorcage::AArreter;
+    if (s == 0 && !IsSceneAvailable(render.scene)) render.scene = worldApi.activeScene(nullptr);
+    const bool invalidScene = !render.camera || (s == 0 && SessionFromScene(render.scene) != 0) || !MaintainCameraScene(render, camera);
+    if (invalidScene) {
+        if (IsSecondarySession(s)) {
+            if (bootstraps[s].stateObj != BootstrapState::Stopping) Log("world=camera_scene_lost");
+            bootstraps[s].stateObj = BootstrapState::Stopping;
             return;
         }
     }
-    if (EstSessionSecondaire(s) && amorcages[s].etat == EtatAmorcage::AArreter) return;
+    if (IsSecondarySession(s) && bootstraps[s].stateObj == BootstrapState::Stopping) return;
 
-    const auto avant = EntreContexteVisuel(s, OrigineBascule::RenduCamera);
-    const std::uint64_t tCam = PerfHorloge();
+    const auto prevVal = EnterVisualContext(s, SwitchOrigin::CameraRender);
+    const std::uint64_t tCam = PerfClock();
     __try {
-        if (s == 0 && tuilesCombatAASynchroniser) RepareCouchesParentTuilesA();
-        RejoueGlobalesShaderSession(camera, s);
-        rend(contexte, camera, derniere, methode);
-        PerfAjouteSection(EstSessionSecondaire(s) ? SectionPerf::RenduCameraB : SectionPerf::RenduCameraA, tCam);
-        if (EstSessionSecondaire(s)) TermineRenduVue(s);
+        if (s == 0 && hostCombatTilesToSync) RepairHostTileParentLayers();
+        ReplaySessionShaderGlobals(camera, s);
+        rend(context, camera, last, methodInfo);
+        AddPerfSection(IsSecondarySession(s) ? PerfSection::SecondaryCameraRender : PerfSection::HostCameraRender, tCam);
+        if (IsSecondarySession(s)) FinishViewRender(s);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void SuitRenduDeCarte(void* chargeur, int s) {
-    if (!EstSessionValide(s)) return;
-    auto& courant = rendusSessions[s];
-    void* rendu = nullptr;
-    api.fieldGetValue(chargeur, apiMonde.champRendu, &rendu);
-    if (rendu) {
+void TrackMapRender(void* loaderObj, int s) {
+    if (!IsValidSession(s)) return;
+    auto& currVal = sessionRenders[s];
+    void* render = nullptr;
+    api.fieldGetValue(loaderObj, worldApi.renderField, &render);
+    if (render) {
         for (int k = 0; k < MAX_SESSIONS; ++k) {
             if (k == s) continue;
-            if (rendusSessions[k].proprietaireCarte && rendu == vueApi.target(rendusSessions[k].proprietaireCarte)) {
+            if (sessionRenders[k].mapOwner && render == viewApi.target(sessionRenders[k].mapOwner)) {
                 Log("world=loaders_sharing_renderer");
-                if (EstSessionSecondaire(s)) amorcages[s].etat = EtatAmorcage::AArreter;
+                if (IsSecondarySession(s)) bootstraps[s].stateObj = BootstrapState::Stopping;
                 return;
             }
         }
-        if (api.objectGetClass(rendu) == apiMonde.classeRendu) {
-            if (courant.proprietaireCarte && rendu == vueApi.target(courant.proprietaireCarte)) return;
-            if (void* reference = vueApi.keepWeak(rendu, false)) {
-                if (courant.proprietaireCarte) vueApi.release(courant.proprietaireCarte);
-                courant.proprietaireCarte = reference;
+        if (api.objectGetClass(render) == worldApi.renderClass) {
+            if (currVal.mapOwner && render == viewApi.target(currVal.mapOwner)) return;
+            if (void* reference = viewApi.keepWeak(render, false)) {
+                if (currVal.mapOwner) viewApi.release(currVal.mapOwner);
+                currVal.mapOwner = reference;
                 return;
             }
         }
     }
-    if (EstSessionSecondaire(s)) {
+    if (IsSecondarySession(s)) {
         Log("world=renderer_without_owner");
-        amorcages[s].etat = EtatAmorcage::AArreter;
+        bootstraps[s].stateObj = BootstrapState::Stopping;
     }
 }
 
 
-bool IsoleRacineCarte(int s, void* objet) {
-    if (!EstSessionSecondaire(s)) return false;
-    auto& m = mondes[s];
-    const auto scene = rendusSessions[s].scene;
-    if (!m.cree || !SceneDisponible(scene)
-        || !InstanceVivante(objet, apiAmorcage.classeObjet)) {
+bool IsolateMapRoot(int s, void* objPtr) {
+    if (!IsSecondarySession(s)) return false;
+    auto& m = worlds[s];
+    const auto scene = sessionRenders[s].scene;
+    if (!m.created || !IsSceneAvailable(scene)
+        || !IsInstanceAlive(objPtr, bootstrapApi.objectClass)) {
         return false;
     }
-    void** disponible = nullptr;
-    for (void*& handle : m.racines) {
-        void* racine = handle ? vueApi.target(handle) : nullptr;
-        if (racine == objet) {
-            disponible = &handle;
+    void** availSlot = nullptr;
+    for (void*& handle : m.rootsList) {
+        void* rootNode = handle ? viewApi.target(handle) : nullptr;
+        if (rootNode == objPtr) {
+            availSlot = &handle;
             break;
         }
-        if (!disponible && !vueApi.isAlive(racine, nullptr)) disponible = &handle;
+        if (!availSlot && !viewApi.isAlive(rootNode, nullptr)) availSlot = &handle;
     }
-    if (!disponible) return false;
-    if (!*disponible || vueApi.target(*disponible) != objet) {
-        if (*disponible) vueApi.release(*disponible);
-        *disponible = vueApi.keepWeak(objet, false);
-        if (!*disponible) return false;
+    if (!availSlot) return false;
+    if (!*availSlot || viewApi.target(*availSlot) != objPtr) {
+        if (*availSlot) viewApi.release(*availSlot);
+        *availSlot = viewApi.keepWeak(objPtr, false);
+        if (!*availSlot) return false;
     }
-    if (apiMonde.sceneObjet(objet, nullptr) != scene) apiMonde.deplaceObjet(objet, scene, nullptr);
-    AppliqueCoucheArbre(objet, CoucheSession(s));
-    m.couchesASynchroniser = true;
-    PerfCompteSynchroCouches(OrigineSynchroCouches::RacineCarte);
-    m.prochainControle = 0;
-    return apiMonde.sceneObjet(objet, nullptr) == scene;
+    if (worldApi.objectScene(objPtr, nullptr) != scene) worldApi.moveObjectToScene(objPtr, scene, nullptr);
+    ApplyLayerToHierarchy(objPtr, SessionLayer(s));
+    m.layersToSync = true;
+    CountPerfLayerSync(LayerSyncOrigin::MapRoot);
+    m.nextCheckMs = 0;
+    return worldApi.objectScene(objPtr, nullptr) == scene;
 }
 
 
-void RattacheRacineCarte(int s, void* objet) {
-    if (!EstSessionSecondaire(s)) return;
+void AttachMapRoot(int s, void* objPtr) {
+    if (!IsSecondarySession(s)) return;
     __try {
-        if (IsoleRacineCarte(s, objet)) return;
-        if (vueApi.isAlive(objet, nullptr)) apiAmorcage.activeObjet(objet, false, nullptr);
+        if (IsolateMapRoot(s, objPtr)) return;
+        if (viewApi.isAlive(objPtr, nullptr)) bootstrapApi.setObjectActive(objPtr, false, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Log("world=root_isolation_exception");
     }
     Log("world=root_not_isolated");
-    amorcages[s].etat = EtatAmorcage::AArreter;
+    bootstraps[s].stateObj = BootstrapState::Stopping;
 }
 
 
-bool RenduCarteSecondairePresent(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    bool renduPresent = false;
-    for (void* handle : mondes[s].racines) {
-        void* racine = handle ? vueApi.target(handle) : nullptr;
-        if (!vueApi.isAlive(racine, nullptr)) continue;
-        if (apiMonde.sceneObjet(racine, nullptr) != rendusSessions[s].scene) {
+bool HasSecondaryMapRender(int s) {
+    if (!IsSecondarySession(s)) return false;
+    bool hasRenderer = false;
+    for (void* handle : worlds[s].rootsList) {
+        void* rootNode = handle ? viewApi.target(handle) : nullptr;
+        if (!viewApi.isAlive(rootNode, nullptr)) continue;
+        if (worldApi.objectScene(rootNode, nullptr) != sessionRenders[s].scene) {
             Log("world=root_left_scene");
-            amorcages[s].etat = EtatAmorcage::AArreter;
+            bootstraps[s].stateObj = BootstrapState::Stopping;
             return false;
         }
-        if (!renduPresent) renduPresent = apiMonde.premierComposantEnfant(racine, typeRendererPartage, false, nullptr) != nullptr;
+        if (!hasRenderer) hasRenderer = worldApi.getFirstChildComponent(rootNode, sharedRendererType, false, nullptr) != nullptr;
     }
-    return renduPresent;
+    return hasRenderer;
 }
 
 
-void ActualiseMondeSecondaire(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& m = mondes[s];
-    auto& amorce = amorcages[s];
-    if (!m.cree || !rendusSessions[s].proprietaireCarte || !amorce.cameraB || !amorce.panneauB
-        || amorce.etat == EtatAmorcage::AArreter || !SceneDisponible(rendusSessions[s].scene)
-        || !apiMonde.physiqueValide(&m.physique)) {
+void UpdateSecondaryWorld(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& m = worlds[s];
+    auto& bootstrap = bootstraps[s];
+    if (!m.created || !sessionRenders[s].mapOwner || !bootstrap.secondaryCamera || !bootstrap.secondaryPanel
+        || bootstrap.stateObj == BootstrapState::Stopping || !IsSceneAvailable(sessionRenders[s].scene)
+        || !worldApi.isPhysicsSceneValid(&m.physicsScene)) {
         return;
     }
-    GardeSectionPerf gardePhys(SectionPerf::MondePhysique);
-    const double temps = apiMonde.tempsPhysique();
-    const float pas = apiMonde.pasPhysique();
-    if (std::isfinite(temps) && std::isfinite(pas) && pas > 0 && temps > m.tempsPhysique) {
-        constexpr int toutesEtapes = 7;
-        constexpr int toutesOptions = 3;
-        const int iterations = static_cast<int>(std::fmin(8, std::round((temps - m.tempsPhysique) / pas)));
+    PerfSectionGuard physicsGuard(PerfSection::PhysicsWorld);
+    const double timeSec = worldApi.physicsAccumulator();
+    const float stepVal = worldApi.physicsStep();
+    if (std::isfinite(timeSec) && std::isfinite(stepVal) && stepVal > 0 && timeSec > m.physicsAccumulator) {
+        constexpr int allSteps = 7;
+        constexpr int allOptions = 3;
+        const int iterations = static_cast<int>(std::fmin(8, std::round((timeSec - m.physicsAccumulator) / stepVal)));
         for (int i = 0; i < iterations; ++i) {
-            apiMonde.simule(&m.physique, pas, toutesEtapes, toutesOptions);
+            worldApi.simulatePhysics(&m.physicsScene, stepVal, allSteps, allOptions);
         }
-        m.tempsPhysique = temps;
+        m.physicsAccumulator = timeSec;
     }
-    const ULONGLONG maintenant = GetTickCount64();
-    if (maintenant < m.prochainControle) return;
-    m.prochainControle = maintenant + (m.affiche ? 500 : 100);
-    m.affiche = RenduCarteSecondairePresent(s);
-    if (m.affiche && !m.journalise) {
-        m.journalise = true;
+    const ULONGLONG nowTick = GetTickCount64();
+    if (nowTick < m.nextCheckMs) return;
+    m.nextCheckMs = nowTick + (m.show ? 500 : 100);
+    m.show = HasSecondaryMapRender(s);
+    if (m.show && !m.log) {
+        m.log = true;
         char msg[80]{};
-        _snprintf_s(msg, sizeof(msg), _TRUNCATE, "session=map_visible session=%c", LettreSession(s));
+        _snprintf_s(msg, sizeof(msg), _TRUNCATE, "session=map_visible session=%c", SessionLetter(s));
         Log(msg);
     }
-    if (m.affiche && !m.journaliseIsolationCouches) {
-        SynchroniseCouchesScenes(s);
-        m.journaliseIsolationCouches = true;
-        void* cameraA = rendusSessions[0].camera ? vueApi.target(rendusSessions[0].camera) : nullptr;
-        const unsigned maskA = InstanceVivante(cameraA, vueApi.cameraClass)
-            ? static_cast<unsigned>(apiMonde.masqueCamera(cameraA, nullptr)) : 0u;
-        const unsigned maskS = InstanceVivante(amorce.cameraB, vueApi.cameraClass)
-            ? static_cast<unsigned>(apiMonde.masqueCamera(amorce.cameraB, nullptr)) : 0u;
+    if (m.show && !m.loggedLayerIsolation) {
+        SyncSceneLayers(s);
+        m.loggedLayerIsolation = true;
+        void* hostCamera = sessionRenders[0].camera ? viewApi.target(sessionRenders[0].camera) : nullptr;
+        const unsigned maskA = IsInstanceAlive(hostCamera, viewApi.cameraClass)
+            ? static_cast<unsigned>(worldApi.getCameraCullingMask(hostCamera, nullptr)) : 0u;
+        const unsigned maskS = IsInstanceAlive(bootstrap.secondaryCamera, viewApi.cameraClass)
+            ? static_cast<unsigned>(worldApi.getCameraCullingMask(bootstrap.secondaryCamera, nullptr)) : 0u;
         char message[176]{};
         _snprintf_s(message, sizeof(message), _TRUNCATE,
                      "world=layer_isolation_active session=%c roots=%u renderers=%u mask_a=0x%08x mask_s=0x%08x",
-                     LettreSession(s), m.dernieresRacinesB, m.derniersRenderersB, maskA, maskS);
+                     SessionLetter(s), m.lastSecondaryRoots, m.lastSecondaryRenderers, maskA, maskS);
         LogVerbose(message);
     }
 }
 
 
-std::uintptr_t AppelMonde(void* argument, std::uintptr_t suivant, void* proprietaire, AppelSession appel,
-                         const void* original, const void* methode, void* troisieme) {
-    const bool surThread = apiCartePrete && mainThread == GetCurrentThreadId();
+std::uintptr_t HandleWorldCall(void* argument, std::uintptr_t next, void* owner, SessionCall call,
+                         const void* original, const void* methodInfo, void* third) {
+    const bool onThread = mapApiReady && mainThread == GetCurrentThreadId();
     auto cameraDeSession = [](int s) -> void* {
-        if (!EstSessionSecondaire(s)) return nullptr;
-        const auto* sess = sessionsPubliees[s].load(std::memory_order_acquire);
-        if (!sess || sess->compositeur != amorcages[s].compositeur) return nullptr;
-        return InstanceVivante(amorcages[s].cameraB, vueApi.cameraClass) ? amorcages[s].cameraB : nullptr;
+        if (!IsSecondarySession(s)) return nullptr;
+        const auto* sess = publishedSessions[s].load(std::memory_order_acquire);
+        if (!sess || sess->compObj != bootstraps[s].compObj) return nullptr;
+        return IsInstanceAlive(bootstraps[s].secondaryCamera, viewApi.cameraClass) ? bootstraps[s].secondaryCamera : nullptr;
     };
-    switch (appel) {
-    case AppelSession::CameraServiceCarte:
-        if (surThread) {
-            const int s = SessionDuServiceCarte(apiCarte.camera, proprietaire);
-            if (EstSessionSecondaire(s)) {
+    switch (call) {
+    case SessionCall::MapServiceCamera:
+        if (onThread) {
+            const int s = SessionFromMapService(mapApi.camera, owner);
+            if (IsSecondarySession(s)) {
                 return reinterpret_cast<std::uintptr_t>(cameraDeSession(s));
             }
         }
-        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methode);
-    case AppelSession::CameraChargementCarte:
-        if (surThread) {
-            const int s = SessionDuServiceCarte(apiCarte.chargement, proprietaire);
-            if (EstSessionSecondaire(s)) {
+        return reinterpret_cast<std::uintptr_t (*)(const void*)>(original)(methodInfo);
+    case SessionCall::MapLoadingCamera:
+        if (onThread) {
+            const int s = SessionFromMapService(mapApi.loading, owner);
+            if (IsSecondarySession(s)) {
                 void* camera = cameraDeSession(s);
                 if (!camera) {
-                    amorcages[s].etat = EtatAmorcage::AArreter;
-                    apiAmorcage.leveException(vueApi.target(amorcages[s].referenceErreur));
+                    bootstraps[s].stateObj = BootstrapState::Stopping;
+                    bootstrapApi.throwException(viewApi.target(bootstraps[s].errorHandle));
                     return 0;
                 }
-                troisieme = camera;
+                third = camera;
             }
         }
         return reinterpret_cast<std::uintptr_t (*)(void*, std::uintptr_t, void*, const void*)>(original)(
-            argument, suivant, troisieme, methode);
-    case AppelSession::AppuiCarte:
-    case AppelSession::AppuiDroitCarte:
-    case AppelSession::MaintienCarte:
-    case AppelSession::RelacheCarte:
-    case AppelSession::RelacheDroitCarte:
-        if (surThread) {
-            int s = SessionDuServiceCarte(apiCarte.cellules, proprietaire);
-            if (!EstSessionSecondaire(s)) s = SessionDuServiceCarte(apiCarte.curseur, proprietaire);
-            if (EstSessionSecondaire(s)) {
-                if (!mondes[s].affiche || !FocusCarteSession(s)) return false;
-                auto& bouton = mondes[s].boutons[(appel == AppelSession::AppuiDroitCarte
-                                                  || appel == AppelSession::RelacheDroitCarte) ? 1 : 0];
-                const int trame = apiMonde.trame();
-                if (appel == AppelSession::MaintienCarte) return bouton.Maintenu(trame);
-                if (appel == AppelSession::RelacheCarte || appel == AppelSession::RelacheDroitCarte) {
-                    return bouton.LitRelache(trame);
+            argument, next, third, methodInfo);
+    case SessionCall::MapPress:
+    case SessionCall::MapRightPress:
+    case SessionCall::KeepMap:
+    case SessionCall::MapRelease:
+    case SessionCall::MapRightRelease:
+        if (onThread) {
+            int s = SessionFromMapService(mapApi.cells, owner);
+            if (!IsSecondarySession(s)) s = SessionFromMapService(mapApi.iterCursor, owner);
+            if (IsSecondarySession(s)) {
+                if (!worlds[s].show || !SessionMapFocus(s)) return false;
+                auto& mouseBtn = worlds[s].buttons[(call == SessionCall::MapRightPress
+                                                  || call == SessionCall::MapRightRelease) ? 1 : 0];
+                const int frameCount = worldApi.frameCount();
+                if (call == SessionCall::KeepMap) return mouseBtn.Held(frameCount);
+                if (call == SessionCall::MapRelease || call == SessionCall::MapRightRelease) {
+                    return mouseBtn.ReadRelease(frameCount);
                 }
-                const bool recu = bouton.appui.Lire(trame);
-                if (recu && !appuiCarteBObserve) {
-                    appuiCarteBObserve = true;
+                const bool receivedObj = mouseBtn.pressed.Read(frameCount);
+                if (receivedObj && !secondaryMapPressObserved) {
+                    secondaryMapPressObserved = true;
                     LogVerbose("input=map_press_forwarded");
                 }
-                return recu;
+                return receivedObj;
             }
         }
-        if (surThread && FenetreSecondaireAuPremierPlan()) return false;
+        if (onThread && BringSecondaryWindowToFront()) return false;
         {
-            const bool recu = reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methode);
-            if (recu && surThread && MondeSecondaireActif() && !appuiCarteAObserve && appel == AppelSession::AppuiCarte) {
-                appuiCarteAObserve = true;
+            const bool receivedObj = reinterpret_cast<bool (*)(void*, const void*)>(original)(argument, methodInfo);
+            if (receivedObj && onThread && IsSecondaryWorldActive() && !hostMapPressObserved && call == SessionCall::MapPress) {
+                hostMapPressObserved = true;
                 LogVerbose("input=primary_map_press_received");
             }
-            return recu;
+            return receivedObj;
         }
-    case AppelSession::RayonCarte:
-        if (surThread) {
-            int s = SessionDuServiceCarte(apiCarte.interaction, proprietaire);
-            if (!EstSessionSecondaire(s)) s = SessionDuServiceCarte(apiCarte.cellules, proprietaire);
-            if (!EstSessionSecondaire(s)) s = SessionDuServiceCarte(apiCarte.curseur, proprietaire);
-            if (EstSessionSecondaire(s)) {
+    case SessionCall::MapRaycast:
+        if (onThread) {
+            int s = SessionFromMapService(mapApi.interaction, owner);
+            if (!IsSecondarySession(s)) s = SessionFromMapService(mapApi.cells, owner);
+            if (!IsSecondarySession(s)) s = SessionFromMapService(mapApi.iterCursor, owner);
+            if (IsSecondarySession(s)) {
                 void* camera = cameraDeSession(s);
-                Coordonnees3 position{};
-                if (camera && PositionCarteSession(s, position)) {
-                    return reinterpret_cast<std::uintptr_t (*)(void*, void*, const Coordonnees3*, const void*)>(original)(
-                        argument, camera, &position, methode);
+                Vec3 position{};
+                if (camera && SessionMapPosition(s, position)) {
+                    return reinterpret_cast<std::uintptr_t (*)(void*, void*, const Vec3*, const void*)>(original)(
+                        argument, camera, &position, methodInfo);
                 }
-                *static_cast<RayonCarteUnity*>(argument) = {};
+                *static_cast<UnityMapRaycast*>(argument) = {};
                 return reinterpret_cast<std::uintptr_t>(argument);
             }
         }
         return reinterpret_cast<std::uintptr_t (*)(void*, std::uintptr_t, void*, const void*)>(original)(
-            argument, suivant, troisieme, methode);
-    case AppelSession::ProprietaireRenduCarte:
-        if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread && proprietaire
-            && api.objectGetClass(proprietaire) == apiCarte.chargement.classe) {
+            argument, next, third, methodInfo);
+    case SessionCall::MapRenderOwner:
+        if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && owner
+            && api.objectGetClass(owner) == mapApi.loading.clsPtr) {
             void* bus = nullptr;
-            api.fieldGetValue(proprietaire, apiCarte.chargement.champBus, &bus);
-            const int s = SessionDuBusVisuel(bus);
-            if (EstSessionValide(s)) SuitRenduDeCarte(proprietaire, s);
+            api.fieldGetValue(owner, mapApi.loading.busField, &bus);
+            const int s = SessionFromVisualBus(bus);
+            if (IsValidSession(s)) TrackMapRender(owner, s);
         }
         return reinterpret_cast<std::uintptr_t (*)(void*, std::uintptr_t, void*)>(original)(
-            argument, suivant, troisieme);
-    case AppelSession::CreeRacineCarte:
-        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(argument, suivant, methode);
-        if (MondeSecondaireActif() && GetCurrentThreadId() == mainThread && proprietaire) {
+            argument, next, third);
+    case SessionCall::CreateMapRoot:
+        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(argument, next, methodInfo);
+        if (IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread && owner) {
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (rendusSessions[s].proprietaireCarte && proprietaire == vueApi.target(rendusSessions[s].proprietaireCarte)) {
-                    RattacheRacineCarte(s, argument);
+                if (sessionRenders[s].mapOwner && owner == viewApi.target(sessionRenders[s].mapOwner)) {
+                    AttachMapRoot(s, argument);
                     return 0;
                 }
             }
-            auto& renduA = rendusSessions[0];
-            if (renduA.proprietaireCarte && proprietaire == vueApi.target(renduA.proprietaireCarte)
-                && !SceneDisponible(renduA.sceneCameraInitiale)) {
-                const auto scene = apiMonde.sceneObjet(argument, nullptr);
-                if (SessionDeScene(scene) == 0 && SceneDisponible(scene)) renduA.scene = scene;
+            auto& rendererA = sessionRenders[0];
+            if (rendererA.mapOwner && owner == viewApi.target(rendererA.mapOwner)
+                && !IsSceneAvailable(rendererA.initialCameraScene)) {
+                const auto scene = worldApi.objectScene(argument, nullptr);
+                if (SessionFromScene(scene) == 0 && IsSceneAvailable(scene)) rendererA.scene = scene;
             }
         }
         return 0;
@@ -978,19 +978,19 @@ std::uintptr_t AppelMonde(void* argument, std::uintptr_t suivant, void* propriet
 }
 
 
-void PrepareInteractionAvecParent(void* automate, const void* original, const void* methode) {
-    void* precedent = parentPendantActivation;
+void PrepareInteractionWithParent(void* stateMachine, const void* original, const void* methodInfo) {
+    void* prevItem = parentDuringActivation;
     void* service = nullptr;
-    if (automate && apiInstancesVuesPrete) {
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x10, sizeof(service));
+    if (stateMachine && viewInstancesApiReady) {
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x10, sizeof(service));
     }
-    const int s = SessionProprietaireSecondaire(service, apiCarte.interaction.champBus);
-    auto* opt = OptionsDeSession(s);
-    parentPendantActivation = opt ? InterlockedCompareExchangePointer(&opt->parentVues, nullptr, nullptr) : nullptr;
+    const int s = OwningSecondarySession(service, mapApi.interaction.busField);
+    auto* opt = SessionOptionsFor(s);
+    parentDuringActivation = opt ? InterlockedCompareExchangePointer(&opt->viewsParent, nullptr, nullptr) : nullptr;
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        parentPendantActivation = precedent;
+        parentDuringActivation = prevItem;
     }
 }
 

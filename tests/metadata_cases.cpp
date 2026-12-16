@@ -26,36 +26,36 @@ void CheckMetadata() {
     };
     api.classGetParent = [](void* type) -> void* { return type == derived ? parent : nullptr; };
     api.classGetName = [](void* type) { return static_cast<const char*>(type); };
-    vueApi.method = [](void* type, const char* name, int count) -> const void* {
+    viewApi.method = [](void* type, const char* name, int count) -> const void* {
         CHECK(type == derived && !std::strcmp(name, "Dispose") && count == 0);
         return &dispose;
     };
-    vueApi.methods = [](void* type, void** cursor) -> const void* {
+    viewApi.methods = [](void* type, void** cursor) -> const void* {
         auto** next = static_cast<Method**>(*cursor ? *cursor : type);
         if (*next) *cursor = next + 1;
         return *next;
     };
-    vueApi.methodName = [](const void* m) { return static_cast<const Method*>(m)->name; };
-    vueApi.paramCount = [](const void* m) { return static_cast<const Method*>(m)->count; };
-    vueApi.parameter = [](const void* m, std::uint32_t index) -> const void* {
+    viewApi.methodName = [](const void* m) { return static_cast<const Method*>(m)->name; };
+    viewApi.paramCount = [](const void* m) { return static_cast<const Method*>(m)->count; };
+    viewApi.parameter = [](const void* m, std::uint32_t index) -> const void* {
         const auto* method = static_cast<const Method*>(m);
         CHECK(index == (method->count == 4 ? 2u : 0u));
         return method->type;
     };
-    vueApi.classFromType = [](const void* t) { return const_cast<void*>(t); };
+    viewApi.classFromType = [](const void* t) { return const_cast<void*>(t); };
 
     CHECK(!FindReadbackRequest(derived));
     CHECK(FindReadbackRequest(requests) == &methods[2]);
-    const auto pointer = TrouveEvenement("Event");
-    const auto keyboard = TrouveEvenementClavier("Event");
-    CHECK(pointer.cree == &methods[4] && pointer.libere == &dispose);
-    CHECK(keyboard.cree == &methods[5] && keyboard.libere == &dispose);
+    const auto pointer = FindUiEvent("Event");
+    const auto keyboard = FindUiKeyEvent("Event");
+    CHECK(pointer.created == &methods[4] && pointer.released == &dispose);
+    CHECK(keyboard.created == &methods[5] && keyboard.released == &dispose);
     parent[0] = nullptr;
-    CHECK(!TrouveEvenement("Event").cree && !TrouveEvenementClavier("Event").cree);
+    CHECK(!FindUiEvent("Event").created && !FindUiKeyEvent("Event").created);
 
-    vueApi.targetBrut = [](void* handle) { CHECK(handle); return handle; };
-    CHECK(!CibleGcSecurisee(nullptr));
-    CHECK(CibleGcSecurisee(&domain) == &domain);
+    viewApi.rawTarget = [](void* handle) { CHECK(handle); return handle; };
+    CHECK(!SafeGcTarget(nullptr));
+    CHECK(SafeGcTarget(&domain) == &domain);
 }
 
 } // namespace shared_engine

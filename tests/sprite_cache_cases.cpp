@@ -89,48 +89,48 @@ void* Invoke(const void* method, void* instance, void** args, void** exception) 
 }
 
 void InstallCache() {
-    apiStatiquesGeneriquesPrete = apiMondePrete = pointeurApiPret = apiFabriqueEntitesPrete = apiCartePrete = true;
-    apiStatiquesGeneriques.cacheSpritesPv = {
+    genericStaticsApiReady = worldApiReady = pointerApiReady = entityFactoryApiReady = mapApiReady = true;
+    genericStaticsApi.pvSpriteCache = {
         &cache, &entriesField, &countField, &freeField, nullptr, sizeof(Entry), sizeof(void*),
         offsetof(Entry, hash), offsetof(Entry, key), offsetof(Entry, value), 0, true, &removeMethod};
-    apiStatiquesGeneriques.dictsSpritesEnCoursPv.push_back(
+    genericStaticsApi.pvInFlightSpriteDicts.push_back(
         {&pending, &entriesField, &countField, sizeof(Entry), offsetof(Entry, hash), offsetof(Entry, key)});
-    auto& style = apiStatiquesGeneriques.inspecteurSprites;
-    style.champVeChildren = &childrenField;
-    style.champListeChildrenItems = &itemsField;
-    style.champListeChildrenSize = &sizeField;
-    style.styleDirectPret = true;
-    style.offsetVeVisualDataRef = offsetof(Element, style);
-    style.inlineStylePret = true;
-    style.champVeInlineStyle = &inlineField;
-    style.champInlineValuesManaged = &valuesField;
-    style.champListeSvmItems = &itemsField;
-    style.champListeSvmSize = &sizeField;
-    style.strideSvm = sizeof(void*);
-    style.classeImageUi = &imageType;
-    style.champImageUiSprite = &imageField;
-    apiSession.classeDocument = &documentType;
+    auto& style = genericStaticsApi.spriteInspector;
+    style.veChildrenField = &childrenField;
+    style.childrenItemsField = &itemsField;
+    style.childrenSizeField = &sizeField;
+    style.directStyleReady = true;
+    style.veVisualDataRefOffset = offsetof(Element, style);
+    style.inlineStyleReady = true;
+    style.veInlineStyleField = &inlineField;
+    style.inlineValuesManagedField = &valuesField;
+    style.svmItemsField = &itemsField;
+    style.svmSizeField = &sizeField;
+    style.svmStride = sizeof(void*);
+    style.uiImageClass = &imageType;
+    style.uiImageSpriteField = &imageField;
+    sessionApi.documentClass = &documentType;
     api.objectGetClass = [](void* obj) -> void* { return obj == &root ? &documentType : &imageType; };
     api.classGetParent = [](void*) -> void* { return nullptr; };
-    apiMonde.racineDocument = [](void* doc, const void*) { return doc; };
-    apiMonde.enteteTableau = [] { return 0u; };
-    apiMonde.tailleTableau = [](void* arr) { return arr == styles.data.data() || arr == children.data.data() ? 2u : 72u; };
-    apiMonde.longueurChaine = [](void* key) { return static_cast<int>(static_cast<std::wstring*>(key)->size()); };
+    worldApi.documentRootElement = [](void* doc, const void*) { return doc; };
+    worldApi.arrayHeaderBytes = [] { return 0u; };
+    worldApi.arrayLength = [](void* arr) { return arr == styles.data.data() || arr == children.data.data() ? 2u : 72u; };
+    worldApi.getStringLength = [](void* key) { return static_cast<int>(static_cast<std::wstring*>(key)->size()); };
     il2cppStringChars = [](void* key) { return static_cast<std::wstring*>(key)->c_str(); };
     api.fieldGetValue = ReadField;
-    apiFabriqueEntites.deballe = [](void* obj) { return obj; };
-    pointeurApi.litStatique = [](void* field, void* out) { *static_cast<void**>(out) = field; };
-    pointeurApi.appelle = Invoke;
-    apiCarte.champAddrInstance = &addressables;
-    apiCarte.champAddrRes2Handle = &dictionaryField;
-    apiCarte.champAddrRes2HandleEntries = &entriesField;
-    apiCarte.champAddrRes2HandleCount = &countField;
-    apiCarte.methodeAddrReleaseHandle = &releaseMethod;
-    apiCarte.tailleEntreeRes2Handle = sizeof(Entry);
-    apiCarte.tailleValueRes2Handle = sizeof(void*);
-    apiCarte.offsetHashRes2Handle = offsetof(Entry, hash);
-    apiCarte.offsetKeyRes2Handle = offsetof(Entry, key);
-    apiCarte.offsetValueRes2Handle = offsetof(Entry, value);
+    entityFactoryApi.unbox = [](void* obj) { return obj; };
+    pointerApi.readStatic = [](void* field, void* out) { *static_cast<void**>(out) = field; };
+    pointerApi.invoke = Invoke;
+    mapApi.addrInstanceField = &addressables;
+    mapApi.addrRes2HandleField = &dictionaryField;
+    mapApi.addrRes2HandleEntriesField = &entriesField;
+    mapApi.addrRes2HandleCountField = &countField;
+    mapApi.addrReleaseHandleMethod = &releaseMethod;
+    mapApi.res2HandleEntryStride = sizeof(Entry);
+    mapApi.res2HandleValueSize = sizeof(void*);
+    mapApi.res2HandleHashOffset = offsetof(Entry, hash);
+    mapApi.res2HandleKeyOffset = offsetof(Entry, key);
+    mapApi.res2HandleValueOffset = offsetof(Entry, value);
 }
 
 } // namespace
@@ -152,29 +152,29 @@ void CheckSpriteCache() {
     pending.Put(&pendingCopy, nullptr);
     for (void* sprite : {&shared, &loading, &unused}) handles.Put(sprite, sprite);
 
-    CHECK(PurgeCacheSpritesPvSiPlanifie(1, true) == 0);
-    SessionSecondaire session{};
-    session.documentA = session.documentB = &root;
-    sessionsPubliees[1].store(&session);
-    sessionsPubliees[2].store(&session);
-    CHECK(PurgeCacheSpritesPvSiPlanifie(2, true) == 0);
-    sessionsPubliees[2].store(nullptr);
-    CHECK(PurgeCacheSpritesPvSiPlanifie(60'002) == 0);
-    CHECK(PurgeCacheSpritesPvSiPlanifie(300'002) == 0);
-    CHECK(PurgeCacheSpritesPvSiPlanifie(360'002) == 2);
+    CHECK(PurgePvSpriteCacheIfDue(1, true) == 0);
+    SecondarySession session{};
+    session.hostDocument = session.secondaryDocument = &root;
+    publishedSessions[1].store(&session);
+    publishedSessions[2].store(&session);
+    CHECK(PurgePvSpriteCacheIfDue(2, true) == 0);
+    publishedSessions[2].store(nullptr);
+    CHECK(PurgePvSpriteCacheIfDue(60'002) == 0);
+    CHECK(PurgePvSpriteCacheIfDue(300'002) == 0);
+    CHECK(PurgePvSpriteCacheIfDue(360'002) == 2);
     CHECK(freed.size() == 1 && freed.front() == &unused);
     CHECK(cache.freeCount == 2 && cache.entries[65].hash >= 0 && cache.entries[66].hash >= 0);
 
     // One failed removal still owns the shared sprite. A pending load has its own key object.
     rejectSecond = false;
-    CHECK(PurgeCacheSpritesPvSiPlanifie(360'003, true) == 1);
+    CHECK(PurgePvSpriteCacheIfDue(360'003, true) == 1);
     CHECK(freed.size() == 2 && freed.back() == &shared);
     pending.count = 0;
-    CHECK(PurgeCacheSpritesPvSiPlanifie(360'004, true) == 1);
+    CHECK(PurgePvSpriteCacheIfDue(360'004, true) == 1);
     CHECK(freed.size() == 3 && freed.back() == &loading);
-    CHECK(PurgeCacheSpritesPvSiPlanifie(360'005, true) == 0);
+    CHECK(PurgePvSpriteCacheIfDue(360'005, true) == 0);
     CHECK(cache.count - cache.freeCount == 64);
-    sessionsPubliees[1].store(nullptr);
+    publishedSessions[1].store(nullptr);
 }
 
 } // namespace shared_engine

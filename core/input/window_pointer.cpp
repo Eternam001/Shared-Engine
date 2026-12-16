@@ -12,37 +12,37 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void MemoriseEntree(int s, const EvenementFenetre& entree) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& v = vues[s];
-    EvenementFenetre copie = entree;
-    copie.sequence = ++v.prochaineSequenceEntree;
+void RecordWindowInput(int s, const WindowEvent& entryItem) {
+    if (!IsSecondarySession(s)) return;
+    auto& v = views[s];
+    WindowEvent copyVal = entryItem;
+    copyVal.sequence = ++v.nextInputSequence;
     // Coalesce motion so it cannot delay a button transition, without reordering across a key event.
-    const bool toucheIntercalee = claviers[s].nombreTouches > 0
-        && v.nombreEntrees > 0
-        && claviers[s].touches[claviers[s].nombreTouches - 1].sequence > v.entrees[v.nombreEntrees - 1].sequence;
-    if (copie.type == Entree::Deplace && v.nombreEntrees && !toucheIntercalee
-        && v.entrees[v.nombreEntrees - 1].type == Entree::Deplace) {
-        v.entrees[v.nombreEntrees - 1] = copie;
+    const bool interleavedKey = secondaryKeyboards[s].keyCount > 0
+        && v.inputEventCount > 0
+        && secondaryKeyboards[s].keyBuffer[secondaryKeyboards[s].keyCount - 1].sequence > v.inputEvents[v.inputEventCount - 1].sequence;
+    if (copyVal.type == InputKind::Move && v.inputEventCount && !interleavedKey
+        && v.inputEvents[v.inputEventCount - 1].type == InputKind::Move) {
+        v.inputEvents[v.inputEventCount - 1] = copyVal;
         return;
     }
-    if (v.nombreEntrees == v.entrees.size()) {
-        v.nombreEntrees = 1;
-        v.entrees[0] = {Entree::Annule, v.dernierePositionWin32, -1, 0, 0, 0, {}, copie.sequence};
-        v.boutonsWin32 = 0;
+    if (v.inputEventCount == v.inputEvents.size()) {
+        v.inputEventCount = 1;
+        v.inputEvents[0] = {InputKind::Cancel, v.lastWin32Position, -1, 0, 0, 0, {}, copyVal.sequence};
+        v.win32Buttons = 0;
         if (GetCapture() == v.window) {
             ReleaseCapture();
         }
         return;
     }
-    v.entrees[v.nombreEntrees++] = copie;
+    v.inputEvents[v.inputEventCount++] = copyVal;
 }
 
 
-void EnregistrePointeur(int s, HWND window, UINT message, WPARAM keys, LPARAM coordonnees) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& v = vues[s];
-    if (window != v.window || !v.hasFrame || !v.donneesPointeurHandle) {
+void RecordPointerEvent(int s, HWND window, UINT message, WPARAM keys, LPARAM coords) {
+    if (!IsSecondarySession(s)) return;
+    auto& v = views[s];
+    if (window != v.window || !v.hasFrame || !v.pointerDataHandle) {
         return;
     }
     if (GetForegroundWindow() != window) {
@@ -50,109 +50,109 @@ void EnregistrePointeur(int s, HWND window, UINT message, WPARAM keys, LPARAM co
         if (GetCapture() == window) {
             ReleaseCapture();
         }
-        v.boutonsWin32 = 0;
+        v.win32Buttons = 0;
         return;
     }
     RECT client{};
     GetClientRect(window, &client);
-    const RECT image = RectangleImage(s, client);
-    POINT point{GET_X_LPARAM(coordonnees), GET_Y_LPARAM(coordonnees)};
-    const bool molette = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
-    if (molette && !ScreenToClient(window, &point)) return;
-    const bool dedans = PtInRect(&image, point) != FALSE;
-    if (!dedans && !v.boutonsWin32) {
-        if (message == WM_MOUSEMOVE && v.surveilleSortie) {
-            v.surveilleSortie = false;
-            MemoriseEntree(s, {Entree::Quitte, v.dernierePositionWin32, -1, 0, 0, 0});
+    const RECT image = ImageRect(s, client);
+    POINT point{GET_X_LPARAM(coords), GET_Y_LPARAM(coords)};
+    const bool wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
+    if (wheel && !ScreenToClient(window, &point)) return;
+    const bool isInside = PtInRect(&image, point) != FALSE;
+    if (!isInside && !v.win32Buttons) {
+        if (message == WM_MOUSEMOVE && v.trackingLeave) {
+            v.trackingLeave = false;
+            RecordWindowInput(s, {InputKind::Leave, v.lastWin32Position, -1, 0, 0, 0});
         }
         return;
     }
     if (image.left == image.right || image.top == image.bottom) {
         return;
     }
-    const Coordonnees2 position{
+    const Vec2 position{
         static_cast<float>(point.x - image.left) * v.bitmap.bmiHeader.biWidth / (image.right - image.left),
-        static_cast<float>(point.y - image.top) * HauteurVue(s) / (image.bottom - image.top)};
-    v.dernierePositionWin32 = position;
-    const int modificateurs = ((keys & MK_SHIFT) ? 1 : 0) | ((keys & MK_CONTROL) ? 2 : 0)
+        static_cast<float>(point.y - image.top) * ViewHeight(s) / (image.bottom - image.top)};
+    v.lastWin32Position = position;
+    const int modifiers = ((keys & MK_SHIFT) ? 1 : 0) | ((keys & MK_CONTROL) ? 2 : 0)
         | ((GetKeyState(VK_MENU) < 0) ? 4 : 0);
-    if (molette) {
-        if (dedans) {
+    if (wheel) {
+        if (isInside) {
             const auto delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(keys));
-            MemoriseEntree(s, {Entree::Molette, position, -1, v.boutonsWin32, 0, modificateurs,
-                               message == WM_MOUSEWHEEL ? Coordonnees2{0.0f, delta} : Coordonnees2{delta, 0.0f}});
+            RecordWindowInput(s, {InputKind::Wheel, position, -1, v.win32Buttons, 0, modifiers,
+                               message == WM_MOUSEWHEEL ? Vec2{0.0f, delta} : Vec2{delta, 0.0f}});
         }
         return;
     }
     if (message == WM_MOUSEMOVE) {
-        if (!v.surveilleSortie) {
-            TRACKMOUSEEVENT suivi{sizeof(suivi), TME_LEAVE, window, 0};
-            v.surveilleSortie = TrackMouseEvent(&suivi) != FALSE;
+        if (!v.trackingLeave) {
+            TRACKMOUSEEVENT tracked{sizeof(tracked), TME_LEAVE, window, 0};
+            v.trackingLeave = TrackMouseEvent(&tracked) != FALSE;
         }
-        if (!v.boutonsWin32) {
-            if (v.dernierPointClientConnu
-                && point.x == v.dernierPointClientWin32.x
-                && point.y == v.dernierPointClientWin32.y) {
+        if (!v.win32Buttons) {
+            if (v.lastClientPointKnown
+                && point.x == v.lastWin32ClientPoint.x
+                && point.y == v.lastWin32ClientPoint.y) {
                 return;
             }
-            if (v.dernierRelacheGaucheMs != 0) {
-                const ULONGLONG ecoule = GetTickCount64() - v.dernierRelacheGaucheMs;
-                const UINT dpiFenetre = GetDpiForWindow(window);
-                const UINT dpi = dpiFenetre ? dpiFenetre : 96u;
+            if (v.lastLeftReleaseMs != 0) {
+                const ULONGLONG elapsedUs = GetTickCount64() - v.lastLeftReleaseMs;
+                const UINT windowDpi = GetDpiForWindow(window);
+                const UINT dpi = windowDpi ? windowDpi : 96u;
                 const int tolX = std::max(4, GetSystemMetricsForDpi(SM_CXDOUBLECLK, dpi) / 2);
                 const int tolY = std::max(4, GetSystemMetricsForDpi(SM_CYDOUBLECLK, dpi) / 2);
-                if (ecoule <= GetDoubleClickTime()
-                    && std::abs(point.x - v.pointRelacheGauche.x) <= tolX
-                    && std::abs(point.y - v.pointRelacheGauche.y) <= tolY) {
+                if (elapsedUs <= GetDoubleClickTime()
+                    && std::abs(point.x - v.leftReleasePoint.x) <= tolX
+                    && std::abs(point.y - v.leftReleasePoint.y) <= tolY) {
                     return;
                 }
             }
         }
-        v.dernierPointClientWin32 = point;
-        v.dernierPointClientConnu = true;
-        MemoriseEntree(s, {Entree::Deplace, position, -1, v.boutonsWin32, 0, modificateurs});
+        v.lastWin32ClientPoint = point;
+        v.lastClientPointKnown = true;
+        RecordWindowInput(s, {InputKind::Move, position, -1, v.win32Buttons, 0, modifiers});
         return;
     }
-    v.dernierPointClientWin32 = point;
-    v.dernierPointClientConnu = true;
+    v.lastWin32ClientPoint = point;
+    v.lastClientPointKnown = true;
     const UINT index = message - WM_LBUTTONDOWN;
-    const int bouton = static_cast<int>(index / 3);
+    const int mouseBtn = static_cast<int>(index / 3);
     const UINT phase = index % 3;
-    const int bit = 1 << bouton;
-    const bool relache = phase == 1;
-    int nombreClics = phase == 2 ? 2 : 1;
-    if (relache) {
-        if (!(v.boutonsWin32 & bit)) {
+    const int bit = 1 << mouseBtn;
+    const bool releaseFlag = phase == 1;
+    int clickCount = phase == 2 ? 2 : 1;
+    if (releaseFlag) {
+        if (!(v.win32Buttons & bit)) {
             return;
         }
-        v.boutonsWin32 &= ~bit;
-        if (bouton == 0) {
-            v.dernierRelacheGaucheMs = GetTickCount64();
-            v.pointRelacheGauche = point;
-            nombreClics = v.dernierNombreClicsGauche > 0 ? v.dernierNombreClicsGauche : 1;
+        v.win32Buttons &= ~bit;
+        if (mouseBtn == 0) {
+            v.lastLeftReleaseMs = GetTickCount64();
+            v.leftReleasePoint = point;
+            clickCount = v.lastLeftClickCount > 0 ? v.lastLeftClickCount : 1;
         }
     } else {
-        if (!dedans) {
+        if (!isInside) {
             return;
         }
-        v.boutonsWin32 |= bit;
-        if (bouton == 0) {
-            v.dernierNombreClicsGauche = nombreClics;
+        v.win32Buttons |= bit;
+        if (mouseBtn == 0) {
+            v.lastLeftClickCount = clickCount;
         }
         SetCapture(window);
     }
-    MemoriseEntree(s, {relache ? Entree::Relache : Entree::Appui, position, bouton, v.boutonsWin32,
-                       nombreClics, modificateurs});
-    if (!v.boutonsWin32 && GetCapture() == window) {
+    RecordWindowInput(s, {releaseFlag ? InputKind::Release : InputKind::Press, position, mouseBtn, v.win32Buttons,
+                       clickCount, modifiers});
+    if (!v.win32Buttons && GetCapture() == window) {
         ReleaseCapture();
     }
 }
 
-bool EcarteRayonPanneauNatif(void* receveur) {
-    if (!receveur || !pointeurApiPret || GetCurrentThreadId() != mainThread) return false;
-    void* panneau = pointeurApi.panneauRayonNatif(receveur, nullptr);
-    if (!panneau) return false;
-    if (SessionDuPanneau(panneau) >= 1) {
+bool SkipNativePanelRaycast(void* receiver) {
+    if (!receiver || !pointerApiReady || GetCurrentThreadId() != mainThread) return false;
+    void* panelObj = pointerApi.nativeRaycastPanel(receiver, nullptr);
+    if (!panelObj) return false;
+    if (SessionFromPanel(panelObj) >= 1) {
         static bool observe = false;
         if (!observe) {
             observe = true;
@@ -160,137 +160,137 @@ bool EcarteRayonPanneauNatif(void* receveur) {
         }
         return true;
     }
-    return FenetreSecondaireAuPremierPlan();
+    return BringSecondaryWindowToFront();
 }
 
 
-bool DistribuePointeur(int s, void* panneau, void* donnees, const EvenementFenetre& entree) {
-    auto& v = vues[s];
-    const int id = v.identifiantPointeur;
-    constexpr int joueur = 0;
-    if (void* actuel = pointeurApi.panneauDuPointeur(id, joueur, nullptr); actuel && actuel != panneau) {
-        v.boutonsUnity = 0;
-        v.positionUnityConnue = false;
+bool DispatchPointer(int s, void* panelObj, void* dataBuf, const WindowEvent& entryItem) {
+    auto& v = views[s];
+    const int id = v.pointerId;
+    constexpr int playerObj = 0;
+    if (void* currItem = pointerApi.panelFromPointer(id, playerObj, nullptr); currItem && currItem != panelObj) {
+        v.unityButtons = 0;
+        v.unityPositionKnown = false;
         return false;
     }
-    if (entree.type == Entree::Quitte) {
-        pointeurApi.quittePanneau(panneau, id, nullptr);
-        v.positionUnityConnue = false;
-        OrienteEntreeCarte(s, nullptr, {}, entree);
+    if (entryItem.type == InputKind::Leave) {
+        pointerApi.leavePanel(panelObj, id, nullptr);
+        v.unityPositionKnown = false;
+        RouteMapInput(s, nullptr, {}, entryItem);
         return true;
     }
-    const auto pos = pointeurApi.versPanneau(panneau, entree.position, nullptr);
+    const auto pos = pointerApi.screenToPanel(panelObj, entryItem.position, nullptr);
     if (!std::isfinite(pos.x) || !std::isfinite(pos.y)) {
         return false;
     }
-    if (entree.type == Entree::Appui) {
-        pointeurApi.presseBouton(id, entree.bouton, nullptr);
-    } else if (entree.type == Entree::Relache) {
-        if (!(v.boutonsUnity & (1 << entree.bouton))) {
+    if (entryItem.type == InputKind::Press) {
+        pointerApi.pressButton(id, entryItem.mouseBtn, nullptr);
+    } else if (entryItem.type == InputKind::Release) {
+        if (!(v.unityButtons & (1 << entryItem.mouseBtn))) {
             return true;
         }
-        pointeurApi.relacheBouton(id, entree.bouton, nullptr);
-    } else if (entree.type == Entree::Annule) {
-        pointeurApi.relacheTous(id, nullptr);
+        pointerApi.releaseButton(id, entryItem.mouseBtn, nullptr);
+    } else if (entryItem.type == InputKind::Cancel) {
+        pointerApi.releaseAllButtons(id, nullptr);
     }
-    v.boutonsUnity = entree.boutons;
-    const auto precedent = v.positionUnityConnue ? v.dernierePositionUnity : pos;
-    pointeurApi.position(donnees, pos, nullptr);
-    pointeurApi.positionLocale(donnees, pos, nullptr);
-    pointeurApi.deplacement(donnees, {pos.x - precedent.x, pos.y - precedent.y, pos.z - precedent.z}, nullptr);
-    pointeurApi.bouton(donnees, entree.bouton, nullptr);
-    pointeurApi.boutons(donnees, entree.boutons, nullptr);
-    pointeurApi.clics(donnees, entree.nombreClics, nullptr);
-    pointeurApi.modificateurs(donnees, entree.modificateurs, nullptr);
-    const auto type = entree.type == Entree::Molette ? Entree::Deplace : entree.type;
-    const auto& fabrique = pointeurApi.evenements[static_cast<size_t>(type)];
-    void* args[]{donnees};
+    v.unityButtons = entryItem.buttons;
+    const auto prevItem = v.unityPositionKnown ? v.lastUnityPosition : pos;
+    pointerApi.position(dataBuf, pos, nullptr);
+    pointerApi.localPosition(dataBuf, pos, nullptr);
+    pointerApi.moveEvent(dataBuf, {pos.x - prevItem.x, pos.y - prevItem.y, pos.z - prevItem.z}, nullptr);
+    pointerApi.mouseBtn(dataBuf, entryItem.mouseBtn, nullptr);
+    pointerApi.buttons(dataBuf, entryItem.buttons, nullptr);
+    pointerApi.clicks(dataBuf, entryItem.clickCount, nullptr);
+    pointerApi.modifiers(dataBuf, entryItem.modifiers, nullptr);
+    const auto type = entryItem.type == InputKind::Wheel ? InputKind::Move : entryItem.type;
+    const auto& previousFactory = pointerApi.events[static_cast<size_t>(type)];
+    void* args[]{dataBuf};
     void* exception = nullptr;
-    void* evenement = pointeurApi.appelle(fabrique.cree, nullptr, args, &exception);
-    if (exception || !evenement) {
-        pointeurApi.relacheTous(id, nullptr);
-        v.boutonsUnity = 0;
+    void* evt = pointerApi.invoke(previousFactory.created, nullptr, args, &exception);
+    if (exception || !evt) {
+        pointerApi.releaseAllButtons(id, nullptr);
+        v.unityButtons = 0;
         return false;
     }
-    constexpr int immediat = 2;
-    bool consommeParUi = false;
-    EtatSourisUnity etatSourisAvant{};
+    constexpr int immediate = 2;
+    bool consumedByUi = false;
+    UnityMouseState prevMouseState{};
     // UI Toolkit reads evt.position for hover, so WM_MOUSEMOVE needs no InputState.Change calls.
-    const bool besoinSourisTemporaire = entree.type != Entree::Deplace || v.boutonsUnity != 0;
-    const bool sourisTemporaire = besoinSourisTemporaire && AppliqueEtatSourisTemporaire(s,
-        {entree.position.x, HauteurVue(s) - 1.0f - entree.position.y},
-        static_cast<std::uint16_t>(v.boutonsUnity), etatSourisAvant);
-    void* clavierSActif = claviers[s].peripherique ? vueApi.target(claviers[s].peripherique) : nullptr;
-    void* clavierAActif = claviers[s].clavierA ? vueApi.target(claviers[s].clavierA) : nullptr;
-    if (clavierSActif && apiClavierPrete) {
-        apiClavier.rendCourant(clavierSActif, nullptr);
-        claviers[s].restaureCourant = true;
+    const bool needsTempMouse = entryItem.type != InputKind::Move || v.unityButtons != 0;
+    const bool tempMouse = needsTempMouse && ApplyTemporaryMouseState(s,
+        {entryItem.position.x, ViewHeight(s) - 1.0f - entryItem.position.y},
+        static_cast<std::uint16_t>(v.unityButtons), prevMouseState);
+    void* sessionKeyboardActive = secondaryKeyboards[s].device ? viewApi.target(secondaryKeyboards[s].device) : nullptr;
+    void* hostKeyboardActive = secondaryKeyboards[s].hostKeyboard ? viewApi.target(secondaryKeyboards[s].hostKeyboard) : nullptr;
+    if (sessionKeyboardActive && keyboardApiReady) {
+        keyboardApi.makeCurrent(sessionKeyboardActive, nullptr);
+        secondaryKeyboards[s].restoreCurrent = true;
     }
-    const auto contexteAvant = EntreContexteVisuel(s, OrigineBascule::PointeurUi);
+    const auto prevContext = EnterVisualContext(s, SwitchOrigin::UiPointer);
     __try {
-        if (entree.type == Entree::Molette) {
-            constexpr float facteurMolette = 3.0f;
-            const Coordonnees3 delta{entree.molette.x * facteurMolette / WHEEL_DELTA,
-                                     -entree.molette.y * facteurMolette / WHEEL_DELTA, 0.0f};
-            if (void* molette = pointeurApi.creeMolette(&delta, evenement, nullptr)) {
-                pointeurApi.envoie(panneau, molette, immediat, nullptr);
-                if (pointeurApi.propagationArretee && pointeurApi.propagationArretee(molette, nullptr)) {
-                    consommeParUi = true;
+        if (entryItem.type == InputKind::Wheel) {
+            constexpr float wheelFactor = 3.0f;
+            const Vec3 delta{entryItem.wheel.x * wheelFactor / WHEEL_DELTA,
+                                     -entryItem.wheel.y * wheelFactor / WHEEL_DELTA, 0.0f};
+            if (void* wheel = pointerApi.createWheelEvent(&delta, evt, nullptr)) {
+                pointerApi.sendEvent(panelObj, wheel, immediate, nullptr);
+                if (pointerApi.isPropagationStopped && pointerApi.isPropagationStopped(wheel, nullptr)) {
+                    consumedByUi = true;
                 }
-                pointeurApi.appelle(pointeurApi.libereMolette, molette, nullptr, &exception);
+                pointerApi.invoke(pointerApi.releaseWheelEvent, wheel, nullptr, &exception);
             }
         } else {
-            pointeurApi.envoie(panneau, evenement, immediat, nullptr);
-            if (pointeurApi.propagationArretee && pointeurApi.propagationArretee(evenement, nullptr)) {
-                consommeParUi = true;
+            pointerApi.sendEvent(panelObj, evt, immediate, nullptr);
+            if (pointerApi.isPropagationStopped && pointerApi.isPropagationStopped(evt, nullptr)) {
+                consumedByUi = true;
             }
         }
     } __finally {
-        QuitteContexteVisuel(contexteAvant);
-        if (sourisTemporaire) RestaureEtatSouris(s, etatSourisAvant);
-        if (clavierAActif && apiClavierPrete && !FocusCarteSession(s)) {
-            apiClavier.rendCourant(clavierAActif, nullptr);
-            claviers[s].restaureCourant = false;
+        LeaveVisualContext(prevContext);
+        if (tempMouse) RestoreMouseState(s, prevMouseState);
+        if (hostKeyboardActive && keyboardApiReady && !SessionMapFocus(s)) {
+            keyboardApi.makeCurrent(hostKeyboardActive, nullptr);
+            secondaryKeyboards[s].restoreCurrent = false;
         }
     }
-    if (consommeParUi) {
-        if (entree.type == Entree::Annule) {
-            AnnuleAppuisCarte(s);
-        } else if (entree.type == Entree::Relache && entree.bouton >= 0
-                   && static_cast<size_t>(entree.bouton) < mondes[s].boutons.size()) {
-            mondes[s].boutons[entree.bouton].Relache(apiMonde.trame());
+    if (consumedByUi) {
+        if (entryItem.type == InputKind::Cancel) {
+            CancelMapPresses(s);
+        } else if (entryItem.type == InputKind::Release && entryItem.mouseBtn >= 0
+                   && static_cast<size_t>(entryItem.mouseBtn) < worlds[s].buttons.size()) {
+            worlds[s].buttons[entryItem.mouseBtn].Release(worldApi.frameCount());
         }
-        mondes[s].pointeurSurInterface = true;
+        worlds[s].pointerOverUi = true;
     } else {
-        OrienteEntreeCarte(s, panneau, {pos.x, pos.y}, entree);
+        RouteMapInput(s, panelObj, {pos.x, pos.y}, entryItem);
     }
-    pointeurApi.appelle(fabrique.libere, evenement, nullptr, &exception);
-    v.dernierePositionUnity = pos;
-    v.positionUnityConnue = entree.type != Entree::Annule;
+    pointerApi.invoke(previousFactory.released, evt, nullptr, &exception);
+    v.lastUnityPosition = pos;
+    v.unityPositionKnown = entryItem.type != InputKind::Cancel;
     return exception == nullptr;
 }
 
 
-void ActualiseClics(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& v = vues[s];
-    if (!v.nombreEntrees || !v.window) {
+void UpdateClicks(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& v = views[s];
+    if (!v.inputEventCount || !v.window) {
         return;
     }
-    const auto entrees = v.entrees;
-    const size_t nombre = v.nombreEntrees;
-    v.nombreEntrees = 0;
-    void* panneau = PanneauSecondaireCourant(s);
-    void* donnees = vueApi.target(v.donneesPointeurHandle);
-    if (!panneau || !donnees) {
-        for (size_t i = 0; v.window && i < nombre; ++i) {
-            OrienteEntreeCarte(s, nullptr, {}, entrees[i]);
+    const auto inputEvents = v.inputEvents;
+    const size_t itemCount = v.inputEventCount;
+    v.inputEventCount = 0;
+    void* panelObj = CurrentSecondaryPanel(s);
+    void* dataBuf = viewApi.target(v.pointerDataHandle);
+    if (!panelObj || !dataBuf) {
+        for (size_t i = 0; v.window && i < itemCount; ++i) {
+            RouteMapInput(s, nullptr, {}, inputEvents[i]);
         }
         return;
     }
-    for (size_t i = 0; v.window && i < nombre; ++i) {
-        if (!DistribuePointeur(s, panneau, donnees, entrees[i])) {
-            AnnuleAppuisCarte(s);
+    for (size_t i = 0; v.window && i < itemCount; ++i) {
+        if (!DispatchPointer(s, panelObj, dataBuf, inputEvents[i])) {
+            CancelMapPresses(s);
             Log("view=pointer_event_rejected");
             return;
         }

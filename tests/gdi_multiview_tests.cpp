@@ -13,17 +13,17 @@ COLORREF Marker(int slot, int buffer, bool bottom) {
 }
 
 void CreateView(int slot, bool topDown) {
-    auto& view = vues[slot];
+    auto& view = views[slot];
     auto& header = view.bitmap.bmiHeader;
     header.biSize = sizeof(header);
     header.biWidth = 8;
     header.biHeight = topDown ? -4 : 4;
     header.biPlanes = 1;
     header.biBitCount = 32;
-    CHECK(AssureTamponsDib(slot));
+    CHECK(EnsureViewDibBuffers(slot));
     for (int buffer = 0; buffer < 2; ++buffer) {
         // Write the DIB memory directly, independently of the GDI drawing path.
-        auto* pixels = static_cast<DWORD*>(view.tampons[buffer].pixels);
+        auto* pixels = static_cast<DWORD*>(view.dibBuffers[buffer].pixels);
         for (int y = 0; y < 4; ++y) {
             const auto color = Marker(slot, buffer, topDown ? y >= 2 : y < 2);
             const DWORD bgra = (DWORD{GetRValue(color)} << 16) | (DWORD{GetGValue(color)} << 8) | GetBValue(color);
@@ -40,9 +40,9 @@ void RunCycle(int count, bool topDown, HDC destination) {
     constexpr RECT square{0, 0, 16, 16};
     constexpr RECT wide{0, 0, 24, 4};
     for (int slot = 1; slot <= count; ++slot) {
-        auto& view = vues[slot];
+        auto& view = views[slot];
         CHECK(PatBlt(destination, 0, 0, 24, 16, WHITENESS));
-        PeintImageVue(slot, destination, native, true);
+        PaintViewImage(slot, destination, native, true);
         CHECK(GetPixel(destination, 5, 5) == Black && GetPixel(destination, 0, 0) == Background);
         view.hasFrame = true;
     }
@@ -51,26 +51,26 @@ void RunCycle(int count, bool topDown, HDC destination) {
     for (int pass = 0; pass < 6; ++pass) {
         for (int slot = count; slot > 0; --slot) {
             const int buffer = (pass + slot) % 2;
-            vues[slot].tamponAffiche = buffer;
+            views[slot].displayedBuffer = buffer;
             const auto top = Marker(slot, buffer, false);
             const auto bottom = Marker(slot, buffer, true);
-            PeintImageVue(slot, destination, native, false);
+            PaintViewImage(slot, destination, native, false);
             CHECK(GetPixel(destination, 4, 4) == top && GetPixel(destination, 11, 7) == bottom);
-            PeintImageVue(slot, destination, square, true);
+            PaintViewImage(slot, destination, square, true);
             CHECK(GetPixel(destination, 0, 3) == Black && GetPixel(destination, 15, 12) == Black);
             CHECK(GetPixel(destination, 0, 4) == top && GetPixel(destination, 15, 11) == bottom);
-            PeintImageVue(slot, destination, wide, true);
+            PaintViewImage(slot, destination, wide, true);
             CHECK(GetPixel(destination, 7, 0) == Black && GetPixel(destination, 16, 3) == Black);
             CHECK(GetPixel(destination, 8, 0) == top && GetPixel(destination, 15, 3) == bottom);
         }
     }
     for (int slot = 1; slot <= count; ++slot) {
-        LibereTamponsDib(slot);
-        vues[slot] = {};
-        PeintImageVue(slot, destination, square, true);
+        ReleaseViewDibBuffers(slot);
+        views[slot] = {};
+        PaintViewImage(slot, destination, square, true);
         CHECK(GetPixel(destination, 8, 8) == Black);
         if (slot < count) {
-            PeintImageVue(count, destination, native, true);
+            PaintViewImage(count, destination, native, true);
             CHECK(GetPixel(destination, 5, 4) == Marker(count, (5 + count) % 2, false));
         }
     }
@@ -88,9 +88,9 @@ int main() {
     target.bmiHeader.biBitCount = 32;
     DibBuffers buffers{};
     CHECK(EnsureDibBuffers(buffers, target, CreateDIBSection));
-    for (int count : {1, 5, MAX_SECONDAIRES}) {
-        RunCycle(count, true, buffers[0].dessin);
-        RunCycle(count, false, buffers[0].dessin);
+    for (int count : {1, 5, MAX_SECONDARY_SESSIONS}) {
+        RunCycle(count, true, buffers[0].draw);
+        RunCycle(count, false, buffers[0].draw);
     }
     ReleaseDibBuffers(buffers);
     CHECK(GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) == baseline);

@@ -9,33 +9,33 @@ namespace shared_engine {
 
 struct ViewBindings {
     bool initialized;
-    void* champDqusEvh;        // Dictionary<long, CancellationTokenSource>
-    void* champDqutEvh;        // Aggressive monsters
-    void* champDquuEvh;        // Orientation cancellation source
-    void* champDqusEntries;
-    void* champDqusCount;
-    std::int32_t tailleEntreeDqus;
-    std::size_t offsetHashDqus;
-    std::size_t offsetValueDqus;
-    const void* methodeDqusClear;
-    const void* methodeDqutClear;
+    void* evhDqusField;        // Dictionary<long, CancellationTokenSource>
+    void* evhDqutField;        // Aggressive monsters
+    void* evhDquuField;        // Orientation cancellation source
+    void* dqusEntriesField;
+    void* dqusCountField;
+    std::int32_t dqusEntryStride;
+    std::size_t dqusHashOffset;
+    std::size_t dqusValueOffset;
+    const void* dqusClearMethod;
+    const void* dqutClearMethod;
     void (*cancelCts)(void*, const void*);
-    void* champDraiEwm;        // Dictionary<long, EntityIconContainer>
-    void* champDraiEntries;
-    void* champDraiCount;
-    std::int32_t tailleEntreeDrai;
-    std::size_t offsetHashDrai;
-    std::size_t offsetKeyDrai;
+    void* ewmDraiField;        // Dictionary<long, EntityIconContainer>
+    void* draiEntriesField;
+    void* draiCountField;
+    std::int32_t draiEntryStride;
+    std::size_t draiHashOffset;
+    std::size_t draiKeyOffset;
     void (*removeIconEntityEwm)(void*, std::int64_t, const void*);
-    void* classeBus;
-    void* classeExt;
-    void* champBusExt;
-    void* champBusFxw;
-    void* champBusFyu;
-    void* champBusSpellList;
-    void* champBusZoneDeplacement;
-    void* champBusAuthPz;
-    void* (*manipulateurTarget)(void*, const void*);
+    void* busClass;
+    void* extClass;
+    void* extBusField;
+    void* fxwBusField;
+    void* fyuBusField;
+    void* spellListBusField;
+    void* moveZoneBusField;
+    void* authPzBusField;
+    void* (*manipulatorTarget)(void*, const void*);
 };
 
 inline ViewBindings viewBindings{};

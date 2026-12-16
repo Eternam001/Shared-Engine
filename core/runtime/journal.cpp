@@ -7,7 +7,7 @@ namespace shared_engine {
 namespace {
 
 HANDLE journal = INVALID_HANDLE_VALUE;
-SRWLOCK verrouJournal = SRWLOCK_INIT;
+SRWLOCK journalLock = SRWLOCK_INIT;
 INIT_ONCE journalOnce = INIT_ONCE_STATIC_INIT;
 
 BOOL CALLBACK InitializeJournal(PINIT_ONCE, PVOID, PVOID*) noexcept {
@@ -19,9 +19,9 @@ BOOL CALLBACK InitializeJournal(PINIT_ONCE, PVOID, PVOID*) noexcept {
     const HANDLE opened = OpenProcessLog(moduleHandle, config, config.journalFilenameFmt);
     if (opened == INVALID_HANDLE_VALUE) return FALSE;
     WriteLogLine(opened, CoreBuildLogLine, config.timestampLogEvents);
-    AcquireSRWLockExclusive(&verrouJournal);
+    AcquireSRWLockExclusive(&journalLock);
     journal = opened;
-    ReleaseSRWLockExclusive(&verrouJournal);
+    ReleaseSRWLockExclusive(&journalLock);
     return TRUE;
 }
 
@@ -29,15 +29,15 @@ BOOL CALLBACK InitializeJournal(PINIT_ONCE, PVOID, PVOID*) noexcept {
 
 void Log(const char* message) {
     if (!message) return;
-    AcquireSRWLockExclusive(&verrouJournal);
+    AcquireSRWLockExclusive(&journalLock);
     WriteLogLine(journal, message, GetHostConfig().timestampLogEvents);
-    ReleaseSRWLockExclusive(&verrouJournal);
+    ReleaseSRWLockExclusive(&journalLock);
 }
 
 void TryLog(const char* message) noexcept {
-    if (!TryAcquireSRWLockExclusive(&verrouJournal)) return;
+    if (!TryAcquireSRWLockExclusive(&journalLock)) return;
     WriteLogLine(journal, message, GetHostConfig().timestampLogEvents);
-    ReleaseSRWLockExclusive(&verrouJournal);
+    ReleaseSRWLockExclusive(&journalLock);
 }
 
 void OpenJournal() {

@@ -17,58 +17,58 @@ namespace shared_engine {
 
 namespace {
 
-constexpr std::size_t NB_SECTIONS = static_cast<std::size_t>(SectionPerf::Nombre);
-constexpr std::size_t NB_ORIGINES_BASCULE = static_cast<std::size_t>(OrigineBascule::Nombre);
-constexpr std::size_t NB_ORIGINES_SYNCHRO = static_cast<std::size_t>(OrigineSynchroCouches::Nombre);
-constexpr std::uint64_t SEUIL_PIC_US = 28000;
-constexpr std::uint64_t SEUIL_PIC_FORT_US = 50000;
+constexpr std::size_t NB_SECTIONS = static_cast<std::size_t>(PerfSection::Count);
+constexpr std::size_t kSwitchOriginCount = static_cast<std::size_t>(SwitchOrigin::Count);
+constexpr std::size_t kLayerSyncOriginCount = static_cast<std::size_t>(LayerSyncOrigin::Count);
+constexpr std::uint64_t kSpikeThresholdUs = 28000;
+constexpr std::uint64_t kMajorSpikeThresholdUs = 50000;
 
-struct EtatPerf {
-    HANDLE fichier = INVALID_HANDLE_VALUE;
-    std::uint64_t frequence = 0;
+struct PerfState {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    std::uint64_t perfFreq = 0;
     std::atomic<bool> active{false};
-    bool initialise = false;
+    bool initializedFlag = false;
 
     // Only the main thread updates frame state.
     std::uint64_t firstFrameTicks = 0;
-    std::uint64_t debutTramePrecedente = 0;
+    std::uint64_t prevFrameStart = 0;
     std::uint64_t previousThreadCpu = 0;
     FrameIntervals<NB_SECTIONS> sections{};
     std::uint64_t previousReportUs = 0;
     unsigned limitedFrames = 0;
     FrameWaitGap waitGap{};
-    std::array<std::uint32_t, NB_SECTIONS> trameAppels{};
-    std::uint32_t trameBascules = 0;
+    std::array<std::uint32_t, NB_SECTIONS> frameCalls{};
+    std::uint32_t frameSwitches = 0;
 
     // Five-second reporting window.
-    std::uint64_t debutFenetreTicks = 0;
-    std::uint32_t nbTrames = 0;
-    std::array<std::uint32_t, 10> nbTramesParFocus{}; // 0..8 = A..I, 9 = no game window focused
-    int dernierNbFenetres = 1;
-    int dernierNbVisibles = 1;
-    std::uint64_t dernierCpu100ns = 0;
-    unsigned nbCoeursLogiques = 1;
+    std::uint64_t windowStartTicks = 0;
+    std::uint32_t frameSamples = 0;
+    std::array<std::uint32_t, 10> framesByFocus{}; // 0..8 = A..I, 9 = no game window focused
+    int lastWindowCount = 1;
+    int lastVisibleCount = 1;
+    std::uint64_t lastCpu100ns = 0;
+    unsigned logicalCoreCount = 1;
     std::int64_t (*gcHeapSize)() = nullptr;
     std::int64_t (*gcUsedSize)() = nullptr;
     bool (*gcIsIncremental)() = nullptr;
     std::int64_t (*gcMaxSliceNs)() = nullptr;
-    std::int64_t dernierGcUsed = 0;
-    std::uint32_t nbPics28 = 0;
-    std::uint32_t nbPics50 = 0;
+    std::int64_t lastGcUsed = 0;
+    std::uint32_t spikes28Count = 0;
+    std::uint32_t spikes50Count = 0;
     SpikeBudget spikes{};
     ManagedDrop largestDrop{};
     RetentionSampler retention;
-    std::uint32_t totalBascules = 0;
-    std::uint32_t maxBasculesTrame = 0;
+    std::uint32_t totalSwitches = 0;
+    std::uint32_t maxSwitchesPerFrame = 0;
     FrameTimes frameTimes;
-    std::uint64_t sommeDtUs = 0;
+    std::uint64_t sumDtUs = 0;
     std::uint32_t maxDtUs = 0;
 
-    std::array<std::uint64_t, NB_SECTIONS> fenetreTicks{};
-    std::array<std::uint64_t, NB_SECTIONS> fenetreMaxTrameTicks{};
-    std::array<std::uint32_t, NB_SECTIONS> fenetreAppels{};
-    std::array<std::uint32_t, NB_ORIGINES_BASCULE> basculesParOrigine{};
-    std::array<std::uint32_t, NB_ORIGINES_SYNCHRO> synchrosParOrigine{};
+    std::array<std::uint64_t, NB_SECTIONS> windowTicks{};
+    std::array<std::uint64_t, NB_SECTIONS> windowMaxFrameTicks{};
+    std::array<std::uint32_t, NB_SECTIONS> windowCalls{};
+    std::array<std::uint32_t, kSwitchOriginCount> switchesByOrigin{};
+    std::array<std::uint32_t, kLayerSyncOriginCount> syncsByOrigin{};
 
     // The D3D12 render thread updates these counters concurrently.
     std::atomic<std::uint64_t> rtTotalTicks{0};
@@ -91,49 +91,49 @@ struct EtatPerf {
     StallModuleTable samplerModules{};
 };
 
-EtatPerf perf{};
+PerfState perf{};
 std::atomic_flag frameThreadClaimed = ATOMIC_FLAG_INIT;
 thread_local bool frameThread = false;
 
-const char* NomPhasePerf(std::size_t phase) noexcept {
+const char* PerfPhaseName(std::size_t phase) noexcept {
     if (phase == FrameWaitGap::FrameBoundary) return "frame";
-    switch (static_cast<SectionPerf>(phase)) {
-    case SectionPerf::BasculeStatiques: return "sw_stat";
-    case SectionPerf::BasculeFabrique: return "sw_fab";
-    case SectionPerf::BasculeSouris: return "sw_sou";
-    case SectionPerf::BasculeTotale: return "sw";
-    case SectionPerf::SynchroCouchesB: return "syncB";
-    case SectionPerf::SynchroPoolA: return "poolA";
-    case SectionPerf::SelectionCellules: return "selCell";
-    case SectionPerf::MondePhysique: return "physB";
-    case SectionPerf::TickB: return "tickB";
-    case SectionPerf::RenduCameraA: return "camA";
-    case SectionPerf::RenduCameraB: return "camB";
-    case SectionPerf::RenduPanneauB: return "uiB";
-    case SectionPerf::CompositeurA: return "compA";
-    case SectionPerf::CompositeurB: return "compB";
-    case SectionPerf::SynchroEntitesActives: return "syncEnt";
-    case SectionPerf::MapLoad: return "map_load";
-    case SectionPerf::DeferredPopulation: return "def_pop";
-    case SectionPerf::UiLoad: return "ui_load";
-    case SectionPerf::NetGzk: return "net_gzk";
-    case SectionPerf::EntPop: return "ent_pop";
-    case SectionPerf::AssetCleanup: return "asset_clean";
-    case SectionPerf::PreFrame: return "pre_frame";
-    case SectionPerf::PresentViews: return "present";
-    case SectionPerf::Nombre: break;
+    switch (static_cast<PerfSection>(phase)) {
+    case PerfSection::StaticsSwitch: return "sw_stat";
+    case PerfSection::FactorySwitch: return "sw_fab";
+    case PerfSection::MouseSwitch: return "sw_sou";
+    case PerfSection::TotalSwitch: return "sw";
+    case PerfSection::SecondaryLayerSync: return "syncB";
+    case PerfSection::HostPoolSync: return "poolA";
+    case PerfSection::CellSelection: return "selCell";
+    case PerfSection::PhysicsWorld: return "physB";
+    case PerfSection::TickB: return "tickB";
+    case PerfSection::HostCameraRender: return "camA";
+    case PerfSection::SecondaryCameraRender: return "camB";
+    case PerfSection::SecondaryPanelRender: return "uiB";
+    case PerfSection::HostCompositor: return "compA";
+    case PerfSection::SecondaryCompositor: return "compB";
+    case PerfSection::ActiveEntitiesSync: return "syncEnt";
+    case PerfSection::MapLoad: return "map_load";
+    case PerfSection::DeferredPopulation: return "def_pop";
+    case PerfSection::UiLoad: return "ui_load";
+    case PerfSection::NetGzk: return "net_gzk";
+    case PerfSection::EntPop: return "ent_pop";
+    case PerfSection::AssetCleanup: return "asset_clean";
+    case PerfSection::PreFrame: return "pre_frame";
+    case PerfSection::PresentViews: return "present";
+    case PerfSection::Count: break;
     }
     return "?";
 }
 
-void EcritPerf(const char* ligne) {
-    WriteLogLine(perf.fichier, ligne, GetHostConfig().timestampLogEvents);
+void WritePerfLine(const char* lineBuf) {
+    WriteLogLine(perf.file, lineBuf, GetHostConfig().timestampLogEvents);
 }
 
 std::uint64_t TicksEnUs(std::uint64_t ticks);
 
 #ifdef _WIN64
-std::size_t CapturePileThreadPrincipal(std::uint64_t expectedSeq, std::uintptr_t* outFrames, std::size_t maxFrames) noexcept {
+std::size_t CaptureMainThreadStack(std::uint64_t expectedSeq, std::uintptr_t* outFrames, std::size_t maxFrames) noexcept {
     if (!perf.samplerMainThread || !outFrames || maxFrames == 0) return 0;
     const DWORD susp = SuspendThread(perf.samplerMainThread);
     if (susp == static_cast<DWORD>(-1)) return 0;
@@ -165,13 +165,13 @@ DWORD WINAPI ThreadSamplerStall(LPVOID) {
         const std::uint64_t startTicks = perf.samplerFrameStartTicks.load(std::memory_order_acquire);
         const std::uint64_t seq = perf.samplerFrameSeq.load(std::memory_order_acquire);
         if (!startTicks || !seq) continue;
-        const std::uint64_t nowTicks = PerfHorloge();
+        const std::uint64_t nowTicks = PerfClock();
         if (nowTicks <= startTicks) continue;
         const std::uint64_t stallMs = TicksEnUs(nowTicks - startTicks) / 1000ULL;
         const std::uint64_t nowMs = GetTickCount64();
         if (!state.ShouldSample(seq, stallMs, nowMs)) continue;
 
-        const std::size_t depth = CapturePileThreadPrincipal(seq, frames.data(), frames.size());
+        const std::size_t depth = CaptureMainThreadStack(seq, frames.data(), frames.size());
         if (depth == 0) continue;
         state.RecordSample(seq, nowMs);
 
@@ -180,12 +180,12 @@ DWORD WINAPI ThreadSamplerStall(LPVOID) {
             ? TicksEnUs(nowTicks - firstTicks) / 1000ULL : 0ULL;
         FormatStallStackLine(line, sizeof(line), seq, stallMs, elapsedMs,
                              perf.samplerModules, frames.data(), depth);
-        EcritPerf(line);
+        WritePerfLine(line);
     }
     return 0;
 }
 
-void DemarreSamplerStall() noexcept {
+void StartStallSampler() noexcept {
     if (perf.samplerThread || !perf.active.load(std::memory_order_acquire)) return;
     HANDLE hMain = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
                               FALSE, GetCurrentThreadId());
@@ -210,7 +210,7 @@ void DemarreSamplerStall() noexcept {
     perf.samplerThread = hThread;
 }
 
-void ArreteSamplerStall() noexcept {
+void StopStallSampler() noexcept {
     perf.samplerStop.store(true, std::memory_order_release);
     if (perf.samplerStopEvent) SetEvent(perf.samplerStopEvent);
     if (perf.samplerThread) {
@@ -230,53 +230,53 @@ void ArreteSamplerStall() noexcept {
     perf.samplerFrameSeq.store(0, std::memory_order_release);
 }
 #else
-void DemarreSamplerStall() noexcept {}
-void ArreteSamplerStall() noexcept {}
+void StartStallSampler() noexcept {}
+void StopStallSampler() noexcept {}
 #endif
 
 std::uint64_t TicksEnUs(std::uint64_t ticks) {
-    if (!perf.frequence) return 0;
+    if (!perf.perfFreq) return 0;
     // Split whole seconds before scaling to avoid overflowing the tick count.
-    const std::uint64_t sec = ticks / perf.frequence;
-    const std::uint64_t reste = ticks % perf.frequence;
-    return sec * 1000000ULL + (reste * 1000000ULL) / perf.frequence;
+    const std::uint64_t sec = ticks / perf.perfFreq;
+    const std::uint64_t remainingBytes = ticks % perf.perfFreq;
+    return sec * 1000000ULL + (remainingBytes * 1000000ULL) / perf.perfFreq;
 }
 
-void MetAJourMaxAtomique(std::atomic<std::uint64_t>& cible, std::uint64_t valeur) {
-    auto actuel = cible.load(std::memory_order_relaxed);
-    while (valeur > actuel && !cible.compare_exchange_weak(actuel, valeur, std::memory_order_relaxed)) {}
+void UpdateAtomicMax(std::atomic<std::uint64_t>& destTarget, std::uint64_t fieldVal) {
+    auto currItem = destTarget.load(std::memory_order_relaxed);
+    while (fieldVal > currItem && !destTarget.compare_exchange_weak(currItem, fieldVal, std::memory_order_relaxed)) {}
 }
 
 std::uint64_t CpuTime100ns(bool thread) {
-    FILETIME creation{}, sortie{}, noyau{}, utilisateur{};
+    FILETIME creation{}, output{}, kernelTime{}, user{};
     const BOOL ok = thread
-        ? GetThreadTimes(GetCurrentThread(), &creation, &sortie, &noyau, &utilisateur)
-        : GetProcessTimes(GetCurrentProcess(), &creation, &sortie, &noyau, &utilisateur);
+        ? GetThreadTimes(GetCurrentThread(), &creation, &output, &kernelTime, &user)
+        : GetProcessTimes(GetCurrentProcess(), &creation, &output, &kernelTime, &user);
     if (!ok) return 0;
     ULARGE_INTEGER k{}, u{};
-    k.LowPart = noyau.dwLowDateTime;
-    k.HighPart = noyau.dwHighDateTime;
-    u.LowPart = utilisateur.dwLowDateTime;
-    u.HighPart = utilisateur.dwHighDateTime;
+    k.LowPart = kernelTime.dwLowDateTime;
+    k.HighPart = kernelTime.dwHighDateTime;
+    u.LowPart = user.dwLowDateTime;
+    u.HighPart = user.dwHighDateTime;
     return k.QuadPart + u.QuadPart;
 }
 
-void EmetRapportFenetre(std::uint64_t maintenant, int cadenceCible, int vsync) {
-    if (perf.nbTrames == 0) return;
-    const double dureeSec = static_cast<double>(maintenant - perf.debutFenetreTicks) / static_cast<double>(perf.frequence);
-    const double fps = dureeSec > 0.01 ? static_cast<double>(perf.nbTrames) / dureeSec : 0.0;
+void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
+    if (perf.frameSamples == 0) return;
+    const double durationSec = static_cast<double>(nowTick - perf.windowStartTicks) / static_cast<double>(perf.perfFreq);
+    const double fps = durationSec > 0.01 ? static_cast<double>(perf.frameSamples) / durationSec : 0.0;
 
     const auto [p50, p95, p99] = perf.frameTimes.Finish();
-    const double dtMoyMs = static_cast<double>(perf.sommeDtUs) / (1000.0 * static_cast<double>(perf.nbTrames));
-    std::size_t meilleurIdx = 9;
-    std::uint32_t meilleurCompte = 0;
-    for (std::size_t i = 0; i < perf.nbTramesParFocus.size(); ++i) {
-        if (perf.nbTramesParFocus[i] > meilleurCompte) {
-            meilleurCompte = perf.nbTramesParFocus[i];
-            meilleurIdx = i;
+    const double dtMoyMs = static_cast<double>(perf.sumDtUs) / (1000.0 * static_cast<double>(perf.frameSamples));
+    std::size_t bestIdx = 9;
+    std::uint32_t bestSlot = 0;
+    for (std::size_t i = 0; i < perf.framesByFocus.size(); ++i) {
+        if (perf.framesByFocus[i] > bestSlot) {
+            bestSlot = perf.framesByFocus[i];
+            bestIdx = i;
         }
     }
-    const char focusDominant = (meilleurIdx < 9) ? static_cast<char>('A' + meilleurIdx) : '-';
+    const char focusDominant = (bestIdx < 9) ? static_cast<char>('A' + bestIdx) : '-';
 
     // Process-wide memory and CPU usage across all views.
     double ramWsMb = -1.0, ramPrivMb = -1.0, residentPrivateMb = -1.0;
@@ -300,10 +300,10 @@ void EmetRapportFenetre(std::uint64_t maintenant, int cadenceCible, int vsync) {
     }
     DWORD handles = 0;
     const bool haveHandles = GetProcessHandleCount(GetCurrentProcess(), &handles) != FALSE;
-    const std::uint64_t cpuCourant = CpuTime100ns(false);
-    const auto [cpuNormPct, cpuTotalPct] = MeasureCpu(perf.dernierCpu100ns, cpuCourant,
-                                                      dureeSec, perf.nbCoeursLogiques);
-    perf.dernierCpu100ns = cpuCourant;
+    const std::uint64_t currentCpu = CpuTime100ns(false);
+    const auto [cpuNormPct, cpuTotalPct] = MeasureCpu(perf.lastCpu100ns, currentCpu,
+                                                      durationSec, perf.logicalCoreCount);
+    perf.lastCpu100ns = currentCpu;
 
     const std::uint32_t rtFrames = perf.rtFrames.exchange(0, std::memory_order_relaxed);
     const std::uint32_t gpuBusySkips = perf.rtGpuBusySkips.exchange(0, std::memory_order_relaxed);
@@ -313,160 +313,160 @@ void EmetRapportFenetre(std::uint64_t maintenant, int cadenceCible, int vsync) {
     const std::uint64_t rtMaxUs = TicksEnUs(perf.rtMaxTotalTicks.exchange(0, std::memory_order_relaxed));
     const std::uint64_t rtMaxPresentUs = TicksEnUs(perf.rtMaxPresentTicks.exchange(0, std::memory_order_relaxed));
 
-    auto moyUs = [](SectionPerf s) -> double {
+    auto moyUs = [](PerfSection s) -> double {
         const auto i = static_cast<std::size_t>(s);
-        return perf.nbTrames ? static_cast<double>(TicksEnUs(perf.fenetreTicks[i])) / static_cast<double>(perf.nbTrames) : 0.0;
+        return perf.frameSamples ? static_cast<double>(TicksEnUs(perf.windowTicks[i])) / static_cast<double>(perf.frameSamples) : 0.0;
     };
-    auto maxUs = [](SectionPerf s) -> std::uint64_t {
-        return TicksEnUs(perf.fenetreMaxTrameTicks[static_cast<std::size_t>(s)]);
+    auto maxUs = [](PerfSection s) -> std::uint64_t {
+        return TicksEnUs(perf.windowMaxFrameTicks[static_cast<std::size_t>(s)]);
     };
-    auto appels = [](SectionPerf s) -> std::uint32_t {
-        return perf.fenetreAppels[static_cast<std::size_t>(s)];
+    auto callCount = [](PerfSection s) -> std::uint32_t {
+        return perf.windowCalls[static_cast<std::size_t>(s)];
     };
 
     const double gcHeapMb = perf.gcHeapSize ? static_cast<double>(perf.gcHeapSize()) / (1024.0 * 1024.0) : 0.0;
-    const double gcUsedMb = perf.gcUsedSize ? static_cast<double>(perf.dernierGcUsed) / (1024.0 * 1024.0) : 0.0;
+    const double gcUsedMb = perf.gcUsedSize ? static_cast<double>(perf.lastGcUsed) / (1024.0 * 1024.0) : 0.0;
 
-    LogSample sample(perf.fichier, GetHostConfig().timestampLogEvents);
-    char ligne[1024]{};
-    _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+    LogSample sample(perf.file, GetHostConfig().timestampLogEvents);
+    char lineBuf[1024]{};
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "PERF_WIN wins=%d vis=%d focus=%c trames=%u fps=%.1f dt_ms(avg=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f) "
         "pics(>28ms=%u >50ms=%u) target=%d vsync=%d RAM_MB(ws=%.0f priv=%.0f) GC_MB(heap=%.0f used=%.0f) CPU(proc=%.1f%% cores=%.1f%%) elapsed_ms=%llu "
         "private_ws_mb=%.0f handles=%ld omitted_spikes=%u limited_frames=%u",
-        perf.dernierNbFenetres, perf.dernierNbVisibles, focusDominant, perf.nbTrames, fps, dtMoyMs,
+        perf.lastWindowCount, perf.lastVisibleCount, focusDominant, perf.frameSamples, fps, dtMoyMs,
         p50 / 1000.0, p95 / 1000.0, p99 / 1000.0, perf.maxDtUs / 1000.0,
-        perf.nbPics28, perf.nbPics50, cadenceCible, vsync,
-        ramWsMb, ramPrivMb, gcHeapMb, gcUsedMb, cpuNormPct, cpuTotalPct, TicksEnUs(maintenant - perf.firstFrameTicks) / 1000,
+        perf.spikes28Count, perf.spikes50Count, targetFrameRate, vsync,
+        ramWsMb, ramPrivMb, gcHeapMb, gcUsedMb, cpuNormPct, cpuTotalPct, TicksEnUs(nowTick - perf.firstFrameTicks) / 1000,
         residentPrivateMb, haveHandles ? static_cast<long>(handles) : -1L, perf.spikes.omitted, perf.limitedFrames);
-    sample.Append(ligne);
+    sample.Append(lineBuf);
 
     const auto& drop = perf.largestDrop;
     if (drop.bytes) {
-        _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+        _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
             "  MANAGED_DROP decrease_mb=%.1f remaining_mb=%.1f frame_ms=%.2f thread_cpu_ms=%.2f",
             static_cast<double>(drop.bytes) / 1048576.0, static_cast<double>(drop.remaining) / 1048576.0,
             static_cast<double>(drop.frameUs) / 1000.0, drop.threadMs);
-        sample.Append(ligne);
+        sample.Append(lineBuf);
     }
 
-    const double swParTrame = static_cast<double>(perf.totalBascules) / static_cast<double>(perf.nbTrames);
-    _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+    const double switchesPerFrame = static_cast<double>(perf.totalSwitches) / static_cast<double>(perf.frameSamples);
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "  CPU_US/trame bascule=%.0f(max=%llu sw=%.1f/f maxSw=%u | stat=%.0f fab=%.0f sou=%.0f) "
         "syncB=%.0f(n=%u max=%llu) poolA=%.0f(n=%u max=%llu) selCell=%.0f(n=%u max=%llu) "
         "syncEnt=%.0f(n=%u max=%llu)",
-        moyUs(SectionPerf::BasculeTotale), maxUs(SectionPerf::BasculeTotale), swParTrame, perf.maxBasculesTrame,
-        moyUs(SectionPerf::BasculeStatiques), moyUs(SectionPerf::BasculeFabrique), moyUs(SectionPerf::BasculeSouris),
-        moyUs(SectionPerf::SynchroCouchesB), appels(SectionPerf::SynchroCouchesB), maxUs(SectionPerf::SynchroCouchesB),
-        moyUs(SectionPerf::SynchroPoolA), appels(SectionPerf::SynchroPoolA), maxUs(SectionPerf::SynchroPoolA),
-        moyUs(SectionPerf::SelectionCellules), appels(SectionPerf::SelectionCellules), maxUs(SectionPerf::SelectionCellules),
-        moyUs(SectionPerf::SynchroEntitesActives), appels(SectionPerf::SynchroEntitesActives), maxUs(SectionPerf::SynchroEntitesActives));
-    sample.Append(ligne);
+        moyUs(PerfSection::TotalSwitch), maxUs(PerfSection::TotalSwitch), switchesPerFrame, perf.maxSwitchesPerFrame,
+        moyUs(PerfSection::StaticsSwitch), moyUs(PerfSection::FactorySwitch), moyUs(PerfSection::MouseSwitch),
+        moyUs(PerfSection::SecondaryLayerSync), callCount(PerfSection::SecondaryLayerSync), maxUs(PerfSection::SecondaryLayerSync),
+        moyUs(PerfSection::HostPoolSync), callCount(PerfSection::HostPoolSync), maxUs(PerfSection::HostPoolSync),
+        moyUs(PerfSection::CellSelection), callCount(PerfSection::CellSelection), maxUs(PerfSection::CellSelection),
+        moyUs(PerfSection::ActiveEntitiesSync), callCount(PerfSection::ActiveEntitiesSync), maxUs(PerfSection::ActiveEntitiesSync));
+    sample.Append(lineBuf);
 
-    _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "  FRAME_US/trame compA=%.0f compB=%.0f camA=%.0f camB=%.0f uiB=%.0f(max=%llu) physB=%.0f tickB=%.0f | "
         "D3D12_RT(n=%u skip=%u avg=%.0fus max=%lluus fence=0/0us pres=%.0fus maxP=%lluus) "
         "gpu_busy=%u map_load=%.0f(max=%llu) deferred_population=%.0f(max=%llu) "
         "ui_load=%.0f(max=%llu) net_gzk=%.0f(max=%llu) ent_pop=%.0f(max=%llu) asset_clean=%.0f(max=%llu)",
-        moyUs(SectionPerf::CompositeurA), moyUs(SectionPerf::CompositeurB),
-        moyUs(SectionPerf::RenduCameraA), moyUs(SectionPerf::RenduCameraB),
-        moyUs(SectionPerf::RenduPanneauB), maxUs(SectionPerf::RenduPanneauB),
-        moyUs(SectionPerf::MondePhysique), moyUs(SectionPerf::TickB),
+        moyUs(PerfSection::HostCompositor), moyUs(PerfSection::SecondaryCompositor),
+        moyUs(PerfSection::HostCameraRender), moyUs(PerfSection::SecondaryCameraRender),
+        moyUs(PerfSection::SecondaryPanelRender), maxUs(PerfSection::SecondaryPanelRender),
+        moyUs(PerfSection::PhysicsWorld), moyUs(PerfSection::TickB),
         rtFrames, rtSkips,
         rtFrames ? static_cast<double>(rtTotalUs) / static_cast<double>(rtFrames) : 0.0,
         rtMaxUs,
         rtFrames ? static_cast<double>(rtPresentUs) / static_cast<double>(rtFrames) : 0.0,
         rtMaxPresentUs, gpuBusySkips,
-        moyUs(SectionPerf::MapLoad), maxUs(SectionPerf::MapLoad),
-        moyUs(SectionPerf::DeferredPopulation), maxUs(SectionPerf::DeferredPopulation),
-        moyUs(SectionPerf::UiLoad), maxUs(SectionPerf::UiLoad),
-        moyUs(SectionPerf::NetGzk), maxUs(SectionPerf::NetGzk),
-        moyUs(SectionPerf::EntPop), maxUs(SectionPerf::EntPop),
-        moyUs(SectionPerf::AssetCleanup), maxUs(SectionPerf::AssetCleanup));
-    sample.Append(ligne);
+        moyUs(PerfSection::MapLoad), maxUs(PerfSection::MapLoad),
+        moyUs(PerfSection::DeferredPopulation), maxUs(PerfSection::DeferredPopulation),
+        moyUs(PerfSection::UiLoad), maxUs(PerfSection::UiLoad),
+        moyUs(PerfSection::NetGzk), maxUs(PerfSection::NetGzk),
+        moyUs(PerfSection::EntPop), maxUs(PerfSection::EntPop),
+        moyUs(PerfSection::AssetCleanup), maxUs(PerfSection::AssetCleanup));
+    sample.Append(lineBuf);
 
-    _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "  BASCULES_ORIG comp=%u loc=%u net=%u gzk=%u map=%u cam=%u ui=%u cell=%u cbt=%u aut=%u | "
         "SYNC_ORIG sceneAct=%u rac=%u auto=%u vue=%u ent=%u tmr=%u",
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::CycleCompositeur)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::EvenementLocal)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::EvenementReseau)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::AutomateReseau)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::MiseAJourCarte)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::RenduCamera)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::PointeurUi)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::SelectionCellules)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::Combat)],
-        perf.basculesParOrigine[static_cast<std::size_t>(OrigineBascule::Autres)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::SceneActive)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::RacineCarte)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::AutomateCarte)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::InstanceVue)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::EntiteB)],
-        perf.synchrosParOrigine[static_cast<std::size_t>(OrigineSynchroCouches::Timer500ms)]);
-    sample.Append(ligne);
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::CompositorCycle)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::LocalEvent)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::NetworkEvent)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::NetworkStateMachine)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::UpdateMap)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::CameraRender)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::UiPointer)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::CellSelection)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::Combat)],
+        perf.switchesByOrigin[static_cast<std::size_t>(SwitchOrigin::Other)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::ActiveScene)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::MapRoot)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::MapStateMachine)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::ViewInstance)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::SecondaryEntity)],
+        perf.syncsByOrigin[static_cast<std::size_t>(LayerSyncOrigin::Timer500ms)]);
+    sample.Append(lineBuf);
 
-    FormateDiagnosticMemoireAssets(ligne, sizeof(ligne));
-    if (ligne[0] != '\0') sample.Append(ligne);
-    const auto seconds = static_cast<std::uint32_t>((maintenant - perf.firstFrameTicks) / perf.frequence);
+    FormatAssetMemoryDiagnostic(lineBuf, sizeof(lineBuf));
+    if (lineBuf[0] != '\0') sample.Append(lineBuf);
+    const auto seconds = static_cast<std::uint32_t>((nowTick - perf.firstFrameTicks) / perf.perfFreq);
     if (perf.retention.BeginWindow(seconds, drop.bytes != 0)) {
         auto emit = [&](const char* line) { sample.Append(line); };
         auto one = [](const auto&) { return 1u; };
-        perf.retention.Report("animation", assetsAnimesDifferees,
-            [](const AssetAnimeDiffere& item) { return (std::max)(0, item.compte); }, emit);
-        perf.retention.Report("map", cartesUuDifferees, one, emit);
-        perf.retention.Report("texture", texturesCarteDifferees, one, emit);
-        FormateDiagnosticTasManage(ligne, sizeof(ligne));
-        if (ligne[0] != '\0') sample.Append(ligne);
+        perf.retention.Report("animation", deferredAnimatedAssets,
+            [](const DeferredAnimatedAsset& item) { return (std::max)(0, item.accountSlot); }, emit);
+        perf.retention.Report("map", deferredUuMaps, one, emit);
+        perf.retention.Report("texture", deferredMapTextures, one, emit);
+        FormatManagedHeapDiagnostic(lineBuf, sizeof(lineBuf));
+        if (lineBuf[0] != '\0') sample.Append(lineBuf);
     }
     sample.Flush();
 
-    perf.debutFenetreTicks = maintenant;
-    perf.nbTrames = 0;
-    perf.nbTramesParFocus = {};
-    perf.nbPics28 = 0;
-    perf.nbPics50 = 0;
+    perf.windowStartTicks = nowTick;
+    perf.frameSamples = 0;
+    perf.framesByFocus = {};
+    perf.spikes28Count = 0;
+    perf.spikes50Count = 0;
     perf.spikes = {};
     perf.largestDrop = {};
     perf.limitedFrames = 0;
-    perf.totalBascules = 0;
-    perf.maxBasculesTrame = 0;
-    perf.sommeDtUs = 0;
+    perf.totalSwitches = 0;
+    perf.maxSwitchesPerFrame = 0;
+    perf.sumDtUs = 0;
     perf.maxDtUs = 0;
-    perf.fenetreTicks = {};
-    perf.fenetreMaxTrameTicks = {};
-    perf.fenetreAppels = {};
-    perf.basculesParOrigine = {};
-    perf.synchrosParOrigine = {};
+    perf.windowTicks = {};
+    perf.windowMaxFrameTicks = {};
+    perf.windowCalls = {};
+    perf.switchesByOrigin = {};
+    perf.syncsByOrigin = {};
 }
 
 } // namespace
 
-void PerfInitialise() {
-    if (perf.initialise) return;
-    perf.initialise = true;
+void InitializePerf() {
+    if (perf.initializedFlag) return;
+    perf.initializedFlag = true;
     const auto& cfg = GetHostConfig();
-    wchar_t valeurPerf[8]{};
-    const DWORD perfLen = GetEnvironmentVariableW(cfg.perfTelemetryEnvVarW, valeurPerf,
-                                                  static_cast<DWORD>(std::size(valeurPerf)));
-    if (cfg.perfOptInByDefault ? (perfLen == 0 || valeurPerf[0] != L'1') : (perfLen > 0 && valeurPerf[0] == L'0')) {
+    wchar_t perfEnvVal[8]{};
+    const DWORD perfLen = GetEnvironmentVariableW(cfg.perfTelemetryEnvVarW, perfEnvVal,
+                                                  static_cast<DWORD>(std::size(perfEnvVal)));
+    if (cfg.perfOptInByDefault ? (perfLen == 0 || perfEnvVal[0] != L'1') : (perfLen > 0 && perfEnvVal[0] == L'0')) {
         perf.active = false;
         return;
     }
     LARGE_INTEGER freq{};
     if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) return;
-    perf.frequence = static_cast<std::uint64_t>(freq.QuadPart);
+    perf.perfFreq = static_cast<std::uint64_t>(freq.QuadPart);
 
-    perf.fichier = OpenProcessLog(moduleHandle, cfg, cfg.perfFilenameFmt);
-    if (perf.fichier == INVALID_HANDLE_VALUE) return;
+    perf.file = OpenProcessLog(moduleHandle, cfg, cfg.perfFilenameFmt);
+    if (perf.file == INVALID_HANDLE_VALUE) return;
     perf.active = true;
-    perf.nbCoeursLogiques = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    perf.logicalCoreCount = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     if (HMODULE ga = GetModuleHandleW(L"GameAssembly.dll")) {
         Resolve(ga, "il2cpp_gc_get_heap_size", perf.gcHeapSize);
         Resolve(ga, "il2cpp_gc_get_used_size", perf.gcUsedSize);
         Resolve(ga, "il2cpp_gc_is_incremental", perf.gcIsIncremental);
         Resolve(ga, "il2cpp_gc_get_max_time_slice_ns", perf.gcMaxSliceNs);
     }
-    if (perf.gcUsedSize) perf.dernierGcUsed = perf.gcUsedSize();
+    if (perf.gcUsedSize) perf.lastGcUsed = perf.gcUsedSize();
     char gcDiv[16]{}, gcEntire[16]{}, gcInit[32]{};
     if (GetEnvironmentVariableA("GC_FREE_SPACE_DIVISOR", gcDiv, static_cast<DWORD>(sizeof(gcDiv))) == 0) {
         strcpy_s(gcDiv, "def");
@@ -479,196 +479,196 @@ void PerfInitialise() {
     }
     const double gcHeapBootMb = perf.gcHeapSize
         ? static_cast<double>(perf.gcHeapSize()) / (1024.0 * 1024.0) : 0.0;
-    char entete[320]{};
-    _snprintf_s(entete, sizeof(entete), _TRUNCATE,
+    char header[320]{};
+    _snprintf_s(header, sizeof(header), _TRUNCATE,
         "PERF_INIT version=v39-gc-tune seuil_pic_ms=28 fenetre_s=5 layer_slicing=1 stall_sampler=1 gc_inc=%d gc_slice_ns=%lld "
         "gc_div=%s gc_entire=%s gc_init=%s gc_boot_mb=%.0f",
         perf.gcIsIncremental ? (perf.gcIsIncremental() ? 1 : 0) : -1,
         perf.gcMaxSliceNs ? static_cast<long long>(perf.gcMaxSliceNs()) : -1LL,
         gcDiv, gcEntire, gcInit, gcHeapBootMb);
-    EcritPerf(entete);
-    EcritPerf(CoreBuildLogLine);
+    WritePerfLine(header);
+    WritePerfLine(CoreBuildLogLine);
     Log("perf=enabled");
 }
 
-void PerfFerme() {
+void ShutdownPerf() {
     perf.active.store(false, std::memory_order_release);
-    ArreteSamplerStall();
-    if (perf.fichier != INVALID_HANDLE_VALUE) {
-        CloseHandle(perf.fichier);
-        perf.fichier = INVALID_HANDLE_VALUE;
+    StopStallSampler();
+    if (perf.file != INVALID_HANDLE_VALUE) {
+        CloseHandle(perf.file);
+        perf.file = INVALID_HANDLE_VALUE;
     }
 }
 
-bool PerfActif() noexcept {
+bool IsPerfEnabled() noexcept {
     return perf.active.load(std::memory_order_relaxed);
 }
 
-void PerfDebutTrame(char focusLettre, int nbFenetres, int nbVisibles, int cadenceCible, int vsync) {
+void BeginPerfFrame(char focusLetter, int windowCount, int visibleCount, int targetFrameRate, int vsync) {
     if (!perf.active) return;
     if (!frameThread) {
         if (frameThreadClaimed.test_and_set(std::memory_order_relaxed)) return;
         frameThread = true;
     }
-    const int previousVisible = perf.dernierNbVisibles;
-    perf.dernierNbFenetres = nbFenetres > 0 ? nbFenetres : 1;
-    perf.dernierNbVisibles = (std::max)(nbVisibles, 0);
-    const std::uint64_t maintenant = PerfHorloge();
-    perf.samplerFrameStartTicks.store(maintenant, std::memory_order_release);
+    const int previousVisible = perf.lastVisibleCount;
+    perf.lastWindowCount = windowCount > 0 ? windowCount : 1;
+    perf.lastVisibleCount = (std::max)(visibleCount, 0);
+    const std::uint64_t nowTick = PerfClock();
+    perf.samplerFrameStartTicks.store(nowTick, std::memory_order_release);
     perf.samplerFrameSeq.fetch_add(1, std::memory_order_release);
     const auto threadCpu = CpuTime100ns(true);
-    if (!perf.debutTramePrecedente) {
+    if (!perf.prevFrameStart) {
         perf.previousThreadCpu = threadCpu;
-        perf.firstFrameTicks = maintenant;
-        perf.samplerFirstFrameTicks.store(maintenant, std::memory_order_release);
-        perf.debutTramePrecedente = maintenant;
-        perf.debutFenetreTicks = maintenant;
-        perf.waitGap.BeginFrame(maintenant);
-        perf.dernierCpu100ns = CpuTime100ns(false);
-        if (perf.gcUsedSize) perf.dernierGcUsed = perf.gcUsedSize();
-        DemarreSamplerStall();
+        perf.firstFrameTicks = nowTick;
+        perf.samplerFirstFrameTicks.store(nowTick, std::memory_order_release);
+        perf.prevFrameStart = nowTick;
+        perf.windowStartTicks = nowTick;
+        perf.waitGap.BeginFrame(nowTick);
+        perf.lastCpu100ns = CpuTime100ns(false);
+        if (perf.gcUsedSize) perf.lastGcUsed = perf.gcUsedSize();
+        StartStallSampler();
         return;
     }
-    perf.waitGap.EndFrame(maintenant);
+    perf.waitGap.EndFrame(nowTick);
     const auto lastCpu = perf.previousThreadCpu;
     const double cpuMs = lastCpu && threadCpu >= lastCpu
         ? static_cast<double>(threadCpu - lastCpu) / 10000.0 : -1.0;
     perf.previousThreadCpu = threadCpu;
-    const std::uint64_t dtUs64 = TicksEnUs(maintenant - perf.debutTramePrecedente);
-    perf.debutTramePrecedente = maintenant;
+    const std::uint64_t dtUs64 = TicksEnUs(nowTick - perf.prevFrameStart);
+    perf.prevFrameStart = nowTick;
     const auto dtUs = static_cast<std::uint32_t>((std::min)(dtUs64, static_cast<std::uint64_t>(UINT32_MAX)));
 
-    ++perf.nbTrames;
-    const std::size_t idxFocus = (focusLettre >= 'A' && focusLettre <= 'I')
-        ? static_cast<std::size_t>(focusLettre - 'A') : 9u;
-    ++perf.nbTramesParFocus[idxFocus];
-    const std::int64_t gcUsedActuel = perf.gcUsedSize ? perf.gcUsedSize() : 0;
-    const std::int64_t gcDeltaUsed = perf.gcUsedSize ? (gcUsedActuel - perf.dernierGcUsed) : 0;
-    perf.largestDrop.Observe(perf.dernierGcUsed, gcUsedActuel, dtUs64, cpuMs);
-    perf.dernierGcUsed = gcUsedActuel;
-    perf.sommeDtUs += dtUs;
+    ++perf.frameSamples;
+    const std::size_t idxFocus = (focusLetter >= 'A' && focusLetter <= 'I')
+        ? static_cast<std::size_t>(focusLetter - 'A') : 9u;
+    ++perf.framesByFocus[idxFocus];
+    const std::int64_t currGcUsed = perf.gcUsedSize ? perf.gcUsedSize() : 0;
+    const std::int64_t gcDeltaUsed = perf.gcUsedSize ? (currGcUsed - perf.lastGcUsed) : 0;
+    perf.largestDrop.Observe(perf.lastGcUsed, currGcUsed, dtUs64, cpuMs);
+    perf.lastGcUsed = currGcUsed;
+    perf.sumDtUs += dtUs;
     if (dtUs > perf.maxDtUs) perf.maxDtUs = dtUs;
     perf.frameTimes.Add(dtUs);
 
-    perf.totalBascules += perf.trameBascules;
-    if (perf.trameBascules > perf.maxBasculesTrame) perf.maxBasculesTrame = perf.trameBascules;
+    perf.totalSwitches += perf.frameSwitches;
+    if (perf.frameSwitches > perf.maxSwitchesPerFrame) perf.maxSwitchesPerFrame = perf.frameSwitches;
 
     const bool limited = perf.sections.Limited();
     for (std::size_t i = 0; i < NB_SECTIONS; ++i) {
         const auto ticks = perf.sections.Total(i);
-        perf.fenetreTicks[i] += ticks;
-        perf.fenetreAppels[i] += perf.trameAppels[i];
-        if (ticks > perf.fenetreMaxTrameTicks[i]) {
-            perf.fenetreMaxTrameTicks[i] = ticks;
+        perf.windowTicks[i] += ticks;
+        perf.windowCalls[i] += perf.frameCalls[i];
+        if (ticks > perf.windowMaxFrameTicks[i]) {
+            perf.windowMaxFrameTicks[i] = ticks;
         }
     }
 
     if (limited) ++perf.limitedFrames;
-    if (dtUs >= SEUIL_PIC_US) {
-        ++perf.nbPics28;
-        if (dtUs >= SEUIL_PIC_FORT_US) ++perf.nbPics50;
+    if (dtUs >= kSpikeThresholdUs) {
+        ++perf.spikes28Count;
+        if (dtUs >= kMajorSpikeThresholdUs) ++perf.spikes50Count;
         if (perf.spikes.Admit(dtUs64, gcDeltaUsed)) {
-            auto tUs = [](SectionPerf s) { return TicksEnUs(perf.sections.Total(static_cast<std::size_t>(s))); };
-            char pic[1024]{};
+            auto tUs = [](PerfSection s) { return TicksEnUs(perf.sections.Total(static_cast<std::size_t>(s))); };
+            char spikeFlag[1024]{};
             const double gcHeapMb = perf.gcHeapSize ? static_cast<double>(perf.gcHeapSize()) / (1024.0 * 1024.0) : 0.0;
             const double gcDeltaMb = static_cast<double>(gcDeltaUsed) / (1024.0 * 1024.0);
-            _snprintf_s(pic, sizeof(pic), _TRUNCATE,
+            _snprintf_s(spikeFlag, sizeof(spikeFlag), _TRUNCATE,
                 "PERF_SPIKE wins=%d focus=%c dt=%.2fms sw=%u(tot=%lluus stat=%lluus) syncB=%lluus(n=%u) "
                 "poolA=%lluus(n=%u) selCell=%lluus(n=%u) compA=%lluus compB=%lluus camA=%lluus camB=%lluus uiB=%lluus physB=%lluus tickB=%lluus syncEnt=%lluus "
                 "map_load=%lluus deferred_population=%lluus ui_load=%lluus net_gzk=%lluus ent_pop=%lluus asset_clean=%lluus "
                 "pre_frame=%lluus present=%lluus wait_ms=%.2f(%s->%s) "
                 "gc_heap=%.0fMB gc_dused=%+.1fMB elapsed_ms=%llu thread_cpu_ms=%.2f gc_used_mb=%.1f limited=%d "
                 "vis_before=%d vis_after=%d report_us=%llu",
-                perf.dernierNbFenetres, focusLettre, static_cast<double>(dtUs64) / 1000.0, perf.trameBascules,
-                tUs(SectionPerf::BasculeTotale), tUs(SectionPerf::BasculeStatiques),
-                tUs(SectionPerf::SynchroCouchesB), perf.trameAppels[static_cast<std::size_t>(SectionPerf::SynchroCouchesB)],
-                tUs(SectionPerf::SynchroPoolA), perf.trameAppels[static_cast<std::size_t>(SectionPerf::SynchroPoolA)],
-                tUs(SectionPerf::SelectionCellules), perf.trameAppels[static_cast<std::size_t>(SectionPerf::SelectionCellules)],
-                tUs(SectionPerf::CompositeurA), tUs(SectionPerf::CompositeurB),
-                tUs(SectionPerf::RenduCameraA), tUs(SectionPerf::RenduCameraB),
-                tUs(SectionPerf::RenduPanneauB), tUs(SectionPerf::MondePhysique), tUs(SectionPerf::TickB),
-                tUs(SectionPerf::SynchroEntitesActives), tUs(SectionPerf::MapLoad),
-                tUs(SectionPerf::DeferredPopulation), tUs(SectionPerf::UiLoad),
-                tUs(SectionPerf::NetGzk), tUs(SectionPerf::EntPop), tUs(SectionPerf::AssetCleanup),
-                tUs(SectionPerf::PreFrame), tUs(SectionPerf::PresentViews),
+                perf.lastWindowCount, focusLetter, static_cast<double>(dtUs64) / 1000.0, perf.frameSwitches,
+                tUs(PerfSection::TotalSwitch), tUs(PerfSection::StaticsSwitch),
+                tUs(PerfSection::SecondaryLayerSync), perf.frameCalls[static_cast<std::size_t>(PerfSection::SecondaryLayerSync)],
+                tUs(PerfSection::HostPoolSync), perf.frameCalls[static_cast<std::size_t>(PerfSection::HostPoolSync)],
+                tUs(PerfSection::CellSelection), perf.frameCalls[static_cast<std::size_t>(PerfSection::CellSelection)],
+                tUs(PerfSection::HostCompositor), tUs(PerfSection::SecondaryCompositor),
+                tUs(PerfSection::HostCameraRender), tUs(PerfSection::SecondaryCameraRender),
+                tUs(PerfSection::SecondaryPanelRender), tUs(PerfSection::PhysicsWorld), tUs(PerfSection::TickB),
+                tUs(PerfSection::ActiveEntitiesSync), tUs(PerfSection::MapLoad),
+                tUs(PerfSection::DeferredPopulation), tUs(PerfSection::UiLoad),
+                tUs(PerfSection::NetGzk), tUs(PerfSection::EntPop), tUs(PerfSection::AssetCleanup),
+                tUs(PerfSection::PreFrame), tUs(PerfSection::PresentViews),
                 static_cast<double>(TicksEnUs(perf.waitGap.maxGapTicks)) / 1000.0,
-                NomPhasePerf(perf.waitGap.gapAfter), NomPhasePerf(perf.waitGap.gapBefore),
-                gcHeapMb, gcDeltaMb, TicksEnUs(maintenant - perf.firstFrameTicks) / 1000,
-                cpuMs, perf.gcUsedSize ? static_cast<double>(gcUsedActuel) / 1048576.0 : -1.0, limited ? 1 : 0,
-                previousVisible, perf.dernierNbVisibles, perf.previousReportUs);
-            EcritPerf(pic);
+                PerfPhaseName(perf.waitGap.gapAfter), PerfPhaseName(perf.waitGap.gapBefore),
+                gcHeapMb, gcDeltaMb, TicksEnUs(nowTick - perf.firstFrameTicks) / 1000,
+                cpuMs, perf.gcUsedSize ? static_cast<double>(currGcUsed) / 1048576.0 : -1.0, limited ? 1 : 0,
+                previousVisible, perf.lastVisibleCount, perf.previousReportUs);
+            WritePerfLine(spikeFlag);
         }
     }
 
     perf.sections.Reset();
-    perf.trameAppels = {};
-    perf.trameBascules = 0;
-    perf.waitGap.BeginFrame(maintenant);
+    perf.frameCalls = {};
+    perf.frameSwitches = 0;
+    perf.waitGap.BeginFrame(nowTick);
 
     perf.previousReportUs = 0;
-    if (TicksEnUs(maintenant - perf.debutFenetreTicks) >= FrameTimes::WindowUs) {
-        const auto reportStart = PerfHorloge();
-        EmetRapportFenetre(maintenant, cadenceCible, vsync);
-        perf.previousReportUs = TicksEnUs(PerfHorloge() - reportStart);
+    if (TicksEnUs(nowTick - perf.windowStartTicks) >= FrameTimes::WindowUs) {
+        const auto reportStart = PerfClock();
+        EmitWindowReport(nowTick, targetFrameRate, vsync);
+        perf.previousReportUs = TicksEnUs(PerfClock() - reportStart);
     }
 }
 
-void PerfAjouteSection(SectionPerf section, std::uint64_t debutTicks) {
-    if (!perf.active || !frameThread || !debutTicks) return;
+void AddPerfSection(PerfSection section, std::uint64_t frameStartTicks) {
+    if (!perf.active || !frameThread || !frameStartTicks) return;
     const auto idx = static_cast<std::size_t>(section);
-    const auto start = (std::max)(debutTicks, perf.debutTramePrecedente);
-    const auto end = PerfHorloge();
+    const auto start = (std::max)(frameStartTicks, perf.prevFrameStart);
+    const auto end = PerfClock();
     perf.sections.Add(idx, start, end);
-    if (section != SectionPerf::BasculeStatiques
-        && section != SectionPerf::BasculeFabrique
-        && section != SectionPerf::BasculeSouris) {
+    if (section != PerfSection::StaticsSwitch
+        && section != PerfSection::FactorySwitch
+        && section != PerfSection::MouseSwitch) {
         perf.waitGap.Observe(idx, start, end);
     }
-    ++perf.trameAppels[idx];
+    ++perf.frameCalls[idx];
 }
 
-void PerfNoteOperationLente(const char* phase, int session, const char* detail,
-                            std::uint64_t debutTicks, std::uint32_t seuilMs) {
-    if (!perf.active.load(std::memory_order_relaxed) || !frameThread || !debutTicks) return;
-    const std::uint64_t fin = PerfHorloge();
-    if (fin <= debutTicks) return;
-    const std::uint64_t elapsedUs = TicksEnUs(fin - debutTicks);
-    if (elapsedUs < static_cast<std::uint64_t>(seuilMs) * 1000ULL) return;
+void RecordSlowPerfOperation(const char* phase, int session, const char* detail,
+                            std::uint64_t frameStartTicks, std::uint32_t thresholdMs) {
+    if (!perf.active.load(std::memory_order_relaxed) || !frameThread || !frameStartTicks) return;
+    const std::uint64_t endPos = PerfClock();
+    if (endPos <= frameStartTicks) return;
+    const std::uint64_t elapsedUs = TicksEnUs(endPos - frameStartTicks);
+    if (elapsedUs < static_cast<std::uint64_t>(thresholdMs) * 1000ULL) return;
     constexpr std::uint32_t kMaxSlowOpLogs = 250;
     if (perf.slowOpLogs >= kMaxSlowOpLogs) return;
     ++perf.slowOpLogs;
     const char sessChar = (session >= 0 && session < 9) ? static_cast<char>('A' + session) : '-';
-    const std::uint64_t sinceBootMs = perf.firstFrameTicks && fin >= perf.firstFrameTicks
-        ? TicksEnUs(fin - perf.firstFrameTicks) / 1000ULL : 0ULL;
-    char ligne[256]{};
-    _snprintf_s(ligne, sizeof(ligne), _TRUNCATE,
+    const std::uint64_t sinceBootMs = perf.firstFrameTicks && endPos >= perf.firstFrameTicks
+        ? TicksEnUs(endPos - perf.firstFrameTicks) / 1000ULL : 0ULL;
+    char lineBuf[256]{};
+    _snprintf_s(lineBuf, sizeof(lineBuf), _TRUNCATE,
         "PERF_SLOW_OP phase=%s session=%c ms=%.2f elapsed_ms=%llu detail=%s",
         phase ? phase : "?", sessChar, static_cast<double>(elapsedUs) / 1000.0,
         sinceBootMs, (detail && detail[0]) ? detail : "?");
-    EcritPerf(ligne);
+    WritePerfLine(lineBuf);
 }
 
-void PerfCompteBascule(OrigineBascule origine) {
+void CountPerfSwitch(SwitchOrigin origin) {
     if (!perf.active || !frameThread) return;
-    ++perf.trameBascules;
-    ++perf.basculesParOrigine[static_cast<std::size_t>(origine)];
+    ++perf.frameSwitches;
+    ++perf.switchesByOrigin[static_cast<std::size_t>(origin)];
 }
 
-void PerfCompteSynchroCouches(OrigineSynchroCouches origine) {
+void CountPerfLayerSync(LayerSyncOrigin origin) {
     if (!perf.active || !frameThread) return;
-    ++perf.synchrosParOrigine[static_cast<std::size_t>(origine)];
+    ++perf.syncsByOrigin[static_cast<std::size_t>(origin)];
 }
 
-void PerfEnregistreRenderThreadD3D12(std::uint64_t totalTicks, std::uint64_t presentTicks) {
+void RecordD3D12RenderThreadPerf(std::uint64_t totalTicks, std::uint64_t presentTicks) {
     if (!perf.active) return;
     perf.rtTotalTicks.fetch_add(totalTicks, std::memory_order_relaxed);
     perf.rtPresentTicks.fetch_add(presentTicks, std::memory_order_relaxed);
-    MetAJourMaxAtomique(perf.rtMaxTotalTicks, totalTicks);
-    MetAJourMaxAtomique(perf.rtMaxPresentTicks, presentTicks);
+    UpdateAtomicMax(perf.rtMaxTotalTicks, totalTicks);
+    UpdateAtomicMax(perf.rtMaxPresentTicks, presentTicks);
     perf.rtFrames.fetch_add(1, std::memory_order_relaxed);
 }
 
-void PerfEnregistreSkipD3D12(bool gpuBusy) {
+void RecordD3D12SkipPerf(bool gpuBusy) {
     if (!perf.active) return;
     perf.rtSkips.fetch_add(1, std::memory_order_relaxed);
     if (gpuBusy) perf.rtGpuBusySkips.fetch_add(1, std::memory_order_relaxed);

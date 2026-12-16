@@ -7,27 +7,27 @@
 
 namespace shared_engine {
 
-constexpr std::size_t NOMBRE_CALQUES = 10;
+constexpr std::size_t LAYER_COUNT = 10;
 // TagManager 3.7.14.18 leaves layers 16 through 30 free. The eighth view uses layer 23.
-constexpr int CoucheSession(int s) { return EstSessionSecondaire(s) ? (31 - s) : 0; }
-constexpr int MasqueCoucheSession(int s) { return EstSessionSecondaire(s) ? (1 << CoucheSession(s)) : 0; }
-constexpr int PREMIERE_COUCHE_SECONDAIRE = CoucheSession(MAX_SECONDAIRES);
-constexpr int MASQUE_TOUTES_SECONDAIRES = 0x7fffffff & ~((1 << PREMIERE_COUCHE_SECONDAIRE) - 1);
-constexpr bool EstCoucheSecondaire(int couche) { return couche >= PREMIERE_COUCHE_SECONDAIRE && couche <= 30; }
-constexpr int SessionDeCouche(int couche) noexcept { return EstCoucheSecondaire(couche) ? (31 - couche) : 0; }
-constexpr std::uint64_t MasqueCullingScene(int s) { return EstSessionSecondaire(s) ? (1ULL << (s - 1)) : 0ULL; }
+constexpr int SessionLayer(int s) { return IsSecondarySession(s) ? (31 - s) : 0; }
+constexpr int SessionLayerMask(int s) { return IsSecondarySession(s) ? (1 << SessionLayer(s)) : 0; }
+constexpr int FIRST_SECONDARY_LAYER = SessionLayer(MAX_SECONDARY_SESSIONS);
+constexpr int ALL_SECONDARY_LAYERS_MASK = 0x7fffffff & ~((1 << FIRST_SECONDARY_LAYER) - 1);
+constexpr bool IsSecondaryLayer(int layer) { return layer >= FIRST_SECONDARY_LAYER && layer <= 30; }
+constexpr int SessionFromLayer(int layer) noexcept { return IsSecondaryLayer(layer) ? (31 - layer) : 0; }
+constexpr std::uint64_t SceneCullingMask(int s) { return IsSecondarySession(s) ? (1ULL << (s - 1)) : 0ULL; }
 
-struct DispositionInterface {
-    std::array<void*, NOMBRE_CALQUES> calques;
-    void* liste;
-    std::array<void*, NOMBRE_CALQUES> originaux;
+struct UiLayout {
+    std::array<void*, LAYER_COUNT> visualLayers;
+    void* listPtr;
+    std::array<void*, LAYER_COUNT> originalLayers;
 };
-static_assert(offsetof(DispositionInterface, liste) == 80 && offsetof(DispositionInterface, originaux) == 88);
+static_assert(offsetof(UiLayout, listPtr) == 80 && offsetof(UiLayout, originalLayers) == 88);
 
 #ifdef DOFUS_SHARED_ENGINE
-bool PrepareCalquesSecondaires(int s);
-void LibereCalquesSecondaires(int s);
-void BasculeCalquesVisuels(int cible);
+bool PrepareSecondaryLayers(int s);
+void ReleaseSecondaryLayers(int s);
+void SwitchVisualLayers(int destTarget);
 int ActiveLayerSlot() noexcept;
 #endif
 

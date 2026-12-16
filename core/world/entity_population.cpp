@@ -11,422 +11,422 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void RattacheRacinesEntitesSession(int s) {
-    if (!EstSessionSecondaire(s) || !mondes[s].cree || !fabriquesEntites[s].references) return;
-    void** racines = DonneesReferencesFabrique(vueApi.target(fabriquesEntites[s].references));
-    void* objetPool = vueApi.isAlive(racines[6], nullptr) ? apiMonde.objetComposant(racines[6], nullptr) : nullptr;
-    const auto scene = rendusSessions[s].scene;
-    const int couche = CoucheSession(s);
-    for (void* objet : {racines[3], racines[4], objetPool}) {
-        if (!vueApi.isAlive(objet, nullptr)) continue;
-        if (apiMonde.sceneObjet(objet, nullptr) != scene) {
-            RattacheRacineCarte(s, objet);
+void AttachSessionEntityRoots(int s) {
+    if (!IsSecondarySession(s) || !worlds[s].created || !entityFactories[s].references) return;
+    void** rootsList = FactoryReferenceSlots(viewApi.target(entityFactories[s].references));
+    void* poolObj = viewApi.isAlive(rootsList[6], nullptr) ? worldApi.componentGameObject(rootsList[6], nullptr) : nullptr;
+    const auto scene = sessionRenders[s].scene;
+    const int layer = SessionLayer(s);
+    for (void* objPtr : {rootsList[3], rootsList[4], poolObj}) {
+        if (!viewApi.isAlive(objPtr, nullptr)) continue;
+        if (worldApi.objectScene(objPtr, nullptr) != scene) {
+            AttachMapRoot(s, objPtr);
         } else {
-            AppliqueCoucheArbre(objet, couche);
+            ApplyLayerToHierarchy(objPtr, layer);
         }
     }
 }
 
 
-void* ObjetDeLEntite(void* entite) {
-    void* objet = nullptr;
-    if (entite && apiFabriqueEntitesPrete) api.fieldGetValue(entite, apiFabriqueEntites.champObjetEntite, &objet);
-    return objet;
+void* EntityGameObject(void* entity) {
+    void* objPtr = nullptr;
+    if (entity && entityFactoryApiReady) api.fieldGetValue(entity, entityFactoryApi.entityObjectField, &objPtr);
+    return objPtr;
 }
 
 
-void* GardeEntiteDeLaSession(void* entite, void* service) {
-    if (!entite || !service || !MondeSecondaireActif() || GetCurrentThreadId() != mainThread) return entite;
-    void* objet = ObjetDeLEntite(entite);
-    if (!vueApi.isAlive(objet, nullptr)) return entite;
-    const int sessionService = SessionProprietaireSecondaire(service, apiFabriqueEntites.champBusPopulation);
-    const int sessionObjet = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
-    if (sessionService == sessionObjet) return entite;
-    if (!entiteEtrangereObservee) {
-        entiteEtrangereObservee = true;
+void* GuardSessionEntity(void* entity, void* service) {
+    if (!entity || !service || !IsSecondaryWorldActive() || GetCurrentThreadId() != mainThread) return entity;
+    void* objPtr = EntityGameObject(entity);
+    if (!viewApi.isAlive(objPtr, nullptr)) return entity;
+    const int sessionService = OwningSecondarySession(service, entityFactoryApi.populationBusField);
+    const int objectSession = SessionFromScene(worldApi.objectScene(objPtr, nullptr));
+    if (sessionService == objectSession) return entity;
+    if (!foreignEntityObserved) {
+        foreignEntityObserved = true;
         LogVerbose("entities=cross_session_reuse_skipped");
     }
     return nullptr;
 }
 
 
-void RattacheEntiteSession(void* entite, void* service) {
-    const int s = SessionProprietaireSecondaire(service, apiFabriqueEntites.champBusPopulation);
-    if (!EstSessionSecondaire(s) || !mondes[s].cree || fabriqueEntitesActive != s) return;
-    const auto scene = rendusSessions[s].scene;
-    const int couche = CoucheSession(s);
-    void* objet = ObjetDeLEntite(entite);
-    if (!vueApi.isAlive(objet, nullptr)) return;
+void AttachEntityToSession(void* entity, void* service) {
+    const int s = OwningSecondarySession(service, entityFactoryApi.populationBusField);
+    if (!IsSecondarySession(s) || !worlds[s].created || activeEntityFactorySession != s) return;
+    const auto scene = sessionRenders[s].scene;
+    const int layer = SessionLayer(s);
+    void* objPtr = EntityGameObject(entity);
+    if (!viewApi.isAlive(objPtr, nullptr)) return;
     // New entities start on layer 0 even in a secondary scene. Assign their layer
     // immediately to prevent a flash in the host camera before the next sweep.
-    if (apiMonde.sceneObjet(objet, nullptr) == scene) {
-        AppliqueCoucheArbre(objet, couche);
-        PerfCompteSynchroCouches(OrigineSynchroCouches::EntiteB);
-        mondes[s].prochainControle = 0;
+    if (worldApi.objectScene(objPtr, nullptr) == scene) {
+        ApplyLayerToHierarchy(objPtr, layer);
+        CountPerfLayerSync(LayerSyncOrigin::SecondaryEntity);
+        worlds[s].nextCheckMs = 0;
         return;
     }
-    void* racine = nullptr;
-    pointeurApi.litStatique(apiFabriqueEntites.references[3], &racine);
-    if (vueApi.isAlive(racine, nullptr)) {
-        if (apiMonde.sceneObjet(racine, nullptr) != scene) RattacheRacineCarte(s, racine);
-        if (apiMonde.sceneObjet(racine, nullptr) == scene) {
-            void* parent = apiInstancesVues.transformObjet(racine, nullptr);
-            void* transform = apiInstancesVues.transformObjet(objet, nullptr);
-            if (parent && transform) apiCompositionVue.parent(transform, parent, true, nullptr);
+    void* rootNode = nullptr;
+    pointerApi.readStatic(entityFactoryApi.references[3], &rootNode);
+    if (viewApi.isAlive(rootNode, nullptr)) {
+        if (worldApi.objectScene(rootNode, nullptr) != scene) AttachMapRoot(s, rootNode);
+        if (worldApi.objectScene(rootNode, nullptr) == scene) {
+            void* parent = viewInstancesApi.objectTransform(rootNode, nullptr);
+            void* transform = viewInstancesApi.objectTransform(objPtr, nullptr);
+            if (parent && transform) viewCompositionApi.parent(transform, parent, true, nullptr);
         }
     }
-    if (apiMonde.sceneObjet(objet, nullptr) == scene) {
-        AppliqueCoucheArbre(objet, couche);
-        PerfCompteSynchroCouches(OrigineSynchroCouches::EntiteB);
-        mondes[s].prochainControle = 0;
+    if (worldApi.objectScene(objPtr, nullptr) == scene) {
+        ApplyLayerToHierarchy(objPtr, layer);
+        CountPerfLayerSync(LayerSyncOrigin::SecondaryEntity);
+        worlds[s].nextCheckMs = 0;
         return;
     }
-    RattacheRacineCarte(s, objet);
+    AttachMapRoot(s, objPtr);
 }
 
 
-std::uintptr_t AppelAvecFabriqueEntite(void* entite, std::uintptr_t parametre, AppelSession appel,
-                                       const void* original, const void* methode) {
-    const int avant = fabriqueEntitesActive;
-    const bool isole = GetCurrentThreadId() == mainThread && MondeSecondaireActif() && fabriquesEntites[0].references;
-    void* objet = nullptr;
-    int sObjet = 0;
-    if (isole && entite) {
-        objet = ObjetDeLEntite(entite);
-        if (vueApi.isAlive(objet, nullptr)) {
-            sObjet = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
-            if (sObjet == 0 || (fabriqueInitialisee[sObjet] && fabriquesEntites[sObjet].references)) {
-                ChangeFabriqueEntites(sObjet);
+std::uintptr_t HandleWithEntityFactory(void* entity, std::uintptr_t paramVal, SessionCall call,
+                                       const void* original, const void* methodInfo) {
+    const int prevVal = activeEntityFactorySession;
+    const bool isolatedFlag = GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && entityFactories[0].references;
+    void* objPtr = nullptr;
+    int objSlot = 0;
+    if (isolatedFlag && entity) {
+        objPtr = EntityGameObject(entity);
+        if (viewApi.isAlive(objPtr, nullptr)) {
+            objSlot = SessionFromScene(worldApi.objectScene(objPtr, nullptr));
+            if (objSlot == 0 || (factoryInitialized[objSlot] && entityFactories[objSlot].references)) {
+                SwitchEntityFactory(objSlot);
             }
         }
     }
-    std::uintptr_t resultat = 0;
+    std::uintptr_t result = 0;
     __try {
-        if (appel == AppelSession::VisibiliteEntite) {
-            resultat = reinterpret_cast<bool (*)(void*, const void*)>(original)(entite, methode);
+        if (call == SessionCall::EntityVisibility) {
+            result = reinterpret_cast<bool (*)(void*, const void*)>(original)(entity, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, int, const void*)>(original)(entite, static_cast<int>(parametre), methode);
+            reinterpret_cast<void (*)(void*, int, const void*)>(original)(entity, static_cast<int>(paramVal), methodInfo);
         }
-        if (isole && EstSessionSecondaire(sObjet) && vueApi.isAlive(objet, nullptr)) {
-            AppliqueCoucheArbre(objet, CoucheSession(sObjet));
+        if (isolatedFlag && IsSecondarySession(objSlot) && viewApi.isAlive(objPtr, nullptr)) {
+            ApplyLayerToHierarchy(objPtr, SessionLayer(objSlot));
         }
     } __finally {
-        if (isole) ChangeFabriqueEntites(avant);
+        if (isolatedFlag) SwitchEntityFactory(prevVal);
     }
-    return resultat;
+    return result;
 }
 
 
-void RecycleEntiteAvecFabrique(void* entite, const void* original, const void* methode) {
-    const int avant = fabriqueEntitesActive;
-    const bool isole = GetCurrentThreadId() == mainThread && MondeSecondaireActif() && fabriquesEntites[0].references;
-    int cible = 0;
-    if (isole) {
-        void* objet = ObjetDeLEntite(entite);
-        if (vueApi.isAlive(objet, nullptr)) {
-            cible = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
-            if (fabriquesEntites[cible].references) {
-                ChangeFabriqueEntites(cible);
+void RecycleEntityWithFactory(void* entity, const void* original, const void* methodInfo) {
+    const int prevVal = activeEntityFactorySession;
+    const bool isolatedFlag = GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && entityFactories[0].references;
+    int destTarget = 0;
+    if (isolatedFlag) {
+        void* objPtr = EntityGameObject(entity);
+        if (viewApi.isAlive(objPtr, nullptr)) {
+            destTarget = SessionFromScene(worldApi.objectScene(objPtr, nullptr));
+            if (entityFactories[destTarget].references) {
+                SwitchEntityFactory(destTarget);
             }
         }
     }
-    const bool recycleSec = isole && EstSessionSecondaire(fabriqueEntitesActive);
-    const int sessionRecycle = fabriqueEntitesActive;
+    const bool recycleSec = isolatedFlag && IsSecondarySession(activeEntityFactorySession);
+    const int sessionRecycle = activeEntityFactorySession;
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(entite, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(entity, methodInfo);
     } __finally {
-        if (isole) ChangeFabriqueEntites(avant);
+        if (isolatedFlag) SwitchEntityFactory(prevVal);
     }
-    if (recycleSec && avant == 0) RattacheRacinesEntitesSession(sessionRecycle);
+    if (recycleSec && prevVal == 0) AttachSessionEntityRoots(sessionRecycle);
 }
 
 
-bool InitialiseFabriqueDepuisPopulation(int s, void* service) {
-    if (!EstSessionSecondaire(s)) return false;
+bool InitializeFactoryFromPopulation(int s, void* service) {
+    if (!IsSecondarySession(s)) return false;
     std::array<void*, 3> deps{};
     for (size_t i = 0; i < deps.size(); ++i) {
-        api.fieldGetValue(service, apiFabriqueEntites.dependancesPopulation[i], &deps[i]);
+        api.fieldGetValue(service, entityFactoryApi.populationDependencies[i], &deps[i]);
         if (!deps[i]) return false;
     }
-    apiFabriqueEntites.initialiseSolveurs(deps[0], deps[1], nullptr);
-    apiFabriqueEntites.initialiseEntites(deps[0], deps[1], deps[2], nullptr);
-    fabriqueInitialisee[s] = true;
+    entityFactoryApi.initSolvers(deps[0], deps[1], nullptr);
+    entityFactoryApi.initEntities(deps[0], deps[1], deps[2], nullptr);
+    factoryInitialized[s] = true;
     LogVerbose("entities=factory_bootstrapped_from_population");
     return true;
 }
 
 
-void* ApparenceJoueurCorrespondante(void* source, std::int64_t id) {
-    auto& fabrique = apiFabriqueEntites;
-    void* joueur = nullptr;
-    api.fieldGetValue(source, fabrique.champJoueurApparences, &joueur);
-    if (!joueur) return nullptr;
-    const void* getterId = fabrique.methodeVirtuelle(joueur, fabrique.methodeIdJoueur);
+void* MatchingPlayerLook(void* source, std::int64_t id) {
+    auto& previousFactory = entityFactoryApi;
+    void* playerObj = nullptr;
+    api.fieldGetValue(source, previousFactory.looksPlayerField, &playerObj);
+    if (!playerObj) return nullptr;
+    const void* getterId = previousFactory.virtualMethod(playerObj, previousFactory.playerIdMethod);
     if (!getterId) return nullptr;
     void* exception = nullptr;
-    void* idJoueur = pointeurApi.appelle(getterId, joueur, nullptr, &exception);
-    const auto* valeurId = !exception && idJoueur ? static_cast<const std::int64_t*>(fabrique.deballe(idJoueur)) : nullptr;
-    if (!valeurId || *valeurId != id) return nullptr;
-    const void* getterApparence = fabrique.methodeVirtuelle(joueur, fabrique.methodeApparenceJoueur);
-    void* apparence = getterApparence ? pointeurApi.appelle(getterApparence, joueur, nullptr, &exception) : nullptr;
-    return exception ? nullptr : apparence;
+    void* playerId = pointerApi.invoke(getterId, playerObj, nullptr, &exception);
+    const auto* idValue = !exception && playerId ? static_cast<const std::int64_t*>(previousFactory.unbox(playerId)) : nullptr;
+    if (!idValue || *idValue != id) return nullptr;
+    const void* lookGetter = previousFactory.virtualMethod(playerObj, previousFactory.playerLookMethod);
+    void* entityLook = lookGetter ? pointerApi.invoke(lookGetter, playerObj, nullptr, &exception) : nullptr;
+    return exception ? nullptr : entityLook;
 }
 
 
-void* ResoutApparenceAvecCache(void* source, void* entite, const void* original, const void* methode) {
-    void* resultat = reinterpret_cast<void* (*)(void*, void*, const void*)>(original)(source, entite, methode);
-    if (resultat || !apiFabriqueEntitesPrete || !MondeSecondaireActif() || GetCurrentThreadId() != mainThread || !entite) return resultat;
-    const auto id = apiFabriqueEntites.idEntite(entite, nullptr);
-    void* apparence = apiFabriqueEntites.apparenceCache(source, id, nullptr);
-    if (!apparence) apparence = ApparenceJoueurCorrespondante(source, id);
-    if (!apparence) {
-        if (populationEntiteEnCours && populationEntiteEnCours->entite == entite) {
-            populationEntiteEnCours->sourceApparence = source;
+void* ResolveLookWithCache(void* source, void* entity, const void* original, const void* methodInfo) {
+    void* result = reinterpret_cast<void* (*)(void*, void*, const void*)>(original)(source, entity, methodInfo);
+    if (result || !entityFactoryApiReady || !IsSecondaryWorldActive() || GetCurrentThreadId() != mainThread || !entity) return result;
+    const auto id = entityFactoryApi.entityId(entity, nullptr);
+    void* entityLook = entityFactoryApi.cachedLook(source, id, nullptr);
+    if (!entityLook) entityLook = MatchingPlayerLook(source, id);
+    if (!entityLook) {
+        if (entityPopulationInProgress && entityPopulationInProgress->entity == entity) {
+            entityPopulationInProgress->lookSource = source;
         }
         return nullptr;
     }
-    if (!apparenceLocaleRecuperee) {
-        apparenceLocaleRecuperee = true;
+    if (!localLookRecovered) {
+        localLookRecovered = true;
         LogVerbose("entities=appearance_resolved_from_local_cache");
     }
-    return apiFabriqueEntites.copieApparence(apparence, nullptr);
+    return entityFactoryApi.copyLook(entityLook, nullptr);
 }
 
 
-void DifferePopulation(void* population, void* entite, void* apparences, int s) {
-    constexpr size_t attenteMax = 2048;
-    if (!EstSessionValide(s) || !reprisePopulationPrete || reprisePopulationEnCours || !apparences || !entite
-        || entitesEnAttente.size() >= attenteMax) return;
-    const auto id = apiFabriqueEntites.idEntite(entite, nullptr);
-    for (auto& entree : entitesEnAttente) {
-        if (entree.id == id && vueApi.target(entree.population) == population
-            && vueApi.target(entree.entite) == entite) return;
+void DeferPopulation(void* population, void* entity, void* looks, int s) {
+    constexpr size_t maxWait = 2048;
+    if (!IsValidSession(s) || !populationResumeReady || populationResumeInProgress || !looks || !entity
+        || pendingEntities.size() >= maxWait) return;
+    const auto id = entityFactoryApi.entityId(entity, nullptr);
+    for (auto& entryItem : pendingEntities) {
+        if (entryItem.id == id && viewApi.target(entryItem.population) == population
+            && viewApi.target(entryItem.entity) == entity) return;
     }
-    const EntiteEnAttente entree{
-        vueApi.keepWeak(population, false), vueApi.keepWeak(entite, false), vueApi.keepWeak(apparences, false),
+    const PendingEntity entryItem{
+        viewApi.keepWeak(population, false), viewApi.keepWeak(entity, false), viewApi.keepWeak(looks, false),
         id, GetTickCount64() + 20000, s};
-    if (!entree.population || !entree.entite || !entree.apparences) {
-        LibereEntiteEnAttente(entree);
+    if (!entryItem.population || !entryItem.entity || !entryItem.looks) {
+        ReleasePendingEntity(entryItem);
         return;
     }
-    entitesEnAttente.push_back(entree);
-    if (!attentePopulationObservee[s]) {
-        attentePopulationObservee[s] = true;
+    pendingEntities.push_back(entryItem);
+    if (!populationWaitObserved[s]) {
+        populationWaitObserved[s] = true;
         LogVerbose(s >= 1 ? "entities=creation_deferred_until_appearance scope=secondary"
                           : "entities=creation_deferred_until_appearance scope=primary");
     }
 }
 
 
-bool PeupleEntiteDeLaCarte(void* receveur, void* service, void* entite, int s, const void* original, const void* methode) {
-    auto& fabrique = apiFabriqueEntites;
-    if (!MondeSecondaireActif() || !service || GetCurrentThreadId() != mainThread
-        || original != reinterpret_cast<const void*>(fabrique.populationOriginale)) {
-        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(receveur, entite, methode);
+bool PopulateMapEntity(void* receiver, void* service, void* entity, int s, const void* original, const void* methodInfo) {
+    auto& previousFactory = entityFactoryApi;
+    if (!IsSecondaryWorldActive() || !service || GetCurrentThreadId() != mainThread
+        || original != reinterpret_cast<const void*>(previousFactory.originalPopulate)) {
+        reinterpret_cast<void (*)(void*, void*, const void*)>(original)(receiver, entity, methodInfo);
         return true;
     }
-    PopulationEntiteEnCours tentative{service, entite, nullptr, false};
-    auto* precedente = populationEntiteEnCours;
-    populationEntiteEnCours = &tentative;
+    IsEntityPopulationInProgress attemptIdx{service, entity, nullptr, false};
+    auto* prevObj = entityPopulationInProgress;
+    entityPopulationInProgress = &attemptIdx;
     void* exception = nullptr;
-    void* arguments[]{entite};
+    void* arguments[]{entity};
     __try {
-        pointeurApi.appelle(fabrique.methodePopulation, receveur, arguments, &exception);
+        pointerApi.invoke(previousFactory.populateMethod, receiver, arguments, &exception);
     } __finally {
-        populationEntiteEnCours = precedente;
+        entityPopulationInProgress = prevObj;
     }
     if (!exception) return true;
-    if (tentative.apparenceAbsente && api.objectGetClass(exception) == fabrique.classeExceptionNulle) {
-        DifferePopulation(receveur, entite, tentative.sourceApparence, s);
-        if (!repriseSansApparenceObservee[s]) {
-            repriseSansApparenceObservee[s] = true;
+    if (attemptIdx.lookMissing && api.objectGetClass(exception) == previousFactory.nullRefExceptionClass) {
+        DeferPopulation(receiver, entity, attemptIdx.lookSource, s);
+        if (!resumeWithoutLookObserved[s]) {
+            resumeWithoutLookObserved[s] = true;
             LogVerbose(s >= 1 ? "entities=population_continued_without_appearance scope=secondary"
                               : "entities=population_continued_without_appearance scope=primary");
         }
         return false;
     }
-    if (reprisePopulationEnCours) {
+    if (populationResumeInProgress) {
         Log(s >= 1 ? "entities=retry_error scope=secondary" : "entities=retry_error scope=primary");
         return false;
     }
-    apiAmorcage.leveException(exception);
+    bootstrapApi.throwException(exception);
     return false;
 }
 
 
-bool AppelRenduEntites(void* receveur, void* entite, AppelSession appel, const void* original, const void* methode) {
-    const bool initialise = appel == AppelSession::InitialiseRenduEntites;
-    void* service = receveur;
-    if (!initialise && receveur && apiFabriqueEntitesPrete) {
-        api.fieldGetValue(receveur, apiFabriqueEntites.champServicePopulation, &service);
+bool HandleEntityRendering(void* receiver, void* entity, SessionCall call, const void* original, const void* methodInfo) {
+    const bool initializedFlag = call == SessionCall::InitializeEntityRendering;
+    void* service = receiver;
+    if (!initializedFlag && receiver && entityFactoryApiReady) {
+        api.fieldGetValue(receiver, entityFactoryApi.populationServiceField, &service);
     }
-    const int s = apiFabriqueEntitesPrete
-        ? SessionProprietaireSecondaire(service, initialise ? apiFabriqueEntites.champBusInit : apiFabriqueEntites.champBusPopulation)
+    const int s = entityFactoryApiReady
+        ? OwningSecondarySession(service, initializedFlag ? entityFactoryApi.initBusField : entityFactoryApi.populationBusField)
         : 0;
-    const bool pourSec = EstSessionSecondaire(s);
-    const int avant = fabriqueEntitesActive;
-    if (pourSec && (amorcages[s].etat == EtatAmorcage::Termine || !PrepareFabriqueEntites(s))) {
+    const bool forSecondary = IsSecondarySession(s);
+    const int prevVal = activeEntityFactorySession;
+    if (forSecondary && (bootstraps[s].stateObj == BootstrapState::Stopped || !PrepareEntityFactory(s))) {
         Log("entities=factory_unavailable");
-        if (amorcages[s].etat != EtatAmorcage::Termine) amorcages[s].etat = EtatAmorcage::AArreter;
+        if (bootstraps[s].stateObj != BootstrapState::Stopped) bootstraps[s].stateObj = BootstrapState::Stopping;
         return false;
     }
-    const bool surThreadUnity = GetCurrentThreadId() == mainThread;
-    static thread_local int profondeurRenduEnt = 0;
-    const bool compteEnt = surThreadUnity && profondeurRenduEnt == 0;
-    const std::uint64_t tEnt = compteEnt ? PerfHorloge() : 0;
-    if (surThreadUnity) ++profondeurRenduEnt;
-    bool traitee = false;
-    const auto contexte = EntreContexteVisuel(surThreadUnity && MondeSecondaireActif() ? s : SESSION_INDETERMINEE);
-    if (surThreadUnity && fabriquesEntites[s].references) ChangeFabriqueEntites(s);
+    const bool onUnityThread = GetCurrentThreadId() == mainThread;
+    static thread_local int entRenderDepth = 0;
+    const bool entitySlot = onUnityThread && entRenderDepth == 0;
+    const std::uint64_t tEnt = entitySlot ? PerfClock() : 0;
+    if (onUnityThread) ++entRenderDepth;
+    bool processedFlag = false;
+    const auto context = EnterVisualContext(onUnityThread && IsSecondaryWorldActive() ? s : UNKNOWN_SESSION);
+    if (onUnityThread && entityFactories[s].references) SwitchEntityFactory(s);
     __try {
-        if (initialise) {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(receveur, methode);
-            if (pourSec) {
-                fabriqueInitialisee[s] = true;
+        if (initializedFlag) {
+            reinterpret_cast<void (*)(void*, const void*)>(original)(receiver, methodInfo);
+            if (forSecondary) {
+                factoryInitialized[s] = true;
                 LogVerbose("entities=factory_initialized");
             }
-        } else if (!pourSec || fabriqueInitialisee[s] || InitialiseFabriqueDepuisPopulation(s, service)) {
-            traitee = PeupleEntiteDeLaCarte(receveur, service, entite, s, original, methode);
-            if (traitee && !populationObservee[s] && (pourSec || MondeSecondaireActif())) {
-                populationObservee[s] = true;
-                LogVerbose(pourSec ? "entities=initial_population_complete scope=secondary"
+        } else if (!forSecondary || factoryInitialized[s] || InitializeFactoryFromPopulation(s, service)) {
+            processedFlag = PopulateMapEntity(receiver, service, entity, s, original, methodInfo);
+            if (processedFlag && !populationObserved[s] && (forSecondary || IsSecondaryWorldActive())) {
+                populationObserved[s] = true;
+                LogVerbose(forSecondary ? "entities=initial_population_complete scope=secondary"
                                    : "entities=initial_population_complete scope=primary");
             }
         } else {
             Log("entities=population_dependencies_missing");
-            amorcages[s].etat = EtatAmorcage::AArreter;
+            bootstraps[s].stateObj = BootstrapState::Stopping;
         }
     } __finally {
-        if (surThreadUnity) ChangeFabriqueEntites(avant);
-        QuitteContexteVisuel(contexte);
-        if (surThreadUnity && profondeurRenduEnt > 0) --profondeurRenduEnt;
-        if (compteEnt) PerfAjouteSection(SectionPerf::EntPop, tEnt);
+        if (onUnityThread) SwitchEntityFactory(prevVal);
+        LeaveVisualContext(context);
+        if (onUnityThread && entRenderDepth > 0) --entRenderDepth;
+        if (entitySlot) AddPerfSection(PerfSection::EntPop, tEnt);
     }
-    if (pourSec && avant == 0) RattacheRacinesEntitesSession(s);
-    return traitee;
+    if (forSecondary && prevVal == 0) AttachSessionEntityRoots(s);
+    return processedFlag;
 }
 
 
-void* AppelleMembreDuRegistre(void* objet, const void* membre, void** arguments) {
-    const void* concret = objet ? apiFabriqueEntites.methodeVirtuelle(objet, membre) : nullptr;
+void* InvokeRegistryMember(void* objPtr, const void* member, void** arguments) {
+    const void* concreteObj = objPtr ? entityFactoryApi.virtualMethod(objPtr, member) : nullptr;
     void* exception = nullptr;
-    void* valeur = concret ? pointeurApi.appelle(concret, objet, arguments, &exception) : nullptr;
-    return exception ? nullptr : valeur;
+    void* fieldVal = concreteObj ? pointerApi.invoke(concreteObj, objPtr, arguments, &exception) : nullptr;
+    return exception ? nullptr : fieldVal;
 }
 
 
-bool GardePopulationEnAttente(const EntiteEnAttente& entree, ULONGLONG maintenant, unsigned& budget) {
-    if (maintenant >= entree.expiration) return false;
+bool GuardPendingPopulation(const PendingEntity& entryItem, ULONGLONG nowTick, unsigned& budget) {
+    if (nowTick >= entryItem.expiration) return false;
     if (!budget) return true;
     --budget;
-    auto& fabrique = apiFabriqueEntites;
-    void* population = vueApi.target(entree.population);
-    void* entite = vueApi.target(entree.entite);
-    void* apparences = vueApi.target(entree.apparences);
-    if (!population || !entite || !apparences) return false;
-    void* contexte = nullptr;
-    api.fieldGetValue(population, fabrique.champContextePopulation, &contexte);
-    void* infos = AppelleMembreDuRegistre(contexte, fabrique.methodeRegistreInfos);
-    auto id = entree.id;
-    void* parametres[]{&id};
-    if (AppelleMembreDuRegistre(infos, fabrique.methodeInfoParId, parametres) != entite) return false;
-    void* acteurs = AppelleMembreDuRegistre(contexte, fabrique.methodeRegistreActeurs);
-    if (!acteurs) return true;
-    if (void* acteur = AppelleMembreDuRegistre(acteurs, fabrique.methodeActeurParId, parametres)) {
+    auto& previousFactory = entityFactoryApi;
+    void* population = viewApi.target(entryItem.population);
+    void* entity = viewApi.target(entryItem.entity);
+    void* looks = viewApi.target(entryItem.looks);
+    if (!population || !entity || !looks) return false;
+    void* context = nullptr;
+    api.fieldGetValue(population, previousFactory.populationContextField, &context);
+    void* infos = InvokeRegistryMember(context, previousFactory.infosRegistryMethod);
+    auto id = entryItem.id;
+    void* parameters[]{&id};
+    if (InvokeRegistryMember(infos, previousFactory.infoByIdMethod, parameters) != entity) return false;
+    void* actorList = InvokeRegistryMember(context, previousFactory.actorsRegistryMethod);
+    if (!actorList) return true;
+    if (void* actorObj = InvokeRegistryMember(actorList, previousFactory.actorByIdMethod, parameters)) {
         void* service = nullptr;
-        api.fieldGetValue(population, fabrique.champServicePopulation, &service);
-        if (GardeEntiteDeLaSession(acteur, service)) return false;
+        api.fieldGetValue(population, previousFactory.populationServiceField, &service);
+        if (GuardSessionEntity(actorObj, service)) return false;
     }
     void* exception = nullptr;
-    void* arguments[]{entite};
-    if (!pointeurApi.appelle(fabrique.methodeApparence, apparences, arguments, &exception) || exception) return true;
-    const bool retablie = AppelRenduEntites(population, entite, AppelSession::PeupleCarte,
-        reinterpret_cast<const void*>(fabrique.populationOriginale), nullptr);
-    if (retablie && EstSessionValide(entree.session) && !rattrapagePopulationObserve[entree.session]) {
-        rattrapagePopulationObserve[entree.session] = true;
-        LogVerbose(entree.session >= 1 ? "entities=creation_replayed_with_appearance scope=secondary"
+    void* arguments[]{entity};
+    if (!pointerApi.invoke(previousFactory.lookMethod, looks, arguments, &exception) || exception) return true;
+    const bool restoredFlag = HandleEntityRendering(population, entity, SessionCall::PopulateMap,
+        reinterpret_cast<const void*>(previousFactory.originalPopulate), nullptr);
+    if (restoredFlag && IsValidSession(entryItem.session) && !populationCatchupObserved[entryItem.session]) {
+        populationCatchupObserved[entryItem.session] = true;
+        LogVerbose(entryItem.session >= 1 ? "entities=creation_replayed_with_appearance scope=secondary"
                                        : "entities=creation_replayed_with_appearance scope=primary");
     }
-    return !retablie;
+    return !restoredFlag;
 }
 
 
-void ActualisePopulationEnAttente() {
+void FlushPendingPopulation() {
     static size_t index = 0;
     static size_t entriesRemaining = 0;
     static unsigned attemptsRemaining = 0;
-    if (reprisePopulationEnCours) return;
-    if (entitesEnAttente.empty() || !MondeSecondaireActif()) {
+    if (populationResumeInProgress) return;
+    if (pendingEntities.empty() || !IsSecondaryWorldActive()) {
         entriesRemaining = 0;
         return;
     }
-    const auto maintenant = GetTickCount64();
+    const auto nowTick = GetTickCount64();
     if (!entriesRemaining) {
-        if (maintenant < prochaineReprisePopulation) return;
-        entriesRemaining = entitesEnAttente.size();
+        if (nowTick < nextPopulationResumeMs) return;
+        entriesRemaining = pendingEntities.size();
         attemptsRemaining = 32;
     }
     // Keep the 200 ms retry interval and the 32 attempts per round. Split that round
     // across frames when entity creation is expensive during simultaneous map loads.
-    entriesRemaining = (std::min)(entriesRemaining, entitesEnAttente.size());
+    entriesRemaining = (std::min)(entriesRemaining, pendingEntities.size());
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::milliseconds(2);
-    const auto populationStart = PerfHorloge();
-    reprisePopulationEnCours = true;
+    const auto populationStart = PerfClock();
+    populationResumeInProgress = true;
     __try {
         do {
-            if (index >= entitesEnAttente.size()) index = 0;
-            const auto entree = entitesEnAttente[index];
-            if (GardePopulationEnAttente(entree, maintenant, attemptsRemaining)) {
+            if (index >= pendingEntities.size()) index = 0;
+            const auto entryItem = pendingEntities[index];
+            if (GuardPendingPopulation(entryItem, nowTick, attemptsRemaining)) {
                 ++index;
             } else {
-                LibereEntiteEnAttente(entree);
-                entitesEnAttente[index] = entitesEnAttente.back();
-                entitesEnAttente.pop_back();
+                ReleasePendingEntity(entryItem);
+                pendingEntities[index] = pendingEntities.back();
+                pendingEntities.pop_back();
             }
             --entriesRemaining;
-        } while (entriesRemaining && attemptsRemaining && !entitesEnAttente.empty() && Clock::now() < deadline);
-        if (!entriesRemaining || !attemptsRemaining || entitesEnAttente.empty()) {
+        } while (entriesRemaining && attemptsRemaining && !pendingEntities.empty() && Clock::now() < deadline);
+        if (!entriesRemaining || !attemptsRemaining || pendingEntities.empty()) {
             entriesRemaining = 0;
-            prochaineReprisePopulation = maintenant + 200;
+            nextPopulationResumeMs = nowTick + 200;
         }
     } __finally {
-        reprisePopulationEnCours = false;
-        PerfAjouteSection(SectionPerf::DeferredPopulation, populationStart);
+        populationResumeInProgress = false;
+        AddPerfSection(PerfSection::DeferredPopulation, populationStart);
     }
 }
 
 
-void* ConstruitAvecFabrique(void* service, std::uintptr_t entree, void* variante, void* valeurs,
-                            AppelSession appel, const void* original, const void* methode) {
-    const bool surThreadUnity = apiFabriqueEntitesPrete && MondeSecondaireActif() && GetCurrentThreadId() == mainThread;
-    const int s = surThreadUnity ? SessionProprietaireSecondaire(service, apiFabriqueEntites.champBusPopulation) : 0;
-    const bool pourSec = EstSessionSecondaire(s);
-    const int avant = fabriqueEntitesActive;
-    if (pourSec && (amorcages[s].etat == EtatAmorcage::Termine || !PrepareFabriqueEntites(s))) return nullptr;
-    const auto contexte = EntreContexteVisuel(surThreadUnity && MondeSecondaireActif() ? s : SESSION_INDETERMINEE);
-    if (surThreadUnity && fabriquesEntites[s].references) ChangeFabriqueEntites(s);
-    void* resultat = nullptr;
+void* BuildWithFactory(void* service, std::uintptr_t entryItem, void* variant, void* valList,
+                            SessionCall call, const void* original, const void* methodInfo) {
+    const bool onUnityThread = entityFactoryApiReady && IsSecondaryWorldActive() && GetCurrentThreadId() == mainThread;
+    const int s = onUnityThread ? OwningSecondarySession(service, entityFactoryApi.populationBusField) : 0;
+    const bool forSecondary = IsSecondarySession(s);
+    const int prevVal = activeEntityFactorySession;
+    if (forSecondary && (bootstraps[s].stateObj == BootstrapState::Stopped || !PrepareEntityFactory(s))) return nullptr;
+    const auto context = EnterVisualContext(onUnityThread && IsSecondaryWorldActive() ? s : UNKNOWN_SESSION);
+    if (onUnityThread && entityFactories[s].references) SwitchEntityFactory(s);
+    void* result = nullptr;
     __try {
-        if (pourSec && !fabriqueInitialisee[s] && !InitialiseFabriqueDepuisPopulation(s, service)) {
+        if (forSecondary && !factoryInitialized[s] && !InitializeFactoryFromPopulation(s, service)) {
             Log("entities=creation_dependencies_missing");
-            amorcages[s].etat = EtatAmorcage::AArreter;
-        } else if (appel == AppelSession::ConstruitEntite) {
-            const auto drapeaux = reinterpret_cast<std::uintptr_t>(valeurs);
-            resultat = reinterpret_cast<void* (*)(void*, void*, int, bool, bool, const void*)>(original)(
-                service, reinterpret_cast<void*>(entree), static_cast<int>(drapeaux),
-                ((drapeaux >> 32) & 0xff) != 0, ((drapeaux >> 40) & 0xff) != 0, methode);
+            bootstraps[s].stateObj = BootstrapState::Stopping;
+        } else if (call == SessionCall::BuildEntity) {
+            const auto fieldFlagsVal = reinterpret_cast<std::uintptr_t>(valList);
+            result = reinterpret_cast<void* (*)(void*, void*, int, bool, bool, const void*)>(original)(
+                service, reinterpret_cast<void*>(entryItem), static_cast<int>(fieldFlagsVal),
+                ((fieldFlagsVal >> 32) & 0xff) != 0, ((fieldFlagsVal >> 40) & 0xff) != 0, methodInfo);
         } else {
-            resultat = reinterpret_cast<void* (*)(void*, std::uintptr_t, void*, int, const void*)>(original)(
-                service, entree, valeurs, static_cast<int>(reinterpret_cast<std::uintptr_t>(variante)), methode);
+            result = reinterpret_cast<void* (*)(void*, std::uintptr_t, void*, int, const void*)>(original)(
+                service, entryItem, valList, static_cast<int>(reinterpret_cast<std::uintptr_t>(variant)), methodInfo);
         }
-        if (pourSec && resultat) RattacheEntiteSession(resultat, service);
+        if (forSecondary && result) AttachEntityToSession(result, service);
     } __finally {
-        if (surThreadUnity) ChangeFabriqueEntites(avant);
-        QuitteContexteVisuel(contexte);
+        if (onUnityThread) SwitchEntityFactory(prevVal);
+        LeaveVisualContext(context);
     }
-    if (pourSec && avant == 0) RattacheRacinesEntitesSession(s);
-    return resultat;
+    if (forSecondary && prevVal == 0) AttachSessionEntityRoots(s);
+    return result;
 }
 
 #endif // DOFUS_SHARED_ENGINE

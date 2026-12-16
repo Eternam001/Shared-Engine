@@ -13,271 +13,271 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-struct ProprietaireInterface {
-    void* classe;
-    void* champBus;
+struct UiOwnerSession {
+    void* clsPtr;
+    void* busField;
 };
 
-struct ApiInterface {
-    std::array<ProprietaireInterface, 4> services;
-    static constexpr auto viewportIndex = static_cast<unsigned>(AppelSession::DocumentInfobulles)
-                                        - static_cast<unsigned>(AppelSession::RacineCalques);
+struct UiApi {
+    std::array<UiOwnerSession, 4> services;
+    static constexpr auto viewportIndex = static_cast<unsigned>(SessionCall::TooltipsDocument)
+                                        - static_cast<unsigned>(SessionCall::LayersRoot);
     void* viewportCameraField;
     const void* viewportApplyRect;
     const void* viewportLayoutBars;
-    RectangleUnity (*viewportRect)(void*, const void*);
-    void* classeCalque;
-    void* champOrdre;
-    void* champNom;
-    void* champListe;
-    const void* constructeurCalque;
-    std::array<void*, NOMBRE_CALQUES> champsCalques;
-    void* classeGestionnaireWidgets;
-    void* champGestionnaireWidgets;
-    void* classeBus;
-    void* champPauseCountBus;
-    void (*ecritStatique)(void*, void*);
-    void* (*panneauVisuel)(void*, const void*);
-    void (*reprendBusReseau)(void*, const void*);
+    UnityRect (*viewportRect)(void*, const void*);
+    void* visualLayerClass;
+    void* layerOrderField;
+    void* layerNameField;
+    void* listField;
+    const void* layerCtor;
+    std::array<void*, LAYER_COUNT> layerFields;
+    void* widgetsManagerClass;
+    void* widgetsManagerField;
+    void* busClass;
+    void* busPauseCountField;
+    void (*writeStatic)(void*, void*);
+    void* (*visualElementPanel)(void*, const void*);
+    void (*resumingNetworkBus)(void*, const void*);
 };
 
-inline ApiInterface apiInterface{};
-inline bool apiInterfacePrete = false;
-inline bool racineCalquesBObservee = false;
-inline std::atomic<bool> calqueDefautBObserve{false};
-inline bool calqueExpliciteBObserve = false;
-inline bool gestionnaireWidgetsBObserve = false;
+inline UiApi uiApi{};
+inline bool uiApiReady = false;
+inline bool secondaryLayersRootObserved = false;
+inline std::atomic<bool> secondaryDefaultLayerObserved{false};
+inline bool secondaryExplicitLayerObserved = false;
+inline bool secondaryWidgetsManagerObserved = false;
 
-struct ApiInstancesVues {
-    void* classeTransform;
-    void* (*transformObjet)(void*, const void*);
-    bool (*estCanvasRacine)(void*, const void*);
-    int (*modeCanvas)(void*, const void*);
-    void* (*cameraCanvas)(void*, const void*);
-    float (*distanceCanvas)(void*, const void*);
-    void (*fixeDistanceCanvas)(void*, float, const void*);
-    float (*planProche)(void*, const void*);
-    float (*planLointain)(void*, const void*);
+struct ViewInstancesApi {
+    void* transformClass;
+    void* (*objectTransform)(void*, const void*);
+    bool (*isRootCanvas)(void*, const void*);
+    int (*canvasRenderMode)(void*, const void*);
+    void* (*canvasCamera)(void*, const void*);
+    float (*canvasDistance)(void*, const void*);
+    void (*setCanvasDistance)(void*, float, const void*);
+    float (*nearClipPlane)(void*, const void*);
+    float (*farClipPlane)(void*, const void*);
 };
 
-struct ApiCompositionVue {
-    void* (*alloueTableau)(void*, size_t);
-    void (*ecritElement)(void*, void**, void*);
+struct ViewCompositionApi {
+    void* (*allocArray)(void*, size_t);
+    void (*writeArrayElement)(void*, void**, void*);
     void (*parent)(void*, void*, bool, const void*);
 };
 
-inline ApiCompositionVue apiCompositionVue{};
-inline bool apiCompositionVuePrete = false;
+inline ViewCompositionApi viewCompositionApi{};
+inline bool viewCompositionApiReady = false;
 
 // Slot 0 belongs to the host. Positive slots identify account views and -1 means unknown.
-inline thread_local int sessionVisuelle = SESSION_INDETERMINEE;
+inline thread_local int visualSession = UNKNOWN_SESSION;
 
-struct ContexteVisuelAnterieur {
+struct PreviousVisualContext {
     int session;
-    int calquesSession;
-    bool aBasculeSouris;
-    bool aBasculeFabrique;
-    bool aBasculeConvertisseurs;
-    bool aBasculeCarteStatique;
-    bool aBasculeStatiquesGeneriques;
-    int fabrique;
-    int convertisseurs;
-    int etatCarteStatique;
-    int statiquesGeneriques;
-    PeripheriquesCourants peripheriques;
-    PeripheriquesCourants peripheriquesPhysiques;
+    int sessionLayers;
+    bool switchedMouse;
+    bool switchedFactory;
+    bool switchedConverters;
+    bool switchedStaticMap;
+    bool switchedGenericStatics;
+    int previousFactory;
+    int previousConverters;
+    int previousStaticMap;
+    int previousGenericStatics;
+    CurrentDevices previousDevices;
+    CurrentDevices physicalDevices;
 };
 
-struct ParametresInstance {
-    Coordonnees3 position;
+struct InstanceParameters {
+    Vec3 position;
     std::array<float, 4> rotation;
     void* parent;
-    bool monde;
+    bool world;
     bool place;
 };
-static_assert(offsetof(ParametresInstance, parent) == 0x20 && sizeof(ParametresInstance) == 0x30);
+static_assert(offsetof(InstanceParameters, parent) == 0x20 && sizeof(InstanceParameters) == 0x30);
 
-inline ApiInstancesVues apiInstancesVues{};
-inline bool apiInstancesVuesPrete = false;
-inline thread_local void* parentPendantActivation = nullptr;
+inline ViewInstancesApi viewInstancesApi{};
+inline bool viewInstancesApiReady = false;
+inline thread_local void* parentDuringActivation = nullptr;
 // Parent identity survives scene removal while an Addressables request is pending.
-inline std::array<void*, MAX_SESSIONS> referenceParentVues{};
-inline bool canvasRacineBObserve = false;
-inline bool documentPrefabBObserve = false;
-inline std::atomic<bool> activationPrefabsBObservee{false};
-inline std::atomic<bool> parentPrefabBObserve{false};
+inline std::array<void*, MAX_SESSIONS> viewsParentHandle{};
+inline bool secondaryRootCanvasObserved = false;
+inline bool secondaryPrefabDocumentObserved = false;
+inline std::atomic<bool> secondaryPrefabActivationObserved{false};
+inline std::atomic<bool> secondaryPrefabParentObserved{false};
 
-inline bool tooltipManipulateurBObserve = false;
-inline bool tooltipBanniereBObserve = false;
+inline bool secondaryManipulatorTooltipObserved = false;
+inline bool secondaryBannerTooltipObserved = false;
 
-struct ChampRefStatique {
-    void* champ;
-    void* classeType;
-    bool allouePourB;
+struct StaticRefField {
+    void* fieldPtr;
+    void* typeClass;
+    bool allocForSecondary;
     bool seedActionBarLines = false;
-    void* champCount = nullptr;
-    void* champFreeCount = nullptr;
+    void* countField = nullptr;
+    void* freeCountField = nullptr;
     std::array<char, 48> label{};
 };
 
-struct ChampStatiqueObserve {
-    void* champ = nullptr;
-    void* champCount = nullptr;
-    void* champFreeCount = nullptr;
+struct ObservedStaticField {
+    void* fieldPtr = nullptr;
+    void* countField = nullptr;
+    void* freeCountField = nullptr;
     std::array<char, 48> label{};
 };
 
-struct DictVisualElementPv {
-    void* champ = nullptr;
-    void* champEntries = nullptr;
-    void* champCount = nullptr;
-    std::int32_t tailleEntree = 0;
-    std::size_t offsetHash = 0;
-    std::size_t offsetKey = 0;
-    const void* methodeRemove = nullptr;
+struct VisualElementDictInfo {
+    void* fieldPtr = nullptr;
+    void* entriesField = nullptr;
+    void* countField = nullptr;
+    std::int32_t entryStride = 0;
+    std::size_t hashOffset = 0;
+    std::size_t keyOffset = 0;
+    const void* removeMethod = nullptr;
 };
 
-struct CacheSpritesPv {
-    void* champ = nullptr;
-    void* champEntries = nullptr;
-    void* champCount = nullptr;
-    void* champFreeCount = nullptr;
-    void* classeCle = nullptr;
-    std::int32_t tailleEntree = 0;
-    std::int32_t tailleCle = 0;
-    std::size_t offsetHash = 0;
-    std::size_t offsetKey = 0;
-    std::size_t offsetValue = 0;
-    std::size_t offsetKeyItem1 = 0;
+struct PvSpriteCacheInfo {
+    void* fieldPtr = nullptr;
+    void* entriesField = nullptr;
+    void* countField = nullptr;
+    void* freeCountField = nullptr;
+    void* keyClass = nullptr;
+    std::int32_t entryStride = 0;
+    std::int32_t keySize = 0;
+    std::size_t hashOffset = 0;
+    std::size_t keyOffset = 0;
+    std::size_t valueOffset = 0;
+    std::size_t keyItem1Offset = 0;
     bool hasKeyItem1 = false;
-    const void* methodeRemove = nullptr;
+    const void* removeMethod = nullptr;
 };
 
-struct DictClesEnCoursPv {
-    void* champ = nullptr;
-    void* champEntries = nullptr;
-    void* champCount = nullptr;
-    std::int32_t tailleEntree = 0;
-    std::size_t offsetHash = 0;
-    std::size_t offsetKey = 0;
+struct PvInFlightKeysDictInfo {
+    void* fieldPtr = nullptr;
+    void* entriesField = nullptr;
+    void* countField = nullptr;
+    std::int32_t entryStride = 0;
+    std::size_t hashOffset = 0;
+    std::size_t keyOffset = 0;
 };
 
-struct InspecteurSpritesUi {
-    void* champVeChildren = nullptr;
-    void* champListeChildrenItems = nullptr;
-    void* champListeChildrenSize = nullptr;
-    std::size_t offsetVeVisualDataRef = 0;
-    std::size_t offsetRefVisualDataSprite = 0;
-    bool styleDirectPret = false;
-    void* champVeInlineStyle = nullptr;
-    void* champInlineValuesManaged = nullptr;
-    void* champListeSvmItems = nullptr;
-    void* champListeSvmSize = nullptr;
-    std::int32_t strideSvm = 0;
-    std::size_t offsetSvmValue = 0;
-    bool inlineStylePret = false;
-    void* classeImageUi = nullptr;
-    void* champImageUiSprite = nullptr;
-    void* typeSpriteRenderer = nullptr;
+struct UiSpriteInspector {
+    void* veChildrenField = nullptr;
+    void* childrenItemsField = nullptr;
+    void* childrenSizeField = nullptr;
+    std::size_t veVisualDataRefOffset = 0;
+    std::size_t refVisualDataSpriteOffset = 0;
+    bool directStyleReady = false;
+    void* veInlineStyleField = nullptr;
+    void* inlineValuesManagedField = nullptr;
+    void* svmItemsField = nullptr;
+    void* svmSizeField = nullptr;
+    std::int32_t svmStride = 0;
+    std::size_t svmValueOffset = 0;
+    bool inlineStyleReady = false;
+    void* uiImageClass = nullptr;
+    void* uiImageSpriteField = nullptr;
+    void* spriteRendererType = nullptr;
     void* (*spriteRendererSprite)(void*, const void*) = nullptr;
 };
 
-struct ChampValStatique {
-    void* champ;
-    std::uint8_t taille;
-    std::array<std::uint8_t, 8> defaut;
-    std::array<std::array<std::uint8_t, 8>, MAX_SESSIONS> valeurs;
+struct StaticValueField {
+    void* fieldPtr;
+    std::uint8_t byteSize;
+    std::array<std::uint8_t, 8> defaultValue;
+    std::array<std::array<std::uint8_t, 8>, MAX_SESSIONS> valList;
 };
 
-struct ApiStatiquesGeneriques {
-    bool (*estTypeValeur)(void*);
-    std::int32_t (*tailleValeur)(void*, std::uint32_t*);
+struct GenericStaticsApi {
+    bool (*isValueType)(void*);
+    std::int32_t (*valueSize)(void*, std::uint32_t*);
     std::vector<void*> classes;
-    std::vector<ChampRefStatique> refs;
-    std::vector<ChampValStatique> vals;
-    std::vector<ChampStatiqueObserve> globauxObserves;
-    std::vector<DictVisualElementPv> dictsVisualElementPv;
-    CacheSpritesPv cacheSpritesPv;
-    std::vector<DictClesEnCoursPv> dictsSpritesEnCoursPv;
-    InspecteurSpritesUi inspecteurSprites;
+    std::vector<StaticRefField> refs;
+    std::vector<StaticValueField> vals;
+    std::vector<ObservedStaticField> observedGlobals;
+    std::vector<VisualElementDictInfo> pvVisualElementDicts;
+    PvSpriteCacheInfo pvSpriteCache;
+    std::vector<PvInFlightKeysDictInfo> pvInFlightSpriteDicts;
+    UiSpriteInspector spriteInspector;
 };
 
-inline ApiStatiquesGeneriques apiStatiquesGeneriques{};
-inline bool apiStatiquesGeneriquesPrete = false;
-inline std::array<void*, MAX_SESSIONS> statiquesGeneriquesRefs{};
-inline int statiquesGeneriquesActif = 0;
+inline GenericStaticsApi genericStaticsApi{};
+inline bool genericStaticsApiReady = false;
+inline std::array<void*, MAX_SESSIONS> genericStaticsRefs{};
+inline int activeGenericStaticsSession = 0;
 
-bool LieApiInterface(HMODULE jeu);
+bool BindUiApi(HMODULE gameModule);
 
-bool ServicesDistincts(void* premier, void* second, void* klass);
-bool VueDeSessionSecondaire(int s, void* compositeur, void* panneauA, void* panneauB);
+bool DistinctServices(void* first, void* second, void* klass);
+bool IsSecondarySessionView(int s, void* compObj, void* hostPanel, void* secondaryPanel);
 
-bool LieApiInstancesVues(HMODULE jeu);
+bool BindViewInstancesApi(HMODULE gameModule);
 
-bool LieApiCompositionVue(HMODULE jeu);
+bool BindViewCompositionApi(HMODULE gameModule);
 
-ContexteVisuelAnterieur EntreContexteVisuel(int demande, OrigineBascule origine = OrigineBascule::Autres);
-void QuitteContexteVisuel(const ContexteVisuelAnterieur& avant);
+PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin = SwitchOrigin::Other);
+void LeaveVisualContext(const PreviousVisualContext& prevVal);
 
-bool LieApiStatiquesGeneriques(HMODULE jeu);
+bool BindGenericStaticsApi(HMODULE gameModule);
 void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList, void* (*getElementClass)(void*));
-bool PrepareStatiquesGeneriques(int s);
-void ChangeStatiquesGeneriques(int compte);
-void LibereStatiquesGeneriques(int s = -1);
-std::uint32_t PurgeDictionnairesVisualElementPanneau(void* panneauFerme);
-std::uint32_t PurgeCacheSpritesPvSiPlanifie(std::uint64_t maintenantMs = 0, bool immediat = false);
+bool PrepareGenericStatics(int s);
+void SwitchGenericStatics(int accountSlot);
+void ReleaseGenericStatics(int s = -1);
+std::uint32_t PurgePanelVisualElementDicts(void* closedPanel);
+std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs = 0, bool immediate = false);
 
-void AppelAutomatePopupQuantite(void* automate, bool positionnement, const void* original, const void* methode);
+void HandleQuantityPopupStateMachine(void* stateMachine, bool positioning, const void* original, const void* methodInfo);
 
-std::uintptr_t AppelRacineDragAndDrop(void* manipulateur, const void* original, const void* methode);
-std::uintptr_t AppelRacineMenuContextuel(void* service, const void* original, const void* methode);
-void AppelAutomateDragCarteUi(void* automate, const void* original, const void* methode);
-void AppelAutomateColorPicker(void* automate, const void* original, const void* methode);
-void AppelAutomateFocusMenuContextuel(void* automate, const void* original, const void* methode);
-void AppelAutomateVue(void* automate, AppelSession appel, const void* original, const void* methode);
+std::uintptr_t HandleDragAndDropRoot(void* manipulator, const void* original, const void* methodInfo);
+std::uintptr_t HandleContextMenuRoot(void* service, const void* original, const void* methodInfo);
+void HandleUiMapDragStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleColorPickerStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleContextMenuFocusStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleViewStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo);
 
-void AppelInfobulleBanniereTimer(void* builder, const void* original, const void* methode);
+void HandleBannerTooltipTimer(void* builder, const void* original, const void* methodInfo);
 
-void AppelAutomateServiceBus(void* automate, AppelSession appel, const void* original, const void* methode);
-void AppelAutomateEtapePortageCombat(void* automate, const void* original, const void* methode);
-void AppelAutomateAttenteJetonRelogin(void* automate, const void* original, const void* methode);
-void AppelConstructeurEcranAuthBdc(void* evenement, bool autoConnect, bool showLoginUi,
-                                   const void* original, const void* methode);
-void AppelAjouteElementCarteUi(void* parent, void* enfant, const void* original, const void* methode);
-void AppelRafraichitMarqueursCarteUi(void* carteUi, bool reconstruitTuiles, const void* original, const void* methode);
-void DraineRafraichissementsCarteUi();
-void AppelAfficheMinimapCarteUi(void* carteUi, bool flag, const void* original, const void* methode);
-void AppelAfficheBanniereMinimap(void* carteUi, void* callback, const void* original, const void* methode);
-void DraineAffichagesMinimapCarteUi();
-void AppelPrepareInfobulleManipulateur(void* manipulateur, const void* original, const void* methode);
+void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo);
+void HandleCombatCarryStepStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleReloginTokenWaitStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+void HandleAuthScreenCtorBdc(void* evt, bool autoConnect, bool showLoginUi,
+                                   const void* original, const void* methodInfo);
+void HandleAddUiMapElement(void* parent, void* child, const void* original, const void* methodInfo);
+void HandleRefreshUiMapMarkers(void* uiMap, bool rebuildTiles, const void* original, const void* methodInfo);
+void DrainUiMapRefreshes();
+void HandleShowUiMapMinimap(void* uiMap, bool flag, const void* original, const void* methodInfo);
+void HandleShowMinimapBanner(void* uiMap, void* callback, const void* original, const void* methodInfo);
+void DrainUiMapMinimapDisplays();
+void HandlePrepareTooltipManipulator(void* manipulator, const void* original, const void* methodInfo);
 
-void AppelFlouPanneau(void* panneau, const void* original, const void* methode);
+void HandlePanelBlur(void* panelObj, const void* original, const void* methodInfo);
 
-void AppelRafraichitSlotUi(void* slot, const void* original, const void* methode);
+void HandleRefreshUiSlot(void* slot, const void* original, const void* methodInfo);
 
-void AppelResetConsoleDebugEob(void* service, const void* original, const void* methode);
+void HandleResetEobDebugConsole(void* service, const void* original, const void* methodInfo);
 
-bool OuvreRacineVuesSecondaires(int s);
-void RaccordeInstanceVue(int s, void* objet);
+bool OpenSecondaryViewsRoot(int s);
+void ConnectViewInstance(int s, void* objPtr);
 
-bool EstElementVisuel(void* cible);
-bool InterfacePrendPointeur(int s, void* panneau, Coordonnees2 position);
+bool IsVisualElement(void* destTarget);
+bool UiConsumesPointer(int s, void* panelObj, Vec2 position);
 
-void AppelleCycleVisuel(void* argument, void* compositeur, AppelSession appel, const void* original,
-                        const void* methode);
-void AppelEvenementVisuel(void* bus, std::uintptr_t suivant, void* message, AppelSession appel,
-                         const void* original, const void* methode);
+void InvokeVisualCycle(void* argument, void* compObj, SessionCall call, const void* original,
+                        const void* methodInfo);
+void HandleVisualEvent(void* bus, std::uintptr_t next, void* message, SessionCall call,
+                         const void* original, const void* methodInfo);
 
-void* EcranAvecRacine(void* (*original)(const void*), const void* methode, void* racine);
-std::uintptr_t AppelInterface(AppelSession appel, void* argument, void* proprietaire,
-                             const void* original, const void* methode);
-void ChargeVueAvecCalque(void* chargeur, void* asset, const void* original, const void* methode);
-int SessionParentDeVue(void* interfaceVue, void** outParent = nullptr);
-void ActiveVueAvecParent(void* instance, const void* original, const void* methode);
-void* ParentPrefab(void* explicite);
-std::uintptr_t CreePrefabVue(ParametresInstance* parametres, void* source, const void* original, const void* methode);
+void* ScreenWithRoot(void* (*original)(const void*), const void* methodInfo, void* rootNode);
+std::uintptr_t HandleUiCall(SessionCall call, void* argument, void* owner,
+                             const void* original, const void* methodInfo);
+void LoadViewWithLayer(void* loaderObj, void* asset, const void* original, const void* methodInfo);
+int SessionFromViewParent(void* viewUi, void** outParent = nullptr);
+void ActivateViewWithParent(void* instance, const void* original, const void* methodInfo);
+void* PrefabParent(void* explicitLayer);
+std::uintptr_t CreateViewPrefab(InstanceParameters* parameters, void* source, const void* original, const void* methodInfo);
 
-void PrepareInteractionAvecParent(void* automate, const void* original, const void* methode);
+void PrepareInteractionWithParent(void* stateMachine, const void* original, const void* methodInfo);
 
 #endif // DOFUS_SHARED_ENGINE
 

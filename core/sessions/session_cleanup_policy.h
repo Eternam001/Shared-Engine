@@ -245,7 +245,7 @@ constexpr float ReloginTokenNativeTimeoutSec = 3.0f;
 class ReloginTokenWaitGuard {
 public:
     float PrepareMoveNext(
-        const void* automate,
+        const void* stateMachine,
         std::int32_t state,
         float currentElapsed,
         std::uint64_t nowMs,
@@ -253,7 +253,7 @@ public:
         if (state == -1) {
             active_ = true;
             seenResumedAddress_ = false;
-            activeAutomate_ = nullptr;
+            activeStateMachine_ = nullptr;
             startMs_ = nowMs;
             return currentElapsed;
         }
@@ -263,15 +263,15 @@ public:
         if (!active_) {
             active_ = true;
             seenResumedAddress_ = true;
-            activeAutomate_ = automate;
+            activeStateMachine_ = stateMachine;
             startMs_ = nowMs;
             return 0.0f;
         }
         if (!seenResumedAddress_) {
             seenResumedAddress_ = true;
-            activeAutomate_ = automate;
-        } else if (automate != activeAutomate_) {
-            activeAutomate_ = automate;
+            activeStateMachine_ = stateMachine;
+        } else if (stateMachine != activeStateMachine_) {
+            activeStateMachine_ = stateMachine;
             startMs_ = nowMs;
             return 0.0f;
         }
@@ -279,9 +279,9 @@ public:
         return elapsedMs < graceTimeoutMs ? 0.0f : ReloginTokenNativeTimeoutSec;
     }
 
-    void FinishMoveNext(const void* automate, std::int32_t stateAfter) noexcept {
+    void FinishMoveNext(const void* stateMachine, std::int32_t stateAfter) noexcept {
         if (!active_ || stateAfter != -2) return;
-        if (!seenResumedAddress_ || automate == activeAutomate_) {
+        if (!seenResumedAddress_ || stateMachine == activeStateMachine_) {
             Reset();
         }
     }
@@ -289,7 +289,7 @@ public:
     void Reset() noexcept {
         active_ = false;
         seenResumedAddress_ = false;
-        activeAutomate_ = nullptr;
+        activeStateMachine_ = nullptr;
         startMs_ = 0;
     }
 
@@ -300,7 +300,7 @@ public:
 private:
     bool active_ = false;
     bool seenResumedAddress_ = false;
-    const void* activeAutomate_ = nullptr;
+    const void* activeStateMachine_ = nullptr;
     std::uint64_t startMs_ = 0;
 };
 

@@ -11,7 +11,7 @@ struct Readback {
 };
 static_assert(sizeof(Readback) == 16);
 
-struct VueApi {
+struct ViewApi {
     const void* (*method)(void*, const char*, int);
     const void* (*methods)(void*, void**);
     const char* (*methodName)(const void*);
@@ -20,51 +20,51 @@ struct VueApi {
     void* (*classFromType)(const void*);
     void* (*keep)(void*, bool);
     void* (*keepWeak)(void*, bool);
-    void* (*targetBrut)(void*);
+    void* (*rawTarget)(void*);
     void* (*target)(void*);
     void (*release)(void*);
     void* cameraClass;
     void* panelClass;
-    void* classeTextureRendu;
+    void* renderTextureClass;
     bool (*isAlive)(void*, const void*);
     void* (*cameraTexture)(void*, const void*);
     void* (*panelTexture)(void*, const void*);
     int (*width)(void*, const void*);
     int (*height)(void*, const void*);
-    int (*typeAppareilGraphique)(const void*);
-    int (*modeEcran)(const void*);
-    int (*cadenceCible)(const void*);
-    void (*fixeCadenceCible)(int, const void*);
-    int (*vsyncActuel)(const void*);
-    void (*fixeTrancheUpload)(int, const void*);
-    void (*fixePrioriteChargement)(int, const void*);
-    void (*fixeStackTraceLog)(int, int, const void*);
-    void (*fixeCapaciteDotween)(int, int, const void*);
-    bool (*litStreamingMipmapsActif)(const void*);
-    void (*fixeStreamingMipmapsActif)(bool, const void*);
-    float (*litStreamingMipmapsBudget)(const void*);
-    void (*fixeStreamingMipmapsBudget)(float, const void*);
-    int (*litStreamingMipmapsReductionMax)(const void*);
-    void (*fixeStreamingMipmapsReductionMax)(int, const void*);
-    int (*largeurCamera)(void*, const void*);
-    int (*hauteurCamera)(void*, const void*);
-    void (*cibleCamera)(void*, void*, const void*);
-    void (*ciblePanneau)(void*, void*, const void*);
-    bool (*effaceFond)(void*, const void*);
-    bool (*effaceProfondeur)(void*, const void*);
-    void (*regleEffacement)(void*, bool, const void*);
-    void (*regleEffacementProfondeur)(void*, bool, const void*);
-    bool (*cameraActive)(void*, const void*);
+    int (*graphicsDeviceType)(const void*);
+    int (*screenMode)(const void*);
+    int (*targetFrameRate)(const void*);
+    void (*setTargetFrameRate)(int, const void*);
+    int (*currentVsync)(const void*);
+    void (*setAsyncUploadTimeSlice)(int, const void*);
+    void (*setBackgroundLoadingPriority)(int, const void*);
+    void (*setStackTraceLogType)(int, int, const void*);
+    void (*setDotweenCapacity)(int, int, const void*);
+    bool (*getMipmapStreamingActive)(const void*);
+    void (*setMipmapStreamingActive)(bool, const void*);
+    float (*getMipmapStreamingBudget)(const void*);
+    void (*setMipmapStreamingBudget)(float, const void*);
+    int (*getMipmapStreamingMaxReduction)(const void*);
+    void (*setMipmapStreamingMaxReduction)(int, const void*);
+    int (*cameraWidth)(void*, const void*);
+    int (*cameraHeight)(void*, const void*);
+    void (*setCameraTarget)(void*, void*, const void*);
+    void (*setPanelTarget)(void*, void*, const void*);
+    bool (*setClearColor)(void*, const void*);
+    bool (*clearDepth)(void*, const void*);
+    void (*setClearFlags)(void*, bool, const void*);
+    void (*setDepthClear)(void*, bool, const void*);
+    bool (*activeCameraGetter)(void*, const void*);
     void (*activeCamera)(void*, bool, const void*);
-    void (*rendPanneau)(void*, bool, const void*);
-    void (*construitTexture)(void*, int, int, int, const void*);
-    bool (*creeTexture)(void*, const void*);
-    void (*detruitObjet)(void*, const void*);
+    void (*renderPanel)(void*, bool, const void*);
+    void (*constructTexture)(void*, int, int, int, const void*);
+    bool (*createTexture)(void*, const void*);
+    void (*destroyObject)(void*, const void*);
     void* (*resolveIcall)(const char*);
-    void* (*pointeurTextureNatifIcall)(void*);
-    void (*evenementPluginGlIcall)(void*, int);
+    void* (*nativeTexturePtrIcall)(void*);
+    void (*glPluginEventIcall)(void*, int);
     Readback (*request)(void*, int, int, void*, const void*);
-    void (*attendLecture)(Readback*, const void*);
+    void (*waitForReadback)(Readback*, const void*);
     bool (*done)(Readback*, const void*);
     bool (*hasError)(Readback*, const void*);
     int (*layers)(Readback*, const void*);
@@ -73,7 +73,7 @@ struct VueApi {
 };
 
 #ifdef DOFUS_SHARED_ENGINE
-inline VueApi vueApi{};
+inline ViewApi viewApi{};
 #endif
 
 } // namespace shared_engine

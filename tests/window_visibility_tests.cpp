@@ -12,8 +12,8 @@ int completed = 0;
 }
 
 namespace shared_engine {
-bool HoteUnityNeutre() { return neutral; }
-HWND SurfaceHoteUnity() { return host; }
+bool IsNeutralUnityHost() { return neutral; }
+HWND UnityHostSurface() { return host; }
 void ReleaseCompletedPresenters() { ++completed; }
 void Log(const char*) {}
 }
@@ -22,11 +22,11 @@ int main() {
     using namespace shared_engine;
     const auto empty = PrepareViewFrame(0);
     CHECK(!empty.hasViews && !empty.hasFirstFrame && empty.presentation.render.none());
-    CHECK(completed == 1 && NombreFenetresActives() == 0);
+    CHECK(completed == 1 && ActiveWindowCount() == 0);
     std::bitset<MAX_SESSIONS> active;
     constexpr int last = MAX_SESSIONS - 1;
     for (const int slot : {1, last}) {
-        auto& view = vues[slot];
+        auto& view = views[slot];
         view.window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
             WS_POPUP, -28000, -28000, 50, 50, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         CHECK(view.window && !IsWindowVisible(view.window));
@@ -38,31 +38,31 @@ int main() {
     CHECK(loading.presentation.visibleCount == 0 && loading.presentation.render.count() == 2);
     CHECK(loading.presentation.render.test(0) && loading.presentation.render.test(last - 1));
     CHECK(!IsViewCovered(1) && !IsViewCovered(last));
-    vues[1].hasFrame = true;
-    CHECK(!AfficheVuesGroupees(active));
-    CHECK(!IsWindowVisible(vues[1].window) && !IsWindowVisible(vues[last].window));
+    views[1].hasFrame = true;
+    CHECK(!RevealGroupedViews(active));
+    CHECK(!IsWindowVisible(views[1].window) && !IsWindowVisible(views[last].window));
     neutral = false;
     const auto partial = PrepareViewFrame(2);
-    CHECK(partial.hasFirstFrame && partial.windowCount == 3 && NombreFenetresActives() == 3);
+    CHECK(partial.hasFirstFrame && partial.windowCount == 3 && ActiveWindowCount() == 3);
     CHECK(partial.presentation.render.count() == 1 && partial.presentation.render.test(last - 1));
     CHECK(IsViewCovered(1) && !IsViewCovered(last));
-    vues[last].hasFrame = true;
+    views[last].hasFrame = true;
     CHECK(PrepareViewFrame(3).presentation.render.none());
     CHECK(IsViewCovered(1) && IsViewCovered(last));
     // Both windows remain hidden. Invalidate the cached result without depending
     // on desktop layout, monitor placement or another application's focus.
-    InvalideOcclusionFenetres();
+    InvalidateWindowOcclusion();
     const auto hidden = PrepareViewFrame(4);
     CHECK(hidden.presentation.visibleCount == 0 && hidden.presentation.render.none());
     CHECK(IsViewCovered(1) && IsViewCovered(last));
     CHECK(!IsViewCovered(-1) && !IsViewCovered(MAX_SESSIONS));
     for (const int slot : {1, last}) {
-        CHECK(DestroyWindow(vues[slot].window));
-        vues[slot] = {};
+        CHECK(DestroyWindow(views[slot].window));
+        views[slot] = {};
     }
     CHECK(!PrepareViewFrame(5).hasViews && completed == 6);
     CHECK(!IsViewCovered(1) && !IsViewCovered(last));
-    CHECK(NombreFenetresActives() == 1);
+    CHECK(ActiveWindowCount() == 1);
 
     // Real Win32 Z-order test: two side-by-side windows covering a target view off-screen.
     neutral = true;
@@ -73,21 +73,21 @@ int main() {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         return hwnd;
     };
-    vues[1].window = makePopup(-28000, -28000, 100, 100);
-    vues[1].textureHandle = &vues[1];
-    vues[1].hasFrame = true;
+    views[1].window = makePopup(-28000, -28000, 100, 100);
+    views[1].textureHandle = &views[1];
+    views[1].hasFrame = true;
     HWND leftHalf = makePopup(-28000, -28000, 50, 100);
     HWND rightGap = makePopup(-27949, -28000, 49, 100);
-    InvalideOcclusionFenetres();
+    InvalidateWindowOcclusion();
     CHECK(PrepareViewFrame(6).hasFirstFrame);
     CHECK(!IsViewCovered(1));
     CHECK(SetWindowPos(rightGap, HWND_TOP, -27950, -28000, 50, 100, SWP_NOACTIVATE));
-    InvalideOcclusionFenetres();
+    InvalidateWindowOcclusion();
     CHECK(PrepareViewFrame(7).hasFirstFrame);
     CHECK(IsViewCovered(1));
     std::uint64_t frame = 7;
     auto covered = [&] {
-        InvalideOcclusionFenetres();
+        InvalidateWindowOcclusion();
         const auto plan = PrepareViewFrame(++frame);
         CHECK(plan.hasFirstFrame);
         CHECK(plan.presentation.visibleCount == (IsViewCovered(1) ? 0u : 1u));
@@ -136,16 +136,16 @@ int main() {
     CHECK(!covered());
 
     BOOL cloak = TRUE;
-    if (SUCCEEDED(DwmSetWindowAttribute(vues[1].window, DWMWA_CLOAK, &cloak, sizeof(cloak)))) {
+    if (SUCCEEDED(DwmSetWindowAttribute(views[1].window, DWMWA_CLOAK, &cloak, sizeof(cloak)))) {
         CHECK(covered());
         cloak = FALSE;
-        CHECK(SUCCEEDED(DwmSetWindowAttribute(vues[1].window, DWMWA_CLOAK, &cloak, sizeof(cloak))));
+        CHECK(SUCCEEDED(DwmSetWindowAttribute(views[1].window, DWMWA_CLOAK, &cloak, sizeof(cloak))));
         CHECK(!covered());
         std::cout << "DWM cloak/uncloak verified\n";
     } else {
         std::cout << "DWM cloaking unavailable on this desktop\n";
     }
-    CHECK(DestroyWindow(vues[1].window));
-    vues[1] = {};
+    CHECK(DestroyWindow(views[1].window));
+    views[1] = {};
     CHECK(!PrepareViewFrame(++frame).hasViews);
 }

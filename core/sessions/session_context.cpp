@@ -17,947 +17,947 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-int SessionDuCompositeur(void* compositeur) {
-    if (!apiInterfacePrete || !compositeur || GetCurrentThreadId() != mainThread) {
-        return SESSION_INDETERMINEE;
+int SessionFromCompositor(void* compObj) {
+    if (!uiApiReady || !compObj || GetCurrentThreadId() != mainThread) {
+        return UNKNOWN_SESSION;
     }
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (compositeur == amorcages[s].compositeur && amorcages[s].etat != EtatAmorcage::Termine) {
+        if (compObj == bootstraps[s].compObj && bootstraps[s].stateObj != BootstrapState::Stopped) {
             return s;
         }
-        if (const auto* sess = sessionsPubliees[s].load(std::memory_order_acquire);
-            sess && sess->compositeur == compositeur) {
+        if (const auto* sess = publishedSessions[s].load(std::memory_order_acquire);
+            sess && sess->compObj == compObj) {
             return s;
         }
     }
-    return primaryHandle && vueApi.target(primaryHandle) == compositeur ? 0 : SESSION_INDETERMINEE;
+    return primaryHandle && viewApi.target(primaryHandle) == compObj ? 0 : UNKNOWN_SESSION;
 }
 
 
-int SessionDuBusVisuel(void* bus) {
-    if (!apiInterfacePrete || !bus || GetCurrentThreadId() != mainThread) {
-        return SESSION_INDETERMINEE;
+int SessionFromVisualBus(void* bus) {
+    if (!uiApiReady || !bus || GetCurrentThreadId() != mainThread) {
+        return UNKNOWN_SESSION;
     }
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        auto* opt = OptionsDeSession(s);
+        auto* opt = SessionOptionsFor(s);
         if (!opt) continue;
         void* busS = InterlockedCompareExchangePointer(&opt->bus, nullptr, nullptr);
-        if (bus == busS && amorcages[s].etat != EtatAmorcage::Termine) {
+        if (bus == busS && bootstraps[s].stateObj != BootstrapState::Stopped) {
             return s;
         }
     }
     if (primaryHandle) {
-        void* compositeur = vueApi.target(primaryHandle);
+        void* compObj = viewApi.target(primaryHandle);
         void* busA = nullptr;
-        if (compositeur) api.fieldGetValue(compositeur, apiSession.champBusCompositeur, &busA);
+        if (compObj) api.fieldGetValue(compObj, sessionApi.compositorBusField, &busA);
         if (bus == busA) return 0;
     }
-    return SESSION_INDETERMINEE;
+    return UNKNOWN_SESSION;
 }
 
 
-ContexteVisuelAnterieur EntreContexteVisuel(int demande, OrigineBascule origine) {
-    ContexteVisuelAnterieur avant{sessionVisuelle, ActiveLayerSlot(), false, false, false, false, false,
-                                  fabriqueEntitesActive, convertisseursActeursActif, etatCarteStatiqueActif,
-                                  statiquesGeneriquesActif, {}, peripheriquesHorsContexte};
-    if (!EstSessionValide(demande)) return avant;
-    if (demande == sessionVisuelle) {
+PreviousVisualContext EnterVisualContext(int requested, SwitchOrigin origin) {
+    PreviousVisualContext prevVal{visualSession, ActiveLayerSlot(), false, false, false, false, false,
+                                  activeEntityFactorySession, activeActorConvertersSession, activeStaticMapSession,
+                                  activeGenericStaticsSession, {}, outOfContextDevices};
+    if (!IsValidSession(requested)) return prevVal;
+    if (requested == visualSession) {
         // The options bridges update chargees directly. Mirror changes in CachedDataService's static flags.
-        if (EstSessionSecondaire(demande)) SynchroniseTemoinsOptions(demande);
-        return avant;
+        if (IsSecondarySession(requested)) SyncOptionMirrors(requested);
+        return prevVal;
     }
-    const int courant = EstSessionSecondaire(sessionVisuelle) ? sessionVisuelle : 0;
-    const int cible = EstSessionSecondaire(demande) ? demande : 0;
-    if (cible != courant) {
-        PerfCompteBascule(origine);
-        const std::uint64_t tTot = PerfHorloge();
+    const int currVal = IsSecondarySession(visualSession) ? visualSession : 0;
+    const int destTarget = IsSecondarySession(requested) ? requested : 0;
+    if (destTarget != currVal) {
+        CountPerfSwitch(origin);
+        const std::uint64_t tTot = PerfClock();
         const std::uint64_t tFab = tTot;
-        BasculeCalquesVisuels(cible);
-        SynchroniseTemoinsOptions(cible);
+        SwitchVisualLayers(destTarget);
+        SyncOptionMirrors(destTarget);
 
-        if (EstSessionSecondaire(cible) && !convertisseursActeurs[cible] && apiFabriqueEntitesPrete
-            && amorcages[cible].etat != EtatAmorcage::Termine) {
-            PrepareConvertisseursActeurs(cible);
+        if (IsSecondarySession(destTarget) && !actorConverters[destTarget] && entityFactoryApiReady
+            && bootstraps[destTarget].stateObj != BootstrapState::Stopped) {
+            PrepareActorConverters(destTarget);
         }
-        if (convertisseursActeurs[0]) {
-            const int convCible = convertisseursActeurs[cible] ? cible : 0;
-            if (convCible != convertisseursActeursActif) {
-                avant.convertisseurs = convertisseursActeursActif;
-                avant.aBasculeConvertisseurs = true;
-                ChangeConvertisseursActeurs(convCible);
+        if (actorConverters[0]) {
+            const int targetConverters = actorConverters[destTarget] ? destTarget : 0;
+            if (targetConverters != activeActorConvertersSession) {
+                prevVal.previousConverters = activeActorConvertersSession;
+                prevVal.switchedConverters = true;
+                SwitchActorConverters(targetConverters);
             }
         }
 
-        if (EstSessionSecondaire(cible) && !parentsTuilesSessions && mondes[cible].cree
-            && amorcages[cible].etat != EtatAmorcage::Termine) {
-            PrepareEtatCarteStatique(cible);
+        if (IsSecondarySession(destTarget) && !sessionTileParents && worlds[destTarget].created
+            && bootstraps[destTarget].stateObj != BootstrapState::Stopped) {
+            PrepareStaticMapState(destTarget);
         }
-        if (parentsTuilesSessions && etatCarteStatiqueActif != cible) {
-            avant.etatCarteStatique = etatCarteStatiqueActif;
-            avant.aBasculeCarteStatique = true;
-            ChangeEtatCarteStatique(cible);
+        if (sessionTileParents && activeStaticMapSession != destTarget) {
+            prevVal.previousStaticMap = activeStaticMapSession;
+            prevVal.switchedStaticMap = true;
+            SwitchStaticMapState(destTarget);
         }
-        PerfAjouteSection(SectionPerf::BasculeFabrique, tFab);
+        AddPerfSection(PerfSection::FactorySwitch, tFab);
 
-        if (EstSessionSecondaire(cible) && !statiquesGeneriquesRefs[cible] && apiStatiquesGeneriquesPrete
-            && amorcages[cible].etat != EtatAmorcage::Termine) {
-            PrepareStatiquesGeneriques(cible);
+        if (IsSecondarySession(destTarget) && !genericStaticsRefs[destTarget] && genericStaticsApiReady
+            && bootstraps[destTarget].stateObj != BootstrapState::Stopped) {
+            PrepareGenericStatics(destTarget);
         }
-        if (statiquesGeneriquesRefs[0]) {
-            const int statCible = statiquesGeneriquesRefs[cible] ? cible : 0;
-            if (statCible != statiquesGeneriquesActif) {
-                const std::uint64_t tStat = PerfHorloge();
-                avant.statiquesGeneriques = statiquesGeneriquesActif;
-                avant.aBasculeStatiquesGeneriques = true;
-                ChangeStatiquesGeneriques(statCible);
-                PerfAjouteSection(SectionPerf::BasculeStatiques, tStat);
+        if (genericStaticsRefs[0]) {
+            const int targetStatics = genericStaticsRefs[destTarget] ? destTarget : 0;
+            if (targetStatics != activeGenericStaticsSession) {
+                const std::uint64_t tStat = PerfClock();
+                prevVal.previousGenericStatics = activeGenericStaticsSession;
+                prevVal.switchedGenericStatics = true;
+                SwitchGenericStatics(targetStatics);
+                AddPerfSection(PerfSection::StaticsSwitch, tStat);
             }
         }
 
-        if (fabriquesEntites[0].references) {
-            const int fabCible = (cible == 0 || (fabriqueInitialisee[cible] && fabriquesEntites[cible].references)) ? cible : 0;
-            if (fabCible != fabriqueEntitesActive) {
-                const std::uint64_t tFab2 = PerfHorloge();
-                avant.fabrique = fabriqueEntitesActive;
-                avant.aBasculeFabrique = true;
-                ChangeFabriqueEntites(fabCible);
-                PerfAjouteSection(SectionPerf::BasculeFabrique, tFab2);
+        if (entityFactories[0].references) {
+            const int targetFactory = (destTarget == 0 || (factoryInitialized[destTarget] && entityFactories[destTarget].references)) ? destTarget : 0;
+            if (targetFactory != activeEntityFactorySession) {
+                const std::uint64_t tFab2 = PerfClock();
+                prevVal.previousFactory = activeEntityFactorySession;
+                prevVal.switchedFactory = true;
+                SwitchEntityFactory(targetFactory);
+                AddPerfSection(PerfSection::FactorySwitch, tFab2);
             }
         }
 
-        if (apiSourisPrete) {
-            void* sourisS = (EstSessionSecondaire(cible) && claviers[cible].souris)
-                ? vueApi.target(claviers[cible].souris) : nullptr;
-            if (sourisS) {
-                const std::uint64_t tSou = PerfHorloge();
-                avant.peripheriques = LitPeripheriquesCourants();
-                avant.aBasculeSouris = true;
-                if (courant == 0) {
-                    peripheriquesHorsContexte = avant.peripheriques;
+        if (mouseApiReady) {
+            void* mouseS = (IsSecondarySession(destTarget) && secondaryKeyboards[destTarget].mouse)
+                ? viewApi.target(secondaryKeyboards[destTarget].mouse) : nullptr;
+            if (mouseS) {
+                const std::uint64_t tSou = PerfClock();
+                prevVal.previousDevices = ReadCurrentDevices();
+                prevVal.switchedMouse = true;
+                if (currVal == 0) {
+                    outOfContextDevices = prevVal.previousDevices;
                 }
-                FixePeripheriquesCourants({sourisS, sourisS});
-                PerfAjouteSection(SectionPerf::BasculeSouris, tSou);
-            } else if (EstSessionSecondaire(courant)
-                       && (peripheriquesHorsContexte.souris || peripheriquesHorsContexte.pointeur)) {
-                const std::uint64_t tSou = PerfHorloge();
-                avant.peripheriques = LitPeripheriquesCourants();
-                avant.aBasculeSouris = true;
-                FixePeripheriquesCourants(peripheriquesHorsContexte);
-                PerfAjouteSection(SectionPerf::BasculeSouris, tSou);
+                SetCurrentDevices({mouseS, mouseS});
+                AddPerfSection(PerfSection::MouseSwitch, tSou);
+            } else if (IsSecondarySession(currVal)
+                       && (outOfContextDevices.mouse || outOfContextDevices.pointer)) {
+                const std::uint64_t tSou = PerfClock();
+                prevVal.previousDevices = ReadCurrentDevices();
+                prevVal.switchedMouse = true;
+                SetCurrentDevices(outOfContextDevices);
+                AddPerfSection(PerfSection::MouseSwitch, tSou);
             }
         }
-        PerfAjouteSection(SectionPerf::BasculeTotale, tTot);
+        AddPerfSection(PerfSection::TotalSwitch, tTot);
     }
-    sessionVisuelle = demande;
-    return avant;
+    visualSession = requested;
+    return prevVal;
 }
 
 
-void QuitteContexteVisuel(const ContexteVisuelAnterieur& avant) {
-    const bool changeCalques = ActiveLayerSlot() != avant.calquesSession;
-    const bool basculeReelle = avant.aBasculeFabrique || avant.aBasculeStatiquesGeneriques
-        || avant.aBasculeCarteStatique || avant.aBasculeConvertisseurs || changeCalques || avant.aBasculeSouris;
-    const std::uint64_t tTot = basculeReelle ? PerfHorloge() : 0;
-    if (avant.aBasculeFabrique && fabriquesEntites[0].references && EstSessionValide(avant.fabrique)
-        && fabriquesEntites[avant.fabrique].references) {
-        const std::uint64_t t0 = PerfHorloge();
-        ChangeFabriqueEntites(avant.fabrique);
-        PerfAjouteSection(SectionPerf::BasculeFabrique, t0);
+void LeaveVisualContext(const PreviousVisualContext& prevVal) {
+    const bool switchedLayers = ActiveLayerSlot() != prevVal.sessionLayers;
+    const bool actualSwitch = prevVal.switchedFactory || prevVal.switchedGenericStatics
+        || prevVal.switchedStaticMap || prevVal.switchedConverters || switchedLayers || prevVal.switchedMouse;
+    const std::uint64_t tTot = actualSwitch ? PerfClock() : 0;
+    if (prevVal.switchedFactory && entityFactories[0].references && IsValidSession(prevVal.previousFactory)
+        && entityFactories[prevVal.previousFactory].references) {
+        const std::uint64_t t0 = PerfClock();
+        SwitchEntityFactory(prevVal.previousFactory);
+        AddPerfSection(PerfSection::FactorySwitch, t0);
     }
-    if (avant.aBasculeStatiquesGeneriques && statiquesGeneriquesRefs[0] && EstSessionValide(avant.statiquesGeneriques)
-        && statiquesGeneriquesRefs[avant.statiquesGeneriques]) {
-        const std::uint64_t t0 = PerfHorloge();
-        ChangeStatiquesGeneriques(avant.statiquesGeneriques);
-        PerfAjouteSection(SectionPerf::BasculeStatiques, t0);
+    if (prevVal.switchedGenericStatics && genericStaticsRefs[0] && IsValidSession(prevVal.previousGenericStatics)
+        && genericStaticsRefs[prevVal.previousGenericStatics]) {
+        const std::uint64_t t0 = PerfClock();
+        SwitchGenericStatics(prevVal.previousGenericStatics);
+        AddPerfSection(PerfSection::StaticsSwitch, t0);
     }
-    if (avant.aBasculeCarteStatique && parentsTuilesSessions) {
-        const std::uint64_t t0 = PerfHorloge();
-        ChangeEtatCarteStatique(avant.etatCarteStatique);
-        PerfAjouteSection(SectionPerf::BasculeFabrique, t0);
+    if (prevVal.switchedStaticMap && sessionTileParents) {
+        const std::uint64_t t0 = PerfClock();
+        SwitchStaticMapState(prevVal.previousStaticMap);
+        AddPerfSection(PerfSection::FactorySwitch, t0);
     }
-    if (avant.aBasculeConvertisseurs && convertisseursActeurs[0] && EstSessionValide(avant.convertisseurs)
-        && convertisseursActeurs[avant.convertisseurs]) {
-        const std::uint64_t t0 = PerfHorloge();
-        ChangeConvertisseursActeurs(avant.convertisseurs);
-        PerfAjouteSection(SectionPerf::BasculeFabrique, t0);
+    if (prevVal.switchedConverters && actorConverters[0] && IsValidSession(prevVal.previousConverters)
+        && actorConverters[prevVal.previousConverters]) {
+        const std::uint64_t t0 = PerfClock();
+        SwitchActorConverters(prevVal.previousConverters);
+        AddPerfSection(PerfSection::FactorySwitch, t0);
     }
-    if (changeCalques) {
-        const std::uint64_t t0 = PerfHorloge();
-        BasculeCalquesVisuels(avant.calquesSession);
-        PerfAjouteSection(SectionPerf::BasculeFabrique, t0);
+    if (switchedLayers) {
+        const std::uint64_t t0 = PerfClock();
+        SwitchVisualLayers(prevVal.sessionLayers);
+        AddPerfSection(PerfSection::FactorySwitch, t0);
     }
-    const int cibleOptions = EstSessionSecondaire(avant.session) ? avant.session : 0;
-    if (temoinsOptionsSynchronises && temoinsOptionsActifs != cibleOptions) {
-        SynchroniseTemoinsOptions(cibleOptions);
+    const int targetOptions = IsSecondarySession(prevVal.session) ? prevVal.session : 0;
+    if (optionMirrorsSynced && activeOptionMirrors != targetOptions) {
+        SyncOptionMirrors(targetOptions);
     }
-    if (avant.aBasculeSouris) {
-        const std::uint64_t t0 = PerfHorloge();
-        FixePeripheriquesCourants(avant.peripheriques);
-        peripheriquesHorsContexte = avant.peripheriquesPhysiques;
-        PerfAjouteSection(SectionPerf::BasculeSouris, t0);
+    if (prevVal.switchedMouse) {
+        const std::uint64_t t0 = PerfClock();
+        SetCurrentDevices(prevVal.previousDevices);
+        outOfContextDevices = prevVal.physicalDevices;
+        AddPerfSection(PerfSection::MouseSwitch, t0);
     }
-    if (tTot) PerfAjouteSection(SectionPerf::BasculeTotale, tTot);
-    sessionVisuelle = avant.session;
+    if (tTot) AddPerfSection(PerfSection::TotalSwitch, tTot);
+    visualSession = prevVal.session;
 }
 
 
-void AppelleCycleVisuel(void* argument, void* compositeur, AppelSession appel, const void* original,
-                        const void* methode) {
-    const int session = SessionDuCompositeur(compositeur);
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::CycleCompositeur);
-    const std::uint64_t tComp = (appel == AppelSession::CycleCompositeur && EstSessionValide(session)) ? PerfHorloge() : 0;
+void InvokeVisualCycle(void* argument, void* compObj, SessionCall call, const void* original,
+                        const void* methodInfo) {
+    const int session = SessionFromCompositor(compObj);
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::CompositorCycle);
+    const std::uint64_t tComp = (call == SessionCall::CompositorCycle && IsValidSession(session)) ? PerfClock() : 0;
     __try {
-        if (appel == AppelSession::CycleCompositeur) {
-            Tick(compositeur);
-            static bool journaliseB = false;
-            if (EstSessionSecondaire(session) && !journaliseB) {
-                journaliseB = true;
+        if (call == SessionCall::CompositorCycle) {
+            Tick(compObj);
+            static bool loggedSecondary = false;
+            if (IsSecondarySession(session) && !loggedSecondary) {
+                loggedSecondary = true;
                 LogVerbose("session=compositor_tick_active");
             }
-        } else if (EstSessionSecondaire(session)) {
-            static bool journaliseInit = false;
-            if (!journaliseInit) {
-                journaliseInit = true;
+        } else if (IsSecondarySession(session)) {
+            static bool loggedInit = false;
+            if (!loggedInit) {
+                loggedInit = true;
                 LogVerbose("session=services_init_isolated");
             }
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(argument, methodInfo);
     } __finally {
         if (tComp) {
-            PerfAjouteSection(EstSessionSecondaire(session) ? SectionPerf::CompositeurB : SectionPerf::CompositeurA, tComp);
+            AddPerfSection(IsSecondarySession(session) ? PerfSection::SecondaryCompositor : PerfSection::HostCompositor, tComp);
         }
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelEvenementVisuel(void* bus, std::uintptr_t suivant, void* message, AppelSession appel,
-                         const void* original, const void* methode) {
-    int session = SessionDuBusVisuel(bus);
-    if (session != SESSION_INDETERMINEE && api.objectGetClass(bus) != apiInterface.classeBus) {
-        session = SESSION_INDETERMINEE;
+void HandleVisualEvent(void* bus, std::uintptr_t next, void* message, SessionCall call,
+                         const void* original, const void* methodInfo) {
+    int session = SessionFromVisualBus(bus);
+    if (session != UNKNOWN_SESSION && api.objectGetClass(bus) != uiApi.busClass) {
+        session = UNKNOWN_SESSION;
     }
-    const std::uint64_t tLoc = (GetCurrentThreadId() == mainThread && PerfActif()) ? PerfHorloge() : 0;
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::EvenementLocal);
+    const std::uint64_t tLoc = (GetCurrentThreadId() == mainThread && IsPerfEnabled()) ? PerfClock() : 0;
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::LocalEvent);
     __try {
-        static bool journaliseB = false;
-        if (EstSessionSecondaire(session) && !journaliseB) {
-            journaliseB = true;
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(session) && !loggedSecondary) {
+            loggedSecondary = true;
             LogVerbose("session=local_event_isolated");
         }
-        if (appel == AppelSession::EvenementLocalType) {
-            reinterpret_cast<void (*)(void*, std::uintptr_t, void*, const void*)>(original)(bus, suivant, message, methode);
+        if (call == SessionCall::TypedLocalEvent) {
+            reinterpret_cast<void (*)(void*, std::uintptr_t, void*, const void*)>(original)(bus, next, message, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(bus, suivant, methode);
+            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(bus, next, methodInfo);
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
         if (tLoc) {
-            void* evtObj = appel == AppelSession::EvenementLocalType ? message : reinterpret_cast<void*>(suivant);
-            const char* nomEvt = evtObj ? api.classGetName(api.objectGetClass(evtObj)) : "?";
-            PerfNoteOperationLente("local_evt", session, nomEvt, tLoc, 15);
+            void* evtObj = call == SessionCall::TypedLocalEvent ? message : reinterpret_cast<void*>(next);
+            const char* evtName = evtObj ? api.classGetName(api.objectGetClass(evtObj)) : "?";
+            RecordSlowPerfOperation("local_evt", session, evtName, tLoc, 15);
         }
     }
 }
 
 
-void AppelMiseAJourCarte(void* controleur, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiMondePrete || !controleur) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+void HandleMapUpdate(void* controller, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !worldApiReady || !controller) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
         return;
     }
-    void* objet = apiMonde.objetComposant(controleur, nullptr);
-    if (!vueApi.isAlive(objet, nullptr)) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+    void* objPtr = worldApi.componentGameObject(controller, nullptr);
+    if (!viewApi.isAlive(objPtr, nullptr)) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
         return;
     }
-    const int sScene = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
-    const auto avant = EntreContexteVisuel(EstSessionSecondaire(sScene) ? sScene : 0, OrigineBascule::MiseAJourCarte);
+    const int sScene = SessionFromScene(worldApi.objectScene(objPtr, nullptr));
+    const auto prevVal = EnterVisualContext(IsSecondarySession(sScene) ? sScene : 0, SwitchOrigin::UpdateMap);
     __try {
-        static bool journaliseB = false;
-        if (EstSessionSecondaire(sScene) && !journaliseB) {
-            journaliseB = true;
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(sScene) && !loggedSecondary) {
+            loggedSecondary = true;
             LogVerbose("entities=map_update_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelModeArrierePlanCarte(void* receveur, const void* original, const void* methode) {
+void HandleMapBackgroundMode(void* receiver, const void* original, const void* methodInfo) {
     // PreLoadMap waits for fadeComplete (+0x10). Complete the fade locally and preserve
     // the frame rate at +0x108. The original callbacks disable a process-wide renderer
     // feature and throttle every view.
-    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif() && receveur) {
-        *reinterpret_cast<std::uint8_t*>(static_cast<char*>(receveur) + 0x10) = 1;
-        void* chargeur = nullptr;
-        std::memcpy(&chargeur, static_cast<const char*>(receveur) + 0x18, sizeof(chargeur));
-        if (chargeur && apiCartePrete && api.objectGetClass(chargeur) == apiCarte.chargement.classe) {
-            const int actuelle = vueApi.cadenceCible(nullptr);
-            const int focus = SessionFenetrePremierPlan();
-            if (EstSessionSecondaire(focus) && focus == dernierFocusCadence
-                && !EstCadenceHorsFocusActive() && FrameRatePolicy::CanLearn(actuelle)) {
-                vues[focus].cadenceActive = actuelle;
-                vues[focus].cadenceActiveConnue = true;
-                cadenceActiveUnity = actuelle;
-                cadenceActiveUnityConnue = true;
+    if (GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && receiver) {
+        *reinterpret_cast<std::uint8_t*>(static_cast<char*>(receiver) + 0x10) = 1;
+        void* loaderObj = nullptr;
+        std::memcpy(&loaderObj, static_cast<const char*>(receiver) + 0x18, sizeof(loaderObj));
+        if (loaderObj && mapApiReady && api.objectGetClass(loaderObj) == mapApi.loading.clsPtr) {
+            const int currValue = viewApi.targetFrameRate(nullptr);
+            const int focus = ForegroundWindowSession();
+            if (IsSecondarySession(focus) && focus == lastFrameRateFocus
+                && !IsUnfocusedFrameRateCapActive() && FrameRatePolicy::CanLearn(currValue)) {
+                views[focus].activeFrameRate = currValue;
+                views[focus].activeFrameRateKnown = true;
+                unityActiveFrameRate = currValue;
+                unityActiveFrameRateKnown = true;
             }
-            const bool aCadenceVue = EstSessionSecondaire(focus) && vues[focus].cadenceActiveConnue;
-            int cadence = aCadenceVue
-                ? vues[focus].cadenceActive
-                : (cadenceActiveUnityConnue ? cadenceActiveUnity : actuelle);
-            if ((!aCadenceVue && !FrameRatePolicy::CanLearn(cadence)) || cadence == 0) cadence = -1;
-            std::memcpy(static_cast<char*>(chargeur) + 0x108, &cadence, sizeof(cadence));
+            const bool hasViewFrameRate = IsSecondarySession(focus) && views[focus].activeFrameRateKnown;
+            int rate = hasViewFrameRate
+                ? views[focus].activeFrameRate
+                : (unityActiveFrameRateKnown ? unityActiveFrameRate : currValue);
+            if ((!hasViewFrameRate && !FrameRatePolicy::CanLearn(rate)) || rate == 0) rate = -1;
+            std::memcpy(static_cast<char*>(loaderObj) + 0x108, &rate, sizeof(rate));
         }
-        static bool journalise = false;
-        if (!journalise) {
-            journalise = true;
+        static bool log = false;
+        if (!log) {
+            log = true;
             LogVerbose("world=map_transition_non_blocking");
         }
         return;
     }
-    reinterpret_cast<void (*)(void*, const void*)>(original)(receveur, methode);
+    reinterpret_cast<void (*)(void*, const void*)>(original)(receiver, methodInfo);
 }
 
 
-void AppelAutomateCarte(void* automate, AppelSession appel, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !apiMondePrete || !automate) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+void HandleMapStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !worldApiReady || !stateMachine) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
         return;
     }
     size_t offset = 0x18;
-    if (appel == AppelSession::AutomateCarteEpf10) offset = 0x10;
-    else if (appel == AppelSession::AutomateCarteUe28) offset = 0x28;
-    void* proprietaire = nullptr;
-    std::memcpy(&proprietaire, static_cast<const char*>(automate) + offset, sizeof(proprietaire));
-    int session = SESSION_INDETERMINEE;
-    if (proprietaire) {
-        if (appel == AppelSession::AutomateCarteEpf18 || appel == AppelSession::AutomateCarteEpf10) {
-            if (api.objectGetClass(proprietaire) == apiCarte.chargement.classe) {
+    if (call == SessionCall::MapStateMachineEpf10) offset = 0x10;
+    else if (call == SessionCall::MapStateMachineUe28) offset = 0x28;
+    void* owner = nullptr;
+    std::memcpy(&owner, static_cast<const char*>(stateMachine) + offset, sizeof(owner));
+    int session = UNKNOWN_SESSION;
+    if (owner) {
+        if (call == SessionCall::MapStateMachineEpf18 || call == SessionCall::MapStateMachineEpf10) {
+            if (api.objectGetClass(owner) == mapApi.loading.clsPtr) {
                 void* bus = nullptr;
-                api.fieldGetValue(proprietaire, apiCarte.chargement.champBus, &bus);
-                session = SessionDuBusVisuel(bus);
+                api.fieldGetValue(owner, mapApi.loading.busField, &bus);
+                session = SessionFromVisualBus(bus);
             }
         } else {
             for (int s = 0; s < MAX_SESSIONS; ++s) {
-                if (rendusSessions[s].proprietaireCarte
-                    && proprietaire == vueApi.target(rendusSessions[s].proprietaireCarte)) {
+                if (sessionRenders[s].mapOwner
+                    && owner == viewApi.target(sessionRenders[s].mapOwner)) {
                     session = s;
                     break;
                 }
             }
         }
     }
-    const auto avant = EntreContexteVisuel(session);
-    const int avantPreloadUe = sessionEnPreloadUe;
-    if (appel == AppelSession::AutomateCarteUe28 && EstSessionValide(session)) {
-        sessionEnPreloadUe = session;
+    const auto prevVal = EnterVisualContext(session);
+    const int prevPreloadUe = uePreloadingSession;
+    if (call == SessionCall::MapStateMachineUe28 && IsValidSession(session)) {
+        uePreloadingSession = session;
     }
     // The map loader calls the map engine internally. Count only the outer MapLoad.
-    static thread_local int profondeurMapLoad = 0;
-    const bool compteMapLoad = EstSessionSecondaire(session) && profondeurMapLoad == 0;
-    const auto mapLoadStart = compteMapLoad ? PerfHorloge() : 0;
-    if (EstSessionSecondaire(session)) ++profondeurMapLoad;
+    static thread_local int mapLoadDepth = 0;
+    const bool mapLoadSlot = IsSecondarySession(session) && mapLoadDepth == 0;
+    const auto mapLoadStart = mapLoadSlot ? PerfClock() : 0;
+    if (IsSecondarySession(session)) ++mapLoadDepth;
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
-        if (EstSessionValide(session) && proprietaire
-            && appel == AppelSession::AutomateCarteEpf18
-            && api.objectGetClass(proprietaire) == apiCarte.chargement.classe
-            && rendusSessions[session].proprietaireCarte) {
-            void* rendu = nullptr;
-            api.fieldGetValue(proprietaire, apiMonde.champRendu, &rendu);
-            if (!rendu) {
-                vueApi.release(rendusSessions[session].proprietaireCarte);
-                rendusSessions[session].proprietaireCarte = nullptr;
-                if (EstSessionSecondaire(session)) {
-                    mondes[session].affiche = false;
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
+        if (IsValidSession(session) && owner
+            && call == SessionCall::MapStateMachineEpf18
+            && api.objectGetClass(owner) == mapApi.loading.clsPtr
+            && sessionRenders[session].mapOwner) {
+            void* render = nullptr;
+            api.fieldGetValue(owner, worldApi.renderField, &render);
+            if (!render) {
+                viewApi.release(sessionRenders[session].mapOwner);
+                sessionRenders[session].mapOwner = nullptr;
+                if (IsSecondarySession(session)) {
+                    worlds[session].show = false;
                 }
             }
         }
-        if (EstSessionSecondaire(session)) {
-            static bool journaliseB = false;
-            if (!journaliseB) {
-                journaliseB = true;
+        if (IsSecondarySession(session)) {
+            static bool loggedSecondary = false;
+            if (!loggedSecondary) {
+                loggedSecondary = true;
                 LogVerbose("world=map_loader_isolated");
             }
-            if (appel == AppelSession::AutomateCarteEpf18 || appel == AppelSession::AutomateCarteUe18) {
-                mondes[session].couchesASynchroniser = true;
-                PerfCompteSynchroCouches(OrigineSynchroCouches::AutomateCarte);
-                mondes[session].prochainControle = 0;
+            if (call == SessionCall::MapStateMachineEpf18 || call == SessionCall::MapStateMachineUe18) {
+                worlds[session].layersToSync = true;
+                CountPerfLayerSync(LayerSyncOrigin::MapStateMachine);
+                worlds[session].nextCheckMs = 0;
             }
         }
-        if (appel == AppelSession::AutomateCarteUe18 && !cartesUuDifferees.empty()) {
-            PurgeCartesUuDiffereesEnAttente();
+        if (call == SessionCall::MapStateMachineUe18 && !deferredUuMaps.empty()) {
+            PurgePendingDeferredUuMaps();
         }
     } __finally {
-        sessionEnPreloadUe = avantPreloadUe;
-        if (EstSessionSecondaire(session) && profondeurMapLoad > 0) --profondeurMapLoad;
-        if (compteMapLoad) PerfAjouteSection(SectionPerf::MapLoad, mapLoadStart);
-        QuitteContexteVisuel(avant);
+        uePreloadingSession = prevPreloadUe;
+        if (IsSecondarySession(session) && mapLoadDepth > 0) --mapLoadDepth;
+        if (mapLoadSlot) AddPerfSection(PerfSection::MapLoad, mapLoadStart);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelDistributionSouris(void* evenement, void* panneau, int identifiantPointeur, std::uintptr_t position,
-                             AppelSession appel, const void* original, const void* methode) {
-    const int sPanneau = (GetCurrentThreadId() == mainThread && panneau) ? SessionDuPanneau(panneau) : 0;
-    const bool estSec = EstSessionSecondaire(sPanneau) && vues[sPanneau].window != nullptr;
-    if (estSec && vues[sPanneau].identifiantPointeur > 0 && identifiantPointeur == 0) {
-        const bool captureSouris = appel == AppelSession::DistributionSourisCapture
-            && apiMondePrete && apiMonde.capturePointeur(panneau, 0, nullptr) != nullptr;
-        if (!captureSouris) {
-            identifiantPointeur = vues[sPanneau].identifiantPointeur;
-            static bool journalise = false;
-            if (!journalise) {
-                journalise = true;
+void HandleMouseDispatch(void* evt, void* panelObj, int pointerId, std::uintptr_t position,
+                             SessionCall call, const void* original, const void* methodInfo) {
+    const int panelSlot = (GetCurrentThreadId() == mainThread && panelObj) ? SessionFromPanel(panelObj) : 0;
+    const bool isSec = IsSecondarySession(panelSlot) && views[panelSlot].window != nullptr;
+    if (isSec && views[panelSlot].pointerId > 0 && pointerId == 0) {
+        const bool mouseCapture = call == SessionCall::CaptureMouseDispatch
+            && worldApiReady && worldApi.pointerCaptured(panelObj, 0, nullptr) != nullptr;
+        if (!mouseCapture) {
+            pointerId = views[panelSlot].pointerId;
+            static bool log = false;
+            if (!log) {
+                log = true;
                 LogVerbose("input=panel_pointer_routed");
             }
         }
     }
-    const auto avant = estSec
-        ? EntreContexteVisuel(sPanneau, OrigineBascule::PointeurUi)
-        : ContexteVisuelAnterieur{sessionVisuelle, ActiveLayerSlot()};
+    const auto prevVal = isSec
+        ? EnterVisualContext(panelSlot, SwitchOrigin::UiPointer)
+        : PreviousVisualContext{visualSession, ActiveLayerSlot()};
     __try {
         reinterpret_cast<void (*)(void*, void*, int, std::uintptr_t, const void*)>(original)(
-            evenement, panneau, identifiantPointeur, position, methode);
+            evt, panelObj, pointerId, position, methodInfo);
     } __finally {
-        if (estSec) QuitteContexteVisuel(avant);
+        if (isSec) LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelActivationElementSol(void* element, const void* original, const void* methode) {
-    reinterpret_cast<void (*)(void*, const void*)>(original)(element, methode);
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiMondePrete || !element) return;
-    ApplyGroundLayer(apiMonde.objetComposant(element, nullptr));
+void HandleGroundElementActivation(void* element, const void* original, const void* methodInfo) {
+    reinterpret_cast<void (*)(void*, const void*)>(original)(element, methodInfo);
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !worldApiReady || !element) return;
+    ApplyGroundLayer(worldApi.componentGameObject(element, nullptr));
 }
 
 
-void AppelAutomateFlecheBordure(void* automate, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !automate) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+void HandleBorderArrowStateMachine(void* stateMachine, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !stateMachine) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
         return;
     }
     void* frustum = nullptr;
     // Unboxed fbe.<LoadArrow>d__25 stores <>4__this at +0x10.
-    std::memcpy(&frustum, static_cast<const char*>(automate) + 0x10, sizeof(frustum));
-    int session = SESSION_INDETERMINEE;
-    if (frustum && api.objectGetClass(frustum) == apiCarte.frustum.classe) {
+    std::memcpy(&frustum, static_cast<const char*>(stateMachine) + 0x10, sizeof(frustum));
+    int session = UNKNOWN_SESSION;
+    if (frustum && api.objectGetClass(frustum) == mapApi.frustum.clsPtr) {
         void* bus = nullptr;
-        api.fieldGetValue(frustum, apiCarte.frustum.champBus, &bus);
-        session = SessionDuBusVisuel(bus);
+        api.fieldGetValue(frustum, mapApi.frustum.busField, &bus);
+        session = SessionFromVisualBus(bus);
     }
-    const auto avant = EntreContexteVisuel(session);
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
-        if (EstSessionSecondaire(session) && frustum && apiCarte.champFrustumFleche) {
-            void* fleche = nullptr;
-            api.fieldGetValue(frustum, apiCarte.champFrustumFleche, &fleche);
-            if (vueApi.isAlive(fleche, nullptr)) {
-                PlaceSceneVisual(session, apiMonde.objetComposant(fleche, nullptr));
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
+        if (IsSecondarySession(session) && frustum && mapApi.frustumArrowField) {
+            void* arrowObj = nullptr;
+            api.fieldGetValue(frustum, mapApi.frustumArrowField, &arrowObj);
+            if (viewApi.isAlive(arrowObj, nullptr)) {
+                PlaceSceneVisual(session, worldApi.componentGameObject(arrowObj, nullptr));
             }
-            mondes[session].couchesASynchroniser = true;
+            worlds[session].layersToSync = true;
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-int SessionDeSelectionCellules(void* selection) {
-    if (!selection || !apiCartePrete || !apiInterfacePrete) return SESSION_INDETERMINEE;
-    bool estSelection = false;
+int SessionFromCellSelection(void* selection) {
+    if (!selection || !mapApiReady || !uiApiReady) return UNKNOWN_SESSION;
+    bool isSelection = false;
     for (void* typeSel = api.objectGetClass(selection); typeSel; typeSel = api.classGetParent(typeSel)) {
-        if (typeSel == apiCarte.classeSelectionCellules) {
-            estSelection = true;
+        if (typeSel == mapApi.cellSelectionClass) {
+            isSelection = true;
             break;
         }
     }
-    if (!estSelection) return SESSION_INDETERMINEE;
-    void* rendu = nullptr;
-    api.fieldGetValue(selection, apiCarte.champRenduSelection, &rendu);
-    if (!rendu) return SESSION_INDETERMINEE;
-    void* classe = api.objectGetClass(rendu);
-    void* champCarte = nullptr;
-    for (int profondeur = 0; classe && !champCarte && profondeur < 3; ++profondeur) {
-        for (const auto& entree : apiCarte.rendusZones) {
-            if (classe == entree.classe) {
-                champCarte = entree.champCarte;
+    if (!isSelection) return UNKNOWN_SESSION;
+    void* render = nullptr;
+    api.fieldGetValue(selection, mapApi.selectionRenderField, &render);
+    if (!render) return UNKNOWN_SESSION;
+    void* clsPtr = api.objectGetClass(render);
+    void* mapField = nullptr;
+    for (int depthVal = 0; clsPtr && !mapField && depthVal < 3; ++depthVal) {
+        for (const auto& entryItem : mapApi.zoneRenders) {
+            if (clsPtr == entryItem.clsPtr) {
+                mapField = entryItem.mapField;
                 break;
             }
         }
-        if (!champCarte) classe = api.classGetParent(classe);
+        if (!mapField) clsPtr = api.classGetParent(clsPtr);
     }
-    if (!champCarte) return SESSION_INDETERMINEE;
-    void* carte = nullptr;
-    api.fieldGetValue(rendu, champCarte, &carte);
-    if (!carte || api.objectGetClass(carte) != apiCarte.chargement.classe) return SESSION_INDETERMINEE;
+    if (!mapField) return UNKNOWN_SESSION;
+    void* mapObj = nullptr;
+    api.fieldGetValue(render, mapField, &mapObj);
+    if (!mapObj || api.objectGetClass(mapObj) != mapApi.loading.clsPtr) return UNKNOWN_SESSION;
     void* bus = nullptr;
-    api.fieldGetValue(carte, apiCarte.chargement.champBus, &bus);
-    return SessionDuBusVisuel(bus);
+    api.fieldGetValue(mapObj, mapApi.loading.busField, &bus);
+    return SessionFromVisualBus(bus);
 }
 
 
-void AppelAutomateCombat(void* automate, AppelSession appel, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !automate) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+void HandleCombatStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !stateMachine) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
         return;
     }
-    int session = SESSION_INDETERMINEE;
+    int session = UNKNOWN_SESSION;
     void* bus = nullptr;
-    if (appel == AppelSession::AutomatePlacementCombat) {
+    if (call == SessionCall::CombatPlacementStateMachine) {
         // fxp.<DelayPlacementDisplay>d__9 stores fxp at +0x10, then dwdp leads to fxq and dwdt to fmz.
-        void* recepteur = nullptr;
-        std::memcpy(&recepteur, static_cast<const char*>(automate) + 0x10, sizeof(recepteur));
-        if (recepteur && api.objectGetClass(recepteur) == apiCarte.classePlacementReseau) {
+        void* receiverObj = nullptr;
+        std::memcpy(&receiverObj, static_cast<const char*>(stateMachine) + 0x10, sizeof(receiverObj));
+        if (receiverObj && api.objectGetClass(receiverObj) == mapApi.networkPlacementClass) {
             void* service = nullptr;
-            api.fieldGetValue(recepteur, apiCarte.champServicePlacement, &service);
-            if (service && api.objectGetClass(service) == apiCarte.classeServicePlacement) {
-                api.fieldGetValue(service, apiCarte.champBusPlacement, &bus);
-                session = SessionDuBusVisuel(bus);
+            api.fieldGetValue(receiverObj, mapApi.placementServiceField, &service);
+            if (service && api.objectGetClass(service) == mapApi.placementServiceClass) {
+                api.fieldGetValue(service, mapApi.placementBusField, &bus);
+                session = SessionFromVisualBus(bus);
             }
         }
-    } else if (appel == AppelSession::AutomateCheminCombat) {
+    } else if (call == SessionCall::CombatPathStateMachine) {
         // fwp.<RefreshPathNextFrame>d__111 stores fwp at +0x10. Its dvxa field points to fmz.
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x10, sizeof(service));
-        if (service && api.objectGetClass(service) == apiCarte.classeTourCombat) {
-            api.fieldGetValue(service, apiCarte.champBusTourCombat, &bus);
-            session = SessionDuBusVisuel(bus);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x10, sizeof(service));
+        if (service && api.objectGetClass(service) == mapApi.combatTurnClass) {
+            api.fieldGetValue(service, mapApi.combatTurnBusField, &bus);
+            session = SessionFromVisualBus(bus);
         }
-    } else if (appel == AppelSession::AutomateDelaiCombat) {
+    } else if (call == SessionCall::CombatDelayStateMachine) {
         // fwu.fwt.<SetTimeout>b__0 stores its receiver at +0x18 and the dvyz action at +0x20.
-        void* minuteur = nullptr;
-        std::memcpy(&minuteur, static_cast<const char*>(automate) + 0x18, sizeof(minuteur));
+        void* timerObj = nullptr;
+        std::memcpy(&timerObj, static_cast<const char*>(stateMachine) + 0x18, sizeof(timerObj));
         void* action = nullptr;
-        if (minuteur) std::memcpy(&action, static_cast<const char*>(minuteur) + 0x20, sizeof(action));
-        void* cible = nullptr;
-        if (action) api.fieldGetValue(action, apiCarte.champCibleDelegue, &cible);
-        if (cible) {
-            void* classeCible = api.objectGetClass(cible);
-            if (classeCible == apiCarte.classeTourCombat) {
-                api.fieldGetValue(cible, apiCarte.champBusTourCombat, &bus);
-            } else if (classeCible == apiCarte.classePrevisuCombat) {
-                api.fieldGetValue(cible, apiCarte.champBusPrevisuCombat, &bus);
-            } else if (classeCible == apiCarte.classeServicePlacement) {
-                api.fieldGetValue(cible, apiCarte.champBusPlacement, &bus);
-            } else if (classeCible == apiCarte.classeRepriseCombat) {
-                api.fieldGetValue(cible, apiCarte.champBusRepriseCombat, &bus);
+        if (timerObj) std::memcpy(&action, static_cast<const char*>(timerObj) + 0x20, sizeof(action));
+        void* destTarget = nullptr;
+        if (action) api.fieldGetValue(action, mapApi.delegateTargetField, &destTarget);
+        if (destTarget) {
+            void* targetClass = api.objectGetClass(destTarget);
+            if (targetClass == mapApi.combatTurnClass) {
+                api.fieldGetValue(destTarget, mapApi.combatTurnBusField, &bus);
+            } else if (targetClass == mapApi.combatPreviewClass) {
+                api.fieldGetValue(destTarget, mapApi.combatPreviewBusField, &bus);
+            } else if (targetClass == mapApi.placementServiceClass) {
+                api.fieldGetValue(destTarget, mapApi.placementBusField, &bus);
+            } else if (targetClass == mapApi.combatResumeClass) {
+                api.fieldGetValue(destTarget, mapApi.combatResumeBusField, &bus);
             }
-            if (bus) session = SessionDuBusVisuel(bus);
+            if (bus) session = SessionFromVisualBus(bus);
         }
-    } else if (appel == AppelSession::AutomateRepriseCombat) {
+    } else if (call == SessionCall::CombatResumeStateMachine) {
         // fxy.<>c.<<HandleFightResume>b__49_0>d stores fxy in Item1 of the tuple at +0x18.
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x18, sizeof(service));
-        if (service && api.objectGetClass(service) == apiCarte.classeRepriseCombat) {
-            api.fieldGetValue(service, apiCarte.champBusRepriseCombat, &bus);
-            session = SessionDuBusVisuel(bus);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x18, sizeof(service));
+        if (service && api.objectGetClass(service) == mapApi.combatResumeClass) {
+            api.fieldGetValue(service, mapApi.combatResumeBusField, &bus);
+            session = SessionFromVisualBus(bus);
         }
     } else {
         // The fzq listener and delayed stats update store the receiver at +0x10.
         // The OnEnable and OnDisable closures use +0x18.
-        const size_t offset = appel == AppelSession::AutomatePrevisuCombat18 ? 0x18 : 0x10;
+        const size_t offset = call == SessionCall::CombatPreviewStateMachine18 ? 0x18 : 0x10;
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + offset, sizeof(service));
-        if (service && api.objectGetClass(service) == apiCarte.classePrevisuCombat) {
-            api.fieldGetValue(service, apiCarte.champBusPrevisuCombat, &bus);
-            session = SessionDuBusVisuel(bus);
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + offset, sizeof(service));
+        if (service && api.objectGetClass(service) == mapApi.combatPreviewClass) {
+            api.fieldGetValue(service, mapApi.combatPreviewBusField, &bus);
+            session = SessionFromVisualBus(bus);
         }
     }
-    const auto avant = EntreContexteVisuel(session, OrigineBascule::Combat);
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::Combat);
     __try {
-        if (EstSessionSecondaire(session)) {
-            if (appel == AppelSession::AutomatePlacementCombat && !placementCombatBObserve) {
-                placementCombatBObserve = true;
+        if (IsSecondarySession(session)) {
+            if (call == SessionCall::CombatPlacementStateMachine && !secondaryCombatPlacementObserved) {
+                secondaryCombatPlacementObserved = true;
                 LogVerbose("combat=placement_isolated");
-            } else if (appel == AppelSession::AutomateCheminCombat && !cheminCombatBObserve) {
-                cheminCombatBObserve = true;
+            } else if (call == SessionCall::CombatPathStateMachine && !secondaryCombatPathObserved) {
+                secondaryCombatPathObserved = true;
                 LogVerbose("combat=path_isolated");
-            } else if (appel == AppelSession::AutomateDelaiCombat && !delaiCombatBObserve) {
-                delaiCombatBObserve = true;
+            } else if (call == SessionCall::CombatDelayStateMachine && !secondaryCombatDelayObserved) {
+                secondaryCombatDelayObserved = true;
                 LogVerbose("combat=delay_isolated");
-            } else if ((appel == AppelSession::AutomatePrevisuCombat || appel == AppelSession::AutomatePrevisuCombat18)
-                       && !previsuCombatBObservee) {
-                previsuCombatBObservee = true;
+            } else if ((call == SessionCall::CombatPreviewStateMachine || call == SessionCall::CombatPreviewStateMachine18)
+                       && !secondaryCombatPreviewObserved) {
+                secondaryCombatPreviewObserved = true;
                 LogVerbose("combat=spell_preview_isolated");
             }
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateSequenceurGph(void* automate, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !automate) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+void HandleGphSequencerStateMachine(void* stateMachine, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !stateMachine) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
         return;
     }
     // Unboxed gph.<Run>d__5 stores <>4__this at +0x10.
-    void* sequenceur = nullptr;
-    std::memcpy(&sequenceur, static_cast<const char*>(automate) + 0x10, sizeof(sequenceur));
-    int session = SESSION_INDETERMINEE;
-    if (sequenceur) {
-        bool auMoinsUn = false;
+    void* sequencerObj = nullptr;
+    std::memcpy(&sequencerObj, static_cast<const char*>(stateMachine) + 0x10, sizeof(sequencerObj));
+    int session = UNKNOWN_SESSION;
+    if (sequencerObj) {
+        bool hasAny = false;
         for (int s = 1; s < MAX_SESSIONS; ++s) {
-            if (!gphSecondaires[s]) continue;
-            void* cibleS = vueApi.target(gphSecondaires[s]);
-            if (!cibleS) continue;
-            auMoinsUn = true;
-            if (sequenceur == cibleS) {
+            if (!secondaryGphServices[s]) continue;
+            void* targetSlot = viewApi.target(secondaryGphServices[s]);
+            if (!targetSlot) continue;
+            hasAny = true;
+            if (sequencerObj == targetSlot) {
                 session = s;
                 break;
             }
         }
-        if (session == SESSION_INDETERMINEE && auMoinsUn) {
+        if (session == UNKNOWN_SESSION && hasAny) {
             session = 0;
         }
     }
-    const auto avant = EntreContexteVisuel(session);
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        if (EstSessionSecondaire(session) && !sequenceurGphBObserve) {
-            sequenceurGphBObserve = true;
+        if (IsSecondarySession(session) && !secondaryGphSequencerObserved) {
+            secondaryGphSequencerObserved = true;
             LogVerbose("combat=sequencer_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelSelectionCellules(void* selection, void* cellules, AppelSession appel,
-                            const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !apiMondePrete || !selection) {
-        if (appel == AppelSession::RetraitSelectionCellules) {
-            reinterpret_cast<void (*)(void*, void*, const void*)>(original)(selection, cellules, methode);
+void HandleCellSelection(void* selection, void* cells, SessionCall call,
+                            const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !worldApiReady || !selection) {
+        if (call == SessionCall::ClearCellSelection) {
+            reinterpret_cast<void (*)(void*, void*, const void*)>(original)(selection, cells, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(selection, methode);
+            reinterpret_cast<void (*)(void*, const void*)>(original)(selection, methodInfo);
         }
         return;
     }
-    const std::uint64_t tSel = PerfHorloge();
-    const auto avant = EntreContexteVisuel(SessionDeSelectionCellules(selection), OrigineBascule::SelectionCellules);
+    const std::uint64_t tSel = PerfClock();
+    const auto prevVal = EnterVisualContext(SessionFromCellSelection(selection), SwitchOrigin::CellSelection);
     // Area rendering inherits the callback's view context and defaults to the host outside it.
-    const int session = EstSessionValide(sessionVisuelle) ? sessionVisuelle : 0;
+    const int session = IsValidSession(visualSession) ? visualSession : 0;
     __try {
-        if (appel == AppelSession::RetraitSelectionCellules) {
-            reinterpret_cast<void (*)(void*, void*, const void*)>(original)(selection, cellules, methode);
+        if (call == SessionCall::ClearCellSelection) {
+            reinterpret_cast<void (*)(void*, void*, const void*)>(original)(selection, cells, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(selection, methode);
+            reinterpret_cast<void (*)(void*, const void*)>(original)(selection, methodInfo);
             if (session == 0) {
                 // Batch placement and range changes until the host renders.
-                tuilesCombatAASynchroniser = true;
-            } else if (etatCarteStatiqueActif == session) {
-                if (!selectionCellulesBObservee) {
-                    selectionCellulesBObservee = true;
+                hostCombatTilesToSync = true;
+            } else if (activeStaticMapSession == session) {
+                if (!secondaryCellSelectionObserved) {
+                    secondaryCellSelectionObserved = true;
                     LogVerbose("combat=cell_selection_isolated");
                 }
-                void* parentTuiles = nullptr;
-                pointeurApi.litStatique(apiCarte.champParentTuilesStatique, &parentTuiles);
-                if (vueApi.isAlive(parentTuiles, nullptr)
-                    && apiMonde.sceneObjet(parentTuiles, nullptr) != rendusSessions[session].scene) {
+                void* tilesParent = nullptr;
+                pointerApi.readStatic(mapApi.staticTilesParentField, &tilesParent);
+                if (viewApi.isAlive(tilesParent, nullptr)
+                    && worldApi.objectScene(tilesParent, nullptr) != sessionRenders[session].scene) {
                     // ActivationElementSol already assigns each tile's layer. Only the root needs reparenting.
-                    RattacheRacineCarte(session, parentTuiles);
+                    AttachMapRoot(session, tilesParent);
                 }
             }
         }
     } __finally {
-        QuitteContexteVisuel(avant);
-        PerfAjouteSection(SectionPerf::SelectionCellules, tSel);
+        LeaveVisualContext(prevVal);
+        AddPerfSection(PerfSection::CellSelection, tSel);
     }
 }
 
 
-void AppelMiseAJourCombatInput(void* controleur, const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiMondePrete || !controleur) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+void HandleUpdateCombatInput(void* controller, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !worldApiReady || !controller) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
         return;
     }
-    void* objet = apiMonde.objetComposant(controleur, nullptr);
-    if (!vueApi.isAlive(objet, nullptr)) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+    void* objPtr = worldApi.componentGameObject(controller, nullptr);
+    if (!viewApi.isAlive(objPtr, nullptr)) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
         return;
     }
-    const int sScene = SessionDeScene(apiMonde.sceneObjet(objet, nullptr));
-    const auto avant = EntreContexteVisuel(EstSessionSecondaire(sScene) ? sScene : 0);
+    const int sScene = SessionFromScene(worldApi.objectScene(objPtr, nullptr));
+    const auto prevVal = EnterVisualContext(IsSecondarySession(sScene) ? sScene : 0);
     __try {
-        static bool journaliseB = false;
-        if (EstSessionSecondaire(sScene) && !journaliseB) {
-            journaliseB = true;
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(sScene) && !loggedSecondary) {
+            loggedSecondary = true;
             LogVerbose("combat=input_checker_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(controleur, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(controller, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelDemarreRegenVieHh(void* service, std::uint32_t taux, const void* original, const void* methode) {
+void HandleStartHealthRegenHh(void* service, std::uint32_t sampleRate, const void* original, const void* methodInfo) {
     // Record the owner of hh before DoHpRegen starts so each continuation can restore its context.
-    if (GetCurrentThreadId() == mainThread && service && EstSessionSecondaire(sessionVisuelle)) {
-        const int s = sessionVisuelle;
-        if (!regenVieHhSessions[s] || vueApi.target(regenVieHhSessions[s]) != service) {
-            if (regenVieHhSessions[s]) vueApi.release(regenVieHhSessions[s]);
-            regenVieHhSessions[s] = vueApi.keepWeak(service, false);
+    if (GetCurrentThreadId() == mainThread && service && IsSecondarySession(visualSession)) {
+        const int s = visualSession;
+        if (!hhHealthRegenSessions[s] || viewApi.target(hhHealthRegenSessions[s]) != service) {
+            if (hhHealthRegenSessions[s]) viewApi.release(hhHealthRegenSessions[s]);
+            hhHealthRegenSessions[s] = viewApi.keepWeak(service, false);
         }
     }
-    reinterpret_cast<void (*)(void*, std::uint32_t, const void*)>(original)(service, taux, methode);
+    reinterpret_cast<void (*)(void*, std::uint32_t, const void*)>(original)(service, sampleRate, methodInfo);
 }
 
 
-void AppelAutomateRegenVieHh(void* automate, const void* original, const void* methode) {
+void HandleHealthRegenStateMachineHh(void* stateMachine, const void* original, const void* methodInfo) {
     // DoHpRegen resumes outside the view context after UniTask.Delay. The unboxed
     // receiver at +0x18 identifies the session for the static health callback hh.dcpg.
-    int session = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif() && automate) {
+    int session = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && stateMachine) {
         void* service = nullptr;
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x18, sizeof(service));
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x18, sizeof(service));
         if (service) {
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (regenVieHhSessions[s] && vueApi.target(regenVieHhSessions[s]) == service) {
+                if (hhHealthRegenSessions[s] && viewApi.target(hhHealthRegenSessions[s]) == service) {
                     session = s;
                     break;
                 }
             }
         }
     }
-    const auto avant = EntreContexteVisuel(session);
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        if (EstSessionSecondaire(session) && !regenVieHhBObservee) {
-            regenVieHhBObservee = true;
+        if (IsSecondarySession(session) && !secondaryHealthRegenObserved) {
+            secondaryHealthRegenObserved = true;
             LogVerbose("ui=hp_regen_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateEntites(void* automate, AppelSession appel, const void* original, const void* methode) {
+void HandleEntityStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo) {
     // Map and actor tasks resume on PlayerLoopRunner outside the view context.
     // Restore the owner before reading CachedDataService or creating entities in the active scene.
-    int session = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif() && apiFabriqueEntitesPrete && automate) {
+    int session = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && entityFactoryApiReady && stateMachine) {
         size_t offset = 0x20;
-        if (appel == AppelSession::AutomateEntitesEuz10 || appel == AppelSession::AutomateEntitesEvh10) {
+        if (call == SessionCall::EntityStateMachineEuz10 || call == SessionCall::EntityStateMachineEvh10) {
             offset = 0x10;
-        } else if (appel == AppelSession::AutomateEntitesEvh28) {
+        } else if (call == SessionCall::EntityStateMachineEvh28) {
             offset = 0x28;
         }
-        const bool estEvh = appel == AppelSession::AutomateEntitesEvh20
-            || appel == AppelSession::AutomateEntitesEvh10
-            || appel == AppelSession::AutomateEntitesEvh28;
-        void* proprietaire = nullptr;
-        std::memcpy(&proprietaire, static_cast<const char*>(automate) + offset, sizeof(proprietaire));
-        if (proprietaire) {
-            void* service = proprietaire;
-            if (!estEvh) {
+        const bool isEvh = call == SessionCall::EntityStateMachineEvh20
+            || call == SessionCall::EntityStateMachineEvh10
+            || call == SessionCall::EntityStateMachineEvh28;
+        void* owner = nullptr;
+        std::memcpy(&owner, static_cast<const char*>(stateMachine) + offset, sizeof(owner));
+        if (owner) {
+            void* service = owner;
+            if (!isEvh) {
                 service = nullptr;
-                api.fieldGetValue(proprietaire, apiFabriqueEntites.champServicePopulation, &service);
+                api.fieldGetValue(owner, entityFactoryApi.populationServiceField, &service);
             }
             if (service) {
-                const int s = SessionProprietaireSecondaire(service, apiFabriqueEntites.champBusPopulation);
-                session = EstSessionSecondaire(s) ? s : 0;
+                const int s = OwningSecondarySession(service, entityFactoryApi.populationBusField);
+                session = IsSecondarySession(s) ? s : 0;
             }
         }
     }
-    static thread_local int profondeurEntPop = 0;
-    const bool compteEnt = GetCurrentThreadId() == mainThread && profondeurEntPop == 0;
-    const std::uint64_t tEnt = compteEnt ? PerfHorloge() : 0;
-    if (GetCurrentThreadId() == mainThread) ++profondeurEntPop;
-    const auto avant = EntreContexteVisuel(session);
+    static thread_local int entPopDepth = 0;
+    const bool entitySlot = GetCurrentThreadId() == mainThread && entPopDepth == 0;
+    const std::uint64_t tEnt = entitySlot ? PerfClock() : 0;
+    if (GetCurrentThreadId() == mainThread) ++entPopDepth;
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        if (EstSessionSecondaire(session) && !automateEntitesBObserve) {
-            automateEntitesBObserve = true;
+        if (IsSecondarySession(session) && !secondaryEntitiesMachineObserved) {
+            secondaryEntitiesMachineObserved = true;
             LogVerbose("entities=population_task_isolated");
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
-        if (GetCurrentThreadId() == mainThread && profondeurEntPop > 0) --profondeurEntPop;
-        if (compteEnt) PerfAjouteSection(SectionPerf::EntPop, tEnt);
+        LeaveVisualContext(prevVal);
+        if (GetCurrentThreadId() == mainThread && entPopDepth > 0) --entPopDepth;
+        if (entitySlot) AddPerfSection(PerfSection::EntPop, tEnt);
     }
 }
 
 
-void AppelTransitionCarteEpa(void* service, std::uintptr_t arg, AppelSession appel,
-                             const void* original, const void* methode) {
-    if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiCartePrete || !apiMondePrete || !service) {
-        if (appel == AppelSession::TransitionCarteEpa1) {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+void HandleEpaMapTransition(void* service, std::uintptr_t arg, SessionCall call,
+                             const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive() || !mapApiReady || !worldApiReady || !service) {
+        if (call == SessionCall::MapTransitionEpa1) {
+            reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, arg, methode);
+            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, arg, methodInfo);
         }
         return;
     }
-    int session = SESSION_INDETERMINEE;
-    if (api.objectGetClass(service) == apiCarte.classeTransitionEpa) {
+    int session = UNKNOWN_SESSION;
+    if (api.objectGetClass(service) == mapApi.epaTransitionClass) {
         void* cameraService = nullptr;
-        api.fieldGetValue(service, apiCarte.champCameraTransitionEpa, &cameraService);
+        api.fieldGetValue(service, mapApi.epaTransitionCameraField, &cameraService);
         if (cameraService) {
-            bool auMoinsUn = false;
+            bool hasAny = false;
             for (int s = 1; s < MAX_SESSIONS; ++s) {
-                if (!eowSecondaires[s]) continue;
-                void* eowS = vueApi.target(eowSecondaires[s]);
+                if (!secondaryEowServices[s]) continue;
+                void* eowS = viewApi.target(secondaryEowServices[s]);
                 if (!eowS) continue;
-                auMoinsUn = true;
+                hasAny = true;
                 if (cameraService == eowS) {
                     session = s;
                     break;
                 }
             }
-            if (session == SESSION_INDETERMINEE && auMoinsUn) {
+            if (session == UNKNOWN_SESSION && hasAny) {
                 session = 0;
             }
         }
     }
-    const auto avant = EntreContexteVisuel(session);
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        if (appel == AppelSession::TransitionCarteEpa1) {
-            reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+        if (call == SessionCall::MapTransitionEpa1) {
+            reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
         } else {
-            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, arg, methode);
+            reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, arg, methodInfo);
         }
-        if (EstSessionSecondaire(session) && api.objectGetClass(service) == apiCarte.classeTransitionEpa) {
+        if (IsSecondarySession(session) && api.objectGetClass(service) == mapApi.epaTransitionClass) {
             void* transition = nullptr;
-            api.fieldGetValue(service, apiCarte.champObjetTransitionEpa, &transition);
-            if (vueApi.isAlive(transition, nullptr)) {
-                void* obj = apiMonde.objetComposant(transition, nullptr);
-                if (PlaceSceneVisual(session, obj) && !transitionCarteEpaBObservee) {
-                    transitionCarteEpaBObservee = true;
+            api.fieldGetValue(service, mapApi.epaTransitionObjectField, &transition);
+            if (viewApi.isAlive(transition, nullptr)) {
+                void* obj = worldApi.componentGameObject(transition, nullptr);
+                if (PlaceSceneVisual(session, obj) && !secondaryEpaTransitionObserved) {
+                    secondaryEpaTransitionObserved = true;
                     LogVerbose("world=map_transition_visual_isolated");
                 }
             }
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelResetEntitesEvh(void* service, const void* original, const void* methode) {
+void HandleResetEvhEntities(void* service, const void* original, const void* methodInfo) {
     // evh.Reset leaves aggression tasks alive across map changes. Cancel dqus (+0x238)
     // and dquu (+0x248) and clear the tracked monsters in dqut (+0x240).
-    int s = SESSION_INDETERMINEE;
-    if (GetCurrentThreadId() == mainThread && apiFabriqueEntitesPrete && service) {
-        const int sec = SessionProprietaireSecondaire(service, apiFabriqueEntites.champBusPopulation);
-        s = EstSessionSecondaire(sec) ? sec : 0;
+    int s = UNKNOWN_SESSION;
+    if (GetCurrentThreadId() == mainThread && entityFactoryApiReady && service) {
+        const int sec = OwningSecondarySession(service, entityFactoryApi.populationBusField);
+        s = IsSecondarySession(sec) ? sec : 0;
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        if (GetCurrentThreadId() == mainThread && service && viewBindings.initialized && apiMondePrete) {
-            if (viewBindings.champDqusEvh && viewBindings.champDqusEntries && viewBindings.champDqusCount
-                && viewBindings.tailleEntreeDqus > 0 && viewBindings.cancelCts) {
+        if (GetCurrentThreadId() == mainThread && service && viewBindings.initialized && worldApiReady) {
+            if (viewBindings.evhDqusField && viewBindings.dqusEntriesField && viewBindings.dqusCountField
+                && viewBindings.dqusEntryStride > 0 && viewBindings.cancelCts) {
                 void* dict = nullptr;
-                api.fieldGetValue(service, viewBindings.champDqusEvh, &dict);
+                api.fieldGetValue(service, viewBindings.evhDqusField, &dict);
                 if (dict) {
                     void* entries = nullptr;
                     std::int32_t count = 0;
-                    api.fieldGetValue(dict, viewBindings.champDqusEntries, &entries);
-                    api.fieldGetValue(dict, viewBindings.champDqusCount, &count);
+                    api.fieldGetValue(dict, viewBindings.dqusEntriesField, &entries);
+                    api.fieldGetValue(dict, viewBindings.dqusCountField, &count);
                     if (entries && count > 0) {
-                        const std::uint32_t cap = apiMonde.tailleTableau(entries);
-                        const std::uint32_t limite = (static_cast<std::uint32_t>(count) < cap)
+                        const std::uint32_t cap = worldApi.arrayLength(entries);
+                        const std::uint32_t limitVal = (static_cast<std::uint32_t>(count) < cap)
                             ? static_cast<std::uint32_t>(count) : cap;
-                        const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-                        for (std::uint32_t i = 0; i < limite; ++i) {
-                            const char* e = base + static_cast<size_t>(i) * static_cast<size_t>(viewBindings.tailleEntreeDqus);
+                        const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                        for (std::uint32_t i = 0; i < limitVal; ++i) {
+                            const char* e = base + static_cast<size_t>(i) * static_cast<size_t>(viewBindings.dqusEntryStride);
                             std::int32_t hash = -1;
-                            std::memcpy(&hash, e + viewBindings.offsetHashDqus, sizeof(hash));
+                            std::memcpy(&hash, e + viewBindings.dqusHashOffset, sizeof(hash));
                             if (hash < 0) continue;
                             void* cts = nullptr;
-                            std::memcpy(&cts, e + viewBindings.offsetValueDqus, sizeof(cts));
+                            std::memcpy(&cts, e + viewBindings.dqusValueOffset, sizeof(cts));
                             if (cts) viewBindings.cancelCts(cts, nullptr);
                         }
                     }
-                    if (viewBindings.methodeDqusClear && pointeurApiPret) {
+                    if (viewBindings.dqusClearMethod && pointerApiReady) {
                         void* exc = nullptr;
-                        pointeurApi.appelle(viewBindings.methodeDqusClear, dict, nullptr, &exc);
+                        pointerApi.invoke(viewBindings.dqusClearMethod, dict, nullptr, &exc);
                     }
                 }
             }
-            if (viewBindings.champDquuEvh && viewBindings.cancelCts) {
+            if (viewBindings.evhDquuField && viewBindings.cancelCts) {
                 void* cts = nullptr;
-                api.fieldGetValue(service, viewBindings.champDquuEvh, &cts);
+                api.fieldGetValue(service, viewBindings.evhDquuField, &cts);
                 if (cts) {
                     viewBindings.cancelCts(cts, nullptr);
-                    apiAmorcage.ecritReference(service, viewBindings.champDquuEvh, nullptr);
+                    bootstrapApi.writeRefField(service, viewBindings.evhDquuField, nullptr);
                 }
             }
-            if (viewBindings.champDqutEvh && viewBindings.methodeDqutClear && pointeurApiPret) {
+            if (viewBindings.evhDqutField && viewBindings.dqutClearMethod && pointerApiReady) {
                 void* col = nullptr;
-                api.fieldGetValue(service, viewBindings.champDqutEvh, &col);
+                api.fieldGetValue(service, viewBindings.evhDqutField, &col);
                 if (col) {
                     void* exc = nullptr;
-                    pointeurApi.appelle(viewBindings.methodeDqutClear, col, nullptr, &exc);
+                    pointerApi.invoke(viewBindings.dqutClearMethod, col, nullptr, &exc);
                 }
             }
-            if (!resetAggroEvhObserve) {
-                resetAggroEvhObserve = true;
+            if (!evhAggroResetObserved) {
+                evhAggroResetObserved = true;
                 LogVerbose("entities=aggro_reset_active");
             }
         }
-        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelAutomateApparitionJoueurFdn(void* automate, const void* original, const void* methode) {
+void HandlePlayerSpawnStateMachineFdn(void* stateMachine, const void* original, const void* methodInfo) {
     // UniTask.WaitUntil resumes outside the view context. The initial spawn effect
     // (look 3440) would otherwise appear in the host scene.
-    int session = SESSION_INDETERMINEE;
+    int session = UNKNOWN_SESSION;
     void* service = nullptr;
-    if (GetCurrentThreadId() == mainThread && MondeSecondaireActif() && apiInterfacePrete && automate) {
-        std::memcpy(&service, static_cast<const char*>(automate) + 0x10, sizeof(service));
+    if (GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && uiApiReady && stateMachine) {
+        std::memcpy(&service, static_cast<const char*>(stateMachine) + 0x10, sizeof(service));
         if (service) {
             void* bus = ReferenceField(service, api.objectGetClass(service), symbols::World_MapVfxBusField);
-            if (bus) session = SessionDuBusVisuel(bus);
+            if (bus) session = SessionFromVisualBus(bus);
         }
     }
-    const auto avant = EntreContexteVisuel(session);
+    const auto prevVal = EnterVisualContext(session);
     __try {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
-        if (EstSessionSecondaire(session) && mondes[session].cree) {
-            RattacheRacinesEntitesSession(session);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(stateMachine, methodInfo);
+        if (IsSecondarySession(session) && worlds[session].created) {
+            AttachSessionEntityRoots(session);
             if (service) {
                 void* vfx = ReferenceField(service, api.objectGetClass(service), symbols::World_MapVfxObjectField);
-                PlaceSceneVisual(session, vfx ? ObjetDeLEntite(vfx) : nullptr);
+                PlaceSceneVisual(session, vfx ? EntityGameObject(vfx) : nullptr);
             }
-            mondes[session].couchesASynchroniser = true;
-            mondes[session].prochainControle = 0;
-            static bool journaliseFdn = false;
-            if (!journaliseFdn) {
-                journaliseFdn = true;
+            worlds[session].layersToSync = true;
+            worlds[session].nextCheckMs = 0;
+            static bool loggedFdn = false;
+            if (!loggedFdn) {
+                loggedFdn = true;
                 LogVerbose("entities=initial_spawn_vfx_isolated");
             }
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-std::uintptr_t AppelEffetSortEal(void* parametres, void* contexte, const void* original, const void* methode) {
+std::uintptr_t HandleSpellEffectEal(void* parameters, void* context, const void* original, const void* methodInfo) {
     // Return the factory's SerialSequencer. It owns the animation and cleanup steps
     // that remove the effect from its cell.
-    void* resultat = reinterpret_cast<void* (*)(void*, void*, const void*)>(original)(parametres, contexte, methode);
-    if (GetCurrentThreadId() == mainThread && EstSessionSecondaire(sessionVisuelle) && mondes[sessionVisuelle].cree) {
-        const int s = sessionVisuelle;
-        RattacheRacinesEntitesSession(s);
-        mondes[s].couchesASynchroniser = true;
-        mondes[s].prochainControle = 0;
-        SynchroniseCouchesScenes(s);
+    void* result = reinterpret_cast<void* (*)(void*, void*, const void*)>(original)(parameters, context, methodInfo);
+    if (GetCurrentThreadId() == mainThread && IsSecondarySession(visualSession) && worlds[visualSession].created) {
+        const int s = visualSession;
+        AttachSessionEntityRoots(s);
+        worlds[s].layersToSync = true;
+        worlds[s].nextCheckMs = 0;
+        SyncSceneLayers(s);
     }
-    return reinterpret_cast<std::uintptr_t>(resultat);
+    return reinterpret_cast<std::uintptr_t>(result);
 }
 
 

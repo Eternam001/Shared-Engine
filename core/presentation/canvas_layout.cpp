@@ -7,54 +7,54 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void RaccordeInstanceVue(int s, void* objet) {
-    if (!EstSessionSecondaire(s) || !InstanceVivante(objet, apiAmorcage.classeObjet) || !mondes[s].cree
-        || apiMonde.sceneObjet(objet, nullptr) != rendusSessions[s].scene) return;
-    AppliqueCoucheArbre(objet, CoucheSession(s));
-    mondes[s].couchesASynchroniser = true;
-    PerfCompteSynchroCouches(OrigineSynchroCouches::InstanceVue);
+void ConnectViewInstance(int s, void* objPtr) {
+    if (!IsSecondarySession(s) || !IsInstanceAlive(objPtr, bootstrapApi.objectClass) || !worlds[s].created
+        || worldApi.objectScene(objPtr, nullptr) != sessionRenders[s].scene) return;
+    ApplyLayerToHierarchy(objPtr, SessionLayer(s));
+    worlds[s].layersToSync = true;
+    CountPerfLayerSync(LayerSyncOrigin::ViewInstance);
 
-    auto& amorce = amorcages[s];
-    void* documents = amorce.panneauB ? apiMonde.objetsRendus(objet, typeDocumentPartage, true, nullptr) : nullptr;
+    auto& bootstrap = bootstraps[s];
+    void* documents = bootstrap.secondaryPanel ? worldApi.getRenderersInChildren(objPtr, sharedDocumentType, true, nullptr) : nullptr;
     if (documents) {
-        const auto nombre = apiMonde.tailleTableau(documents);
-        auto* composants = reinterpret_cast<void**>(static_cast<char*>(documents) + apiMonde.enteteTableau());
-        for (std::uint32_t i = 0; i < nombre; ++i) {
-            void* document = composants[i];
-            if (!InstanceVivante(document, apiSession.classeDocument)
-                || apiSession.reglagesDocument(document, nullptr) == amorce.panneauB) continue;
-            apiSession.affecteReglages(document, amorce.panneauB, nullptr);
-            if (!documentPrefabBObserve) {
-                documentPrefabBObserve = true;
+        const auto itemCount = worldApi.arrayLength(documents);
+        auto* compArray = reinterpret_cast<void**>(static_cast<char*>(documents) + worldApi.arrayHeaderBytes());
+        for (std::uint32_t i = 0; i < itemCount; ++i) {
+            void* document = compArray[i];
+            if (!IsInstanceAlive(document, sessionApi.documentClass)
+                || sessionApi.documentPanelSettings(document, nullptr) == bootstrap.secondaryPanel) continue;
+            sessionApi.setPanelSettings(document, bootstrap.secondaryPanel, nullptr);
+            if (!secondaryPrefabDocumentObserved) {
+                secondaryPrefabDocumentObserved = true;
                 LogVerbose("ui=prefab_document_bound");
             }
         }
     }
 
-    void* liste = apiMonde.objetsRendus(objet, typeCanvasPartage, true, nullptr);
-    if (!liste) return;
-    const auto nombre = apiMonde.tailleTableau(liste);
-    auto* canvases = reinterpret_cast<void**>(static_cast<char*>(liste) + apiMonde.enteteTableau());
-    const void* cameraA = vueApi.target(rendusSessions[0].camera);
-    void* cameraS = amorce.cameraB;
+    void* listPtr = worldApi.getRenderersInChildren(objPtr, sharedCanvasType, true, nullptr);
+    if (!listPtr) return;
+    const auto itemCount = worldApi.arrayLength(listPtr);
+    auto* canvases = reinterpret_cast<void**>(static_cast<char*>(listPtr) + worldApi.arrayHeaderBytes());
+    const void* hostCamera = viewApi.target(sessionRenders[0].camera);
+    void* cameraS = bootstrap.secondaryCamera;
     constexpr int overlay = 0;
-    constexpr int espaceCamera = 1;
-    for (std::uint32_t i = 0; i < nombre; ++i) {
+    constexpr int cameraSpace = 1;
+    for (std::uint32_t i = 0; i < itemCount; ++i) {
         void* canvas = canvases[i];
-        if (!canvas || !apiInstancesVues.estCanvasRacine(canvas, nullptr)) continue;
-        const auto mode = apiInstancesVues.modeCanvas(canvas, nullptr);
-        const void* camera = apiInstancesVues.cameraCanvas(canvas, nullptr);
-        if (mode != overlay && (mode != espaceCamera || (camera && camera != cameraA))) continue;
-        const float proche = apiInstancesVues.planProche(cameraS, nullptr);
-        const float lointain = apiInstancesVues.planLointain(cameraS, nullptr);
-        const float distance = apiInstancesVues.distanceCanvas(canvas, nullptr);
-        if (lointain > proche && (distance <= proche || distance >= lointain)) {
-            apiInstancesVues.fixeDistanceCanvas(canvas, proche + (lointain - proche) * 0.5f, nullptr);
+        if (!canvas || !viewInstancesApi.isRootCanvas(canvas, nullptr)) continue;
+        const auto mode = viewInstancesApi.canvasRenderMode(canvas, nullptr);
+        const void* camera = viewInstancesApi.canvasCamera(canvas, nullptr);
+        if (mode != overlay && (mode != cameraSpace || (camera && camera != hostCamera))) continue;
+        const float nearPlane = viewInstancesApi.nearClipPlane(cameraS, nullptr);
+        const float farPlane = viewInstancesApi.farClipPlane(cameraS, nullptr);
+        const float distance = viewInstancesApi.canvasDistance(canvas, nullptr);
+        if (farPlane > nearPlane && (distance <= nearPlane || distance >= farPlane)) {
+            viewInstancesApi.setCanvasDistance(canvas, nearPlane + (farPlane - nearPlane) * 0.5f, nullptr);
         }
-        apiAmorcage.cameraCanvas(canvas, cameraS, nullptr);
-        apiAmorcage.modeCanvas(canvas, espaceCamera, nullptr);
-        if (!canvasRacineBObserve) {
-            canvasRacineBObserve = true;
+        bootstrapApi.canvasCamera(canvas, cameraS, nullptr);
+        bootstrapApi.canvasRenderMode(canvas, cameraSpace, nullptr);
+        if (!secondaryRootCanvasObserved) {
+            secondaryRootCanvasObserved = true;
             LogVerbose("ui=root_canvas_bound");
         }
     }

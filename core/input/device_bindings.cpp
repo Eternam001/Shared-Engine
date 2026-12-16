@@ -7,105 +7,105 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-bool LieApiClavier(HMODULE jeu) {
-    auto& clavier = apiClavier;
-    auto typeEntree = [](const char* nom) { return FindClass("UnityEngine.InputSystem", nom); };
-    auto typeBasNiveau = [](const char* nom) { return FindClass("UnityEngine.InputSystem.LowLevel", nom); };
+bool BindKeyboardApi(HMODULE gameModule) {
+    auto& keyboard = keyboardApi;
+    auto inputType = [](const char* nameStr) { return FindClass("UnityEngine.InputSystem", nameStr); };
+    auto lowLevelType = [](const char* nameStr) { return FindClass("UnityEngine.InputSystem.LowLevel", nameStr); };
     void* service = FindClass("", symbols::Input_ServiceClass);
-    void* entree = typeEntree("InputSystem");
-    void* chaine = FindClass("System", "String");
-    void* typeEtat = typeBasNiveau("InputState");
-    void* typePeripherique = typeEntree("InputDevice");
-    void* etat = typeBasNiveau("KeyboardState");
-    void* utilisateur = FindClass("UnityEngine.InputSystem.Users", "InputUser");
-    clavier.classeClavier = typeEntree("Keyboard");
-    clavier.classeLecteur = typeEntree("PlayerInput");
-    if (!service || !entree || !chaine || !typeEtat || !typePeripherique || !etat || !utilisateur
-        || !clavier.classeClavier || !clavier.classeLecteur) return false;
+    void* entryItem = inputType("InputSystem");
+    void* str = FindClass("System", "String");
+    void* stateType = lowLevelType("InputState");
+    void* deviceType = inputType("InputDevice");
+    void* stateObj = lowLevelType("KeyboardState");
+    void* user = FindClass("UnityEngine.InputSystem.Users", "InputUser");
+    keyboard.keyboardClass = inputType("Keyboard");
+    keyboard.readerClass = inputType("PlayerInput");
+    if (!service || !entryItem || !str || !stateType || !deviceType || !stateObj || !user
+        || !keyboard.keyboardClass || !keyboard.readerClass) return false;
 
-    clavier.champBus = api.classGetFieldFromName(service, symbols::Input_ServiceBusField);
-    clavier.champUtilisateur = api.classGetFieldFromName(clavier.classeLecteur, "m_InputUser");
-    void* curseur = nullptr;
-    while (const void* methode = vueApi.methods(entree, &curseur)) {
-        const char* nom = vueApi.methodName(methode);
-        if (std::strcmp(nom, "RegisterLayout") == 0 && vueApi.paramCount(methode) == 3
-            && vueApi.classFromType(vueApi.parameter(methode, 0)) == chaine) {
-            BindMethod(methode, clavier.enregistreDisposition);
+    keyboard.busField = api.classGetFieldFromName(service, symbols::Input_ServiceBusField);
+    keyboard.userField = api.classGetFieldFromName(keyboard.readerClass, "m_InputUser");
+    void* iterCursor = nullptr;
+    while (const void* methodInfo = viewApi.methods(entryItem, &iterCursor)) {
+        const char* nameStr = viewApi.methodName(methodInfo);
+        if (std::strcmp(nameStr, "RegisterLayout") == 0 && viewApi.paramCount(methodInfo) == 3
+            && viewApi.classFromType(viewApi.parameter(methodInfo, 0)) == str) {
+            BindMethod(methodInfo, keyboard.registerLayout);
             break;
         }
     }
-    curseur = nullptr;
-    while (const void* methode = vueApi.methods(typeEtat, &curseur)) {
-        if (std::strcmp(vueApi.methodName(methode), "Change") == 0 && vueApi.paramCount(methode) == 3
-            && vueApi.classFromType(vueApi.parameter(methode, 0)) == typePeripherique) {
-            BindMethod(methode, clavier.appliqueEtat);
+    iterCursor = nullptr;
+    while (const void* methodInfo = viewApi.methods(stateType, &iterCursor)) {
+        if (std::strcmp(viewApi.methodName(methodInfo), "Change") == 0 && viewApi.paramCount(methodInfo) == 3
+            && viewApi.classFromType(viewApi.parameter(methodInfo, 0)) == deviceType) {
+            BindMethod(methodInfo, keyboard.applyState);
             break;
         }
     }
-    std::int32_t (*tailleValeur)(void*, std::uint32_t*) = nullptr;
-    std::uint32_t alignement = 0;
-    std::uint32_t (*tailleEtat)(void*, const void*) = nullptr;
-    std::uint32_t (*formatEtat)(const void*) = nullptr;
-    EvenementClavierUnity exemple{};
+    std::int32_t (*valueSize)(void*, std::uint32_t*) = nullptr;
+    std::uint32_t alignBytes = 0;
+    std::uint32_t (*stateSize)(void*, const void*) = nullptr;
+    std::uint32_t (*stateFormat)(const void*) = nullptr;
+    UnityKeyboardEvent sampleObj{};
     // Keyboard and text focus synchronization are optional.
-    BindMethod(clavier.classeClavier, "get_current", 0, clavier.clavierCourant);
-    BindMethod(entree, "EnableDevice", 1, clavier.activePeripherique);
-    clavier.classeInputCustomEvent = FindClass("Core.Engine.Inputs.Events", "InputCustomEvent");
-    if (clavier.classeInputCustomEvent) {
-        clavier.champFocusTexteInput = api.classGetFieldFromName(clavier.classeInputCustomEvent, "s_isFocusedOnTextInput");
-        BindMethod(clavier.classeInputCustomEvent, "get_isFocusedOnTextInput", 0, clavier.focusTexteActif);
+    BindMethod(keyboard.keyboardClass, "get_current", 0, keyboard.currentKeyboard);
+    BindMethod(entryItem, "EnableDevice", 1, keyboard.enableDevice);
+    keyboard.inputCustomEventClass = FindClass("Core.Engine.Inputs.Events", "InputCustomEvent");
+    if (keyboard.inputCustomEventClass) {
+        keyboard.textInputFocusField = api.classGetFieldFromName(keyboard.inputCustomEventClass, "s_isFocusedOnTextInput");
+        BindMethod(keyboard.inputCustomEventClass, "get_isFocusedOnTextInput", 0, keyboard.textFocusActive);
     }
-    return clavier.champBus && clavier.champUtilisateur && clavier.appliqueEtat && clavier.enregistreDisposition
-        && Resolve(jeu, "il2cpp_class_value_size", tailleValeur)
-        && tailleValeur(etat, &alignement) == static_cast<std::int32_t>(exemple.etat.size())
-        && BindMethod(typeBasNiveau("StateEvent"), "get_stateSizeInBytes", 0, tailleEtat)
-        && tailleEtat(&exemple, nullptr) == exemple.etat.size()
-        && BindMethod(etat, "get_Format", 0, formatEtat) && formatEtat(nullptr) == exemple.entete.format
-        && BindMethod(clavier.classeLecteur, "get_actions", 0, clavier.actions)
-        && BindMethod(clavier.classeLecteur, "set_neverAutoSwitchControlSchemes", 1, clavier.basculeAutomatique)
-        && BindMethod(clavier.classeLecteur, "get_user", 0, clavier.utilisateur)
-        && BindMethod(typeEntree("InputActionAsset"), "get_devices", 0, clavier.peripheriques)
-        && BindMethod(utilisateur, "get_valid", 0, clavier.utilisateurValide)
-        && BindMethod(utilisateur, "PerformPairingWithDevice", 3, clavier.associePeripherique)
-        && BindMethod(utilisateur, "AssociateActionsWithUser", 1, clavier.associeActions)
-        && BindMethod(entree, "AddDevice", 3, clavier.ajoutePeripherique)
-        && BindMethod(entree, "RemoveDevice", 1, clavier.retirePeripherique)
-        && BindMethod(typeEntree("InputDevice"), "get_deviceId", 0, clavier.identifiantPeripherique)
-        && BindMethod(typeEntree("InputDevice"), "get_enabled", 0, clavier.peripheriqueActif)
-        && BindMethod(typeEntree("InputDevice"), "get_canRunInBackground", 0, clavier.resteActifSansFocusUnity)
-        && BindMethod(clavier.classeClavier, "MakeCurrent", 0, clavier.rendCourant)
-        && BindMethod(clavier.classeClavier, "get_Item", 1, clavier.controleTouche)
-        && BindMethod(FindClass("UnityEngine.InputSystem.Controls", "ButtonControl"), "get_isPressed", 0, clavier.toucheEnfoncee)
-        && BindMethod(etat, "Set", 2, clavier.etatTouche)
-        && BindMethod(typeBasNiveau("InputEvent"), "set_time", 1, clavier.tempsEvenement)
-        && BindMethod(typeEtat, "get_currentTime", 0, clavier.tempsEntrees);
+    return keyboard.busField && keyboard.userField && keyboard.applyState && keyboard.registerLayout
+        && Resolve(gameModule, "il2cpp_class_value_size", valueSize)
+        && valueSize(stateObj, &alignBytes) == static_cast<std::int32_t>(sampleObj.stateObj.size())
+        && BindMethod(lowLevelType("StateEvent"), "get_stateSizeInBytes", 0, stateSize)
+        && stateSize(&sampleObj, nullptr) == sampleObj.stateObj.size()
+        && BindMethod(stateObj, "get_Format", 0, stateFormat) && stateFormat(nullptr) == sampleObj.header.format
+        && BindMethod(keyboard.readerClass, "get_actions", 0, keyboard.actions)
+        && BindMethod(keyboard.readerClass, "set_neverAutoSwitchControlSchemes", 1, keyboard.autoSwitch)
+        && BindMethod(keyboard.readerClass, "get_user", 0, keyboard.user)
+        && BindMethod(inputType("InputActionAsset"), "get_devices", 0, keyboard.previousDevices)
+        && BindMethod(user, "get_valid", 0, keyboard.userValid)
+        && BindMethod(user, "PerformPairingWithDevice", 3, keyboard.pairDevice)
+        && BindMethod(user, "AssociateActionsWithUser", 1, keyboard.associateActions)
+        && BindMethod(entryItem, "AddDevice", 3, keyboard.addDevice)
+        && BindMethod(entryItem, "RemoveDevice", 1, keyboard.removeDevice)
+        && BindMethod(inputType("InputDevice"), "get_deviceId", 0, keyboard.deviceId)
+        && BindMethod(inputType("InputDevice"), "get_enabled", 0, keyboard.activeDevice)
+        && BindMethod(inputType("InputDevice"), "get_canRunInBackground", 0, keyboard.stayActiveWithoutUnityFocus)
+        && BindMethod(keyboard.keyboardClass, "MakeCurrent", 0, keyboard.makeCurrent)
+        && BindMethod(keyboard.keyboardClass, "get_Item", 1, keyboard.keyControl)
+        && BindMethod(FindClass("UnityEngine.InputSystem.Controls", "ButtonControl"), "get_isPressed", 0, keyboard.keyDown)
+        && BindMethod(stateObj, "Set", 2, keyboard.keyState)
+        && BindMethod(lowLevelType("InputEvent"), "set_time", 1, keyboard.eventTime)
+        && BindMethod(stateType, "get_currentTime", 0, keyboard.inputTime);
 }
 
 
-bool LieApiSouris(HMODULE jeu) {
-    apiSouris.classe = FindClass("UnityEngine.InputSystem", "Mouse");
-    void* pointeur = FindClass("UnityEngine.InputSystem", "Pointer");
-    void* etat = FindClass("UnityEngine.InputSystem.LowLevel", "MouseState");
-    std::int32_t (*tailleValeur)(void*, std::uint32_t*) = nullptr;
-    std::uint32_t (*tailleEtat)(void*, const void*) = nullptr;
-    std::uint32_t (*formatEtat)(const void*) = nullptr;
-    if (!etat || !Resolve(jeu, "il2cpp_class_value_size", tailleValeur)
-        || !BindMethod(FindClass("UnityEngine.InputSystem.LowLevel", "StateEvent"), "get_stateSizeInBytes", 0, tailleEtat)
-        || !BindMethod(etat, "get_Format", 0, formatEtat)
-        || !BindMethod(apiSouris.classe, "get_current", 0, apiSouris.courante)
-        || !BindMethod(apiSouris.classe, "set_current", 1, apiSouris.fixeCourante)
-        || !BindMethod(pointeur, "get_current", 0, apiSouris.pointeurCourant)
-        || !BindMethod(pointeur, "set_current", 1, apiSouris.fixePointeurCourant)) return false;
-    std::uint32_t alignement = 0;
-    const auto taille = tailleValeur(etat, &alignement);
-    constexpr auto finChamps = offsetof(EtatSourisUnity, clics) + sizeof(std::uint16_t);
-    if (taille < static_cast<int>(finChamps) || taille > static_cast<int>(sizeof(EtatSourisUnity))) return false;
-    EvenementSourisUnity exemple{};
-    exemple.entete.taille = static_cast<std::uint16_t>(sizeof(EnteteEtatUnity) + taille);
-    if (tailleEtat(&exemple, nullptr) != static_cast<std::uint32_t>(taille) || formatEtat(nullptr) != exemple.entete.format) {
+bool BindMouseApi(HMODULE gameModule) {
+    mouseApi.clsPtr = FindClass("UnityEngine.InputSystem", "Mouse");
+    void* pointer = FindClass("UnityEngine.InputSystem", "Pointer");
+    void* stateObj = FindClass("UnityEngine.InputSystem.LowLevel", "MouseState");
+    std::int32_t (*valueSize)(void*, std::uint32_t*) = nullptr;
+    std::uint32_t (*stateSize)(void*, const void*) = nullptr;
+    std::uint32_t (*stateFormat)(const void*) = nullptr;
+    if (!stateObj || !Resolve(gameModule, "il2cpp_class_value_size", valueSize)
+        || !BindMethod(FindClass("UnityEngine.InputSystem.LowLevel", "StateEvent"), "get_stateSizeInBytes", 0, stateSize)
+        || !BindMethod(stateObj, "get_Format", 0, stateFormat)
+        || !BindMethod(mouseApi.clsPtr, "get_current", 0, mouseApi.current)
+        || !BindMethod(mouseApi.clsPtr, "set_current", 1, mouseApi.setCurrent)
+        || !BindMethod(pointer, "get_current", 0, mouseApi.currentPointer)
+        || !BindMethod(pointer, "set_current", 1, mouseApi.setCurrentPointer)) return false;
+    std::uint32_t alignBytes = 0;
+    const auto byteSize = valueSize(stateObj, &alignBytes);
+    constexpr auto fieldsEnd = offsetof(UnityMouseState, clicks) + sizeof(std::uint16_t);
+    if (byteSize < static_cast<int>(fieldsEnd) || byteSize > static_cast<int>(sizeof(UnityMouseState))) return false;
+    UnityMouseEvent sampleObj{};
+    sampleObj.header.byteSize = static_cast<std::uint16_t>(sizeof(UnityStateHeader) + byteSize);
+    if (stateSize(&sampleObj, nullptr) != static_cast<std::uint32_t>(byteSize) || stateFormat(nullptr) != sampleObj.header.format) {
         return false;
     }
-    apiSouris.tailleEvenement = exemple.entete.taille;
+    mouseApi.eventSize = sampleObj.header.byteSize;
     return true;
 }
 

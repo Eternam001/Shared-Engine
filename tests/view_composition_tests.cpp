@@ -13,7 +13,7 @@ using namespace shared_engine;
 
 int root, document, camera, panel, layout;
 int nextDocument, nextCamera, nextPanel, texture;
-bool uiActive, cameraActive;
+bool uiActive, activeCameraGetter;
 bool panelBound, layoutBound, cameraConfigured, panelConfigured;
 bool textureReady, reusePanel;
 bool textureConstructed, cameraCopied, urpCopied, eventsDisabled, panelTarget, clearColorDisabled;
@@ -23,102 +23,102 @@ int width = 7680;
 void* missing = nullptr;
 
 void InstallApi() {
-    apiSession.classeDocument = &document;
-    vueApi.cameraClass = &camera;
-    vueApi.panelClass = &panel;
-    vueApi.isAlive = [](void* item, const void*) { return item && item != missing; };
-    apiAmorcage.tagInterfacePrimaire = [](const void*) -> void* { return &root; };
-    apiAmorcage.trouveObjet = [](void* tag, const void*) { return tag; };
-    apiAmorcage.cameraPrincipale = [](const void*) -> void* { return &camera; };
-    apiAmorcage.litComposant = [](void* item, void* type, const void*) -> void* {
+    sessionApi.documentClass = &document;
+    viewApi.cameraClass = &camera;
+    viewApi.panelClass = &panel;
+    viewApi.isAlive = [](void* item, const void*) { return item && item != missing; };
+    bootstrapApi.primaryUiTag = [](const void*) -> void* { return &root; };
+    bootstrapApi.findObject = [](void* tag, const void*) { return tag; };
+    bootstrapApi.mainCamera = [](const void*) -> void* { return &camera; };
+    bootstrapApi.getComponent = [](void* item, void* type, const void*) -> void* {
         CHECK(item == &root && type == &document);
         return &document;
     };
-    apiSession.reglagesDocument = [](void* item, const void*) -> void* {
+    sessionApi.documentPanelSettings = [](void* item, const void*) -> void* {
         CHECK(item == &document);
         return &panel;
     };
-    vueApi.largeurCamera = [](void*, const void*) { return width; };
-    vueApi.hauteurCamera = [](void*, const void*) { return 4320; };
-    vueApi.construitTexture = [](void* item, int w, int h, int depth, const void*) {
+    viewApi.cameraWidth = [](void*, const void*) { return width; };
+    viewApi.cameraHeight = [](void*, const void*) { return 4320; };
+    viewApi.constructTexture = [](void* item, int w, int h, int depth, const void*) {
         CHECK(item == &texture && w == 3840 && h == 2160 && depth == 24);
         textureConstructed = true;
     };
-    vueApi.creeTexture = [](void* item, const void*) {
+    viewApi.createTexture = [](void* item, const void*) {
         CHECK(item == &texture && textureConstructed);
         textureConstructed = false;
         return textureReady;
     };
-    apiCarte.copieCamera = [](void* dst, void* src, const void*) {
+    mapApi.copyCameraFrom = [](void* dst, void* src, const void*) {
         CHECK(textureReady && src == &camera && dst == &nextCamera);
         cameraCopied = true;
     };
-    apiCarte.masqueEvenements = [](void* item, int mask, const void*) {
+    mapApi.eventsMask = [](void* item, int mask, const void*) {
         CHECK(item == &nextCamera && mask == 0);
         eventsDisabled = true;
     };
-    vueApi.cibleCamera = [](void* item, void* target, const void*) {
+    viewApi.setCameraTarget = [](void* item, void* target, const void*) {
         CHECK(cameraCopied && urpCopied && item == &nextCamera && target == &texture);
         cameraConfigured = true;
     };
-    vueApi.ciblePanneau = [](void* item, void* target, const void*) {
+    viewApi.setPanelTarget = [](void* item, void* target, const void*) {
         CHECK(item == &nextPanel && target == &texture);
         panelTarget = true;
     };
-    vueApi.regleEffacement = [](void* item, bool value, const void*) {
+    viewApi.setClearFlags = [](void* item, bool value, const void*) {
         CHECK(item == &nextPanel && !value);
         clearColorDisabled = true;
     };
-    vueApi.regleEffacementProfondeur = [](void* item, bool value, const void*) {
+    viewApi.setDepthClear = [](void* item, bool value, const void*) {
         CHECK(item == &nextPanel && value);
         panelConfigured = true;
     };
-    apiAmorcage.activeObjet = [](void* item, bool active, const void*) {
-        CHECK(item == &uiActive || item == &cameraActive);
+    bootstrapApi.setObjectActive = [](void* item, bool active, const void*) {
+        CHECK(item == &uiActive || item == &activeCameraGetter);
         if (active) CHECK(panelBound && layoutBound && cameraConfigured && panelConfigured);
         *static_cast<bool*>(item) = active;
     };
-    apiAmorcage.ajouteComposant = [](void* item, void* type, const void*) -> void* {
-        CHECK(!uiActive && !cameraActive);
+    bootstrapApi.addComponent = [](void* item, void* type, const void*) -> void* {
+        CHECK(!uiActive && !activeCameraGetter);
         if (item == &uiActive && type == &document) return &nextDocument;
-        CHECK(item == &cameraActive && type == &camera);
+        CHECK(item == &activeCameraGetter && type == &camera);
         return &nextCamera;
     };
-    apiSession.dupliqueObjet = [](void* item, const void*) -> void* {
+    sessionApi.cloneObject = [](void* item, const void*) -> void* {
         CHECK(item == &panel);
         return reusePanel ? &panel : &nextPanel;
     };
-    pointeurApi.alloueObjet = [](const void*) -> void* {
+    pointerApi.allocObject = [](const void*) -> void* {
         ++textureAllocations;
         return missing == &texture ? nullptr : &texture;
     };
-    apiSession.affecteReglages = [](void* item, void* settings, const void*) {
+    sessionApi.setPanelSettings = [](void* item, void* settings, const void*) {
         CHECK(item == &nextDocument && settings == &nextPanel);
         panelBound = true;
     };
-    apiAmorcage.litUxml = [](void* item, const void*) -> void* {
+    bootstrapApi.getVisualTreeAsset = [](void* item, const void*) -> void* {
         CHECK(item == &document);
         return &layout;
     };
-    apiAmorcage.affecteUxml = [](void* item, void* asset, const void*) {
+    bootstrapApi.setVisualTreeAsset = [](void* item, void* asset, const void*) {
         CHECK(item == &nextDocument && asset == &layout);
         layoutBound = true;
     };
 }
 
-void InitView(AmorcageSecondaire& view, const ViewSource& source) {
-    uiActive = cameraActive = true;
-    view.objetInterface = &uiActive;
-    view.objetCameraB = &cameraActive;
-    view.documentA = source.document;
+void InitView(SecondaryBootstrap& view, const ViewSource& source) {
+    uiActive = activeCameraGetter = true;
+    view.uiObject = &uiActive;
+    view.secondaryCameraObject = &activeCameraGetter;
+    view.hostDocument = source.document;
 }
 } // namespace
 
 namespace shared_engine {
 void Log(const char* message) { messages.emplace_back(message); }
-void* TypeUnity(void* type) { return type; }
-bool InstanceVivante(void* item, void*) { return item && item != missing; }
-void SynchroniseDonneesCameraUrp(void* source, void* destination, int slot) {
+void* UnityType(void* type) { return type; }
+bool IsInstanceAlive(void* item, void*) { return item && item != missing; }
+void SyncUrpCameraData(void* source, void* destination, int slot) {
     CHECK(slot == 1 && source == &camera && destination == &nextCamera);
     urpCopied = true;
 }
@@ -137,37 +137,37 @@ int main() {
     const auto source = ReadViewSource();
     CHECK(source);
     reusePanel = true;
-    AmorcageSecondaire invalid{};
+    SecondaryBootstrap invalid{};
     InitView(invalid, *source);
     CHECK(!PrepareViewGraphics(1, invalid, *source));
-    CHECK(!invalid.panneauB && !uiActive && !cameraActive && textureAllocations == 0);
+    CHECK(!invalid.secondaryPanel && !uiActive && !activeCameraGetter && textureAllocations == 0);
     reusePanel = false;
     for (auto* unavailable : {&nextCamera, &nextDocument, &nextPanel, &texture}) {
         missing = unavailable;
-        AmorcageSecondaire partial{};
+        SecondaryBootstrap partial{};
         InitView(partial, *source);
         CHECK(!PrepareViewGraphics(1, partial, *source));
-        CHECK(!partial.texture && !uiActive && !cameraActive);
+        CHECK(!partial.texture && !uiActive && !activeCameraGetter);
     }
     missing = nullptr;
-    AmorcageSecondaire failed{};
+    SecondaryBootstrap failed{};
     InitView(failed, *source);
     CHECK(!PrepareViewGraphics(1, failed, *source));
     CHECK(messages.size() == 2);
     CHECK(messages[0] == "view=texture_alloc_failed session=B expected=3840x2160");
     CHECK(messages[1] == "view=texture_create_failed session=B expected=3840x2160");
-    CHECK(failed.panneauB == &nextPanel && failed.texture == &texture);
-    CHECK(failed.documentB == &nextDocument && failed.cameraB == &nextCamera);
-    CHECK(!cameraConfigured && !panelConfigured && !uiActive && !cameraActive);
+    CHECK(failed.secondaryPanel == &nextPanel && failed.texture == &texture);
+    CHECK(failed.secondaryDocument == &nextDocument && failed.secondaryCamera == &nextCamera);
+    CHECK(!cameraConfigured && !panelConfigured && !uiActive && !activeCameraGetter);
     CHECK(!cameraCopied && !eventsDisabled && !panelTarget && !clearColorDisabled);
     textureReady = true;
-    AmorcageSecondaire view{};
+    SecondaryBootstrap view{};
     InitView(view, *source);
     CHECK(PrepareViewGraphics(1, view, *source));
     CHECK(cameraConfigured && panelConfigured && !panelBound && !layoutBound);
     CHECK(cameraCopied && eventsDisabled && panelTarget && clearColorDisabled);
-    CHECK(!uiActive && !cameraActive);
+    CHECK(!uiActive && !activeCameraGetter);
     ActivateViewGraphics(view);
-    CHECK(uiActive && cameraActive && panelBound && layoutBound);
+    CHECK(uiActive && activeCameraGetter && panelBound && layoutBound);
     CHECK(messages.size() == 2);
 }

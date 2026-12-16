@@ -23,14 +23,14 @@ void TickRate(int focus, int observed, int expected, bool shouldWrite,
               bool allowUnfocusedCap = false, bool hasVisibleView = false) {
     const auto previous = writes;
     current = observed;
-    shared_engine::MaintientCadencePremierPlan(focus, allowUnfocusedCap, hasVisibleView);
+    shared_engine::MaintainForegroundFrameRate(focus, allowUnfocusedCap, hasVisibleView);
     CHECK(current == expected && writes == previous + (shouldWrite ? 1 : 0));
-    CHECK(audioFocus == focus && shared_engine::dernierFocusCadence == focus);
+    CHECK(audioFocus == focus && shared_engine::lastFrameRateFocus == focus);
 }
 }
 
 namespace shared_engine {
-void SynchroniseAudioFocus(int focus, std::uint64_t) { audioFocus = focus; }
+void SyncAudioFocus(int focus, std::uint64_t) { audioFocus = focus; }
 void Log(const char* line) {
     if (std::string_view(line) == "textures=mipmap_streaming_enabled budget_mb=512 max_reduction=1") {
         ++mipmapNotices;
@@ -68,32 +68,32 @@ int main() {
     CHECK(cold.Select(30, true, {}, 75).remembered == 144);
     CHECK(cold.Select(60, true, 30, 75).remembered == 30);
 
-    vueApi.cadenceCible = [](const void*) { return current; };
-    vueApi.fixeCadenceCible = [](int rate, const void*) {
+    viewApi.targetFrameRate = [](const void*) { return current; };
+    viewApi.setTargetFrameRate = [](int rate, const void*) {
         CHECK(rate != 0);
         current = rate;
         ++writes;
     };
-    vueApi.fixeCapaciteDotween = [](int, int, const void*) { ++capacityCalls; };
-    vueApi.fixeStackTraceLog = [](int logType, int stackTraceType, const void*) {
+    viewApi.setDotweenCapacity = [](int, int, const void*) { ++capacityCalls; };
+    viewApi.setStackTraceLogType = [](int logType, int stackTraceType, const void*) {
         CHECK((logType == 2 || logType == 3) && stackTraceType == 0);
         ++stackTraceCalls;
     };
     TickRate(0, 0, 0, false);
-    CHECK(!cadenceActiveUnityConnue);
+    CHECK(!unityActiveFrameRateKnown);
     TickRate(0, 60, 60, false);
     TickRate(0, 0, 0, false);
-    CHECK(cadenceActiveUnityConnue && cadenceActiveUnity == 60);
+    CHECK(unityActiveFrameRateKnown && unityActiveFrameRate == 60);
     TickRate(1, 8, 60, true);
     TickRate(1, 120, 120, false);
-    CHECK(vues[1].cadenceActive == 120);
+    CHECK(views[1].activeFrameRate == 120);
     TickRate(2, 120, 60, true);
     TickRate(2, 144, 144, false);
     TickRate(1, 144, 120, true);
     TickRate(1, 0, 0, false);
     TickRate(1, 30, 120, true);
     TickRate(1, 8, 120, true);
-    TickRate(SESSION_INDETERMINEE, 30, 30, false);
+    TickRate(UNKNOWN_SESSION, 30, 30, false);
     TickRate(2, 8, 144, true);
     TickRate(2, -1, -1, false);
     TickRate(1, -1, 120, true);
@@ -107,10 +107,10 @@ int main() {
     const auto enableHigh = SelectHighQualityMipmapStreaming(false);
     CHECK(enableHigh.apply && enableHigh.active && enableHigh.budgetMb == 512.0f && enableHigh.maxLevelReduction == 1);
 
-    vueApi.litStreamingMipmapsActif = [](const void*) { return mipmapActive; };
-    vueApi.fixeStreamingMipmapsActif = [](bool active, const void*) { mipmapActive = active; ++mipmapWrites; };
-    vueApi.fixeStreamingMipmapsBudget = [](float budget, const void*) { mipmapBudget = budget; ++mipmapWrites; };
-    vueApi.fixeStreamingMipmapsReductionMax = [](int red, const void*) { mipmapMaxReduction = red; ++mipmapWrites; };
+    viewApi.getMipmapStreamingActive = [](const void*) { return mipmapActive; };
+    viewApi.setMipmapStreamingActive = [](bool active, const void*) { mipmapActive = active; ++mipmapWrites; };
+    viewApi.setMipmapStreamingBudget = [](float budget, const void*) { mipmapBudget = budget; ++mipmapWrites; };
+    viewApi.setMipmapStreamingMaxReduction = [](int red, const void*) { mipmapMaxReduction = red; ++mipmapWrites; };
 
     // High quality disables streaming. Reapply the budget and log the change once.
     mipmapActive = false;
@@ -142,18 +142,18 @@ int main() {
 
     // End-to-end unfocused cap and instant foreground restore for secondary and primary views.
     TickRate(2, -1, -1, false, true, true);
-    CHECK(!EstCadenceHorsFocusActive());
-    TickRate(SESSION_INDETERMINEE, -1, UnfocusedHiddenFpsCap, true, true, false);
-    CHECK(EstCadenceHorsFocusActive());
-    TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedHiddenFpsCap, false, true, false);
-    TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedVisibleFpsCap, true, true, true);
-    CHECK(EstCadenceHorsFocusActive());
-    TickRate(SESSION_INDETERMINEE, UnfocusedVisibleFpsCap, UnfocusedHiddenFpsCap, true, true, false);
+    CHECK(!IsUnfocusedFrameRateCapActive());
+    TickRate(UNKNOWN_SESSION, -1, UnfocusedHiddenFpsCap, true, true, false);
+    CHECK(IsUnfocusedFrameRateCapActive());
+    TickRate(UNKNOWN_SESSION, UnfocusedHiddenFpsCap, UnfocusedHiddenFpsCap, false, true, false);
+    TickRate(UNKNOWN_SESSION, UnfocusedHiddenFpsCap, UnfocusedVisibleFpsCap, true, true, true);
+    CHECK(IsUnfocusedFrameRateCapActive());
+    TickRate(UNKNOWN_SESSION, UnfocusedVisibleFpsCap, UnfocusedHiddenFpsCap, true, true, false);
     TickRate(2, UnfocusedHiddenFpsCap, -1, true, true, true);
-    CHECK(!EstCadenceHorsFocusActive());
+    CHECK(!IsUnfocusedFrameRateCapActive());
     TickRate(1, -1, 120, true, true, true);
-    TickRate(SESSION_INDETERMINEE, 120, UnfocusedVisibleFpsCap, true, true, true);
-    CHECK(EstCadenceHorsFocusActive());
+    TickRate(UNKNOWN_SESSION, 120, UnfocusedVisibleFpsCap, true, true, true);
+    CHECK(IsUnfocusedFrameRateCapActive());
     TickRate(0, UnfocusedVisibleFpsCap, 120, true, true, true);
-    CHECK(!EstCadenceHorsFocusActive());
+    CHECK(!IsUnfocusedFrameRateCapActive());
 }

@@ -26,60 +26,60 @@ void Read(void* obj, void* field, void* out) {
 
 void EmitSample(unsigned second) {
     char memory[512]{}, heap[1024]{};
-    FormateDiagnosticMemoireAssets(memory, sizeof(memory));
-    FormateDiagnosticTasManage(heap, sizeof(heap));
+    FormatAssetMemoryDiagnostic(memory, sizeof(memory));
+    FormatManagedHeapDiagnostic(heap, sizeof(heap));
     std::printf("PERF_WIN elapsed_ms=%u\n%s\n%s\n", second * 1000, memory, heap);
 }
 
 } // namespace
 
 void EmitHeapSamples() {
-    apiCartePrete = apiMondePrete = pointeurApiPret = apiStatiquesGeneriquesPrete = true;
+    mapApiReady = worldApiReady = pointerApiReady = genericStaticsApiReady = true;
     api.fieldGetValue = Read;
-    pointeurApi.litStatique = [](void* field, void* out) { *static_cast<void**>(out) = field; };
-    apiMonde.tailleTableau = [](void* arr) { CHECK(arr == resources); return 4u; };
-    apiMonde.enteteTableau = [] { return 0u; };
+    pointerApi.readStatic = [](void* field, void* out) { *static_cast<void**>(out) = field; };
+    worldApi.arrayLength = [](void* arr) { CHECK(arr == resources); return 4u; };
+    worldApi.arrayHeaderBytes = [] { return 0u; };
     api.objectGetClass = [](void* type) { return type; };
     api.classGetName = [](void* type) { return static_cast<const char*>(type); };
 
-    apiCarte.champAddrInstance = &manager;
-    apiCarte.champAddrRes2Handle = &live;
-    apiCarte.champAddrRes2HandleEntries = &entries;
-    apiCarte.champAddrRes2HandleCount = &count;
-    apiCarte.champAddrRes2HandleFree = &removed;
-    apiCarte.tailleEntreeRes2Handle = sizeof(Resource);
-    apiCarte.offsetHashRes2Handle = offsetof(Resource, hash);
-    apiCarte.offsetKeyRes2Handle = offsetof(Resource, type);
-    apiCarte.champAddrSceneInst = &scenes;
-    apiCarte.champAddrSceneInstCount = &count;
-    apiCarte.champAddrRm = &manager;
-    apiCarte.champRmOpCache = &operations;
-    apiCarte.champRmOpCacheCount = &count;
-    apiCarte.champRmOpCacheFree = &removed;
-    apiCarte.champRmInstOps = &instances;
-    apiCarte.champRmInstOpsCount = &count;
-    apiCarte.champRmDefCb = &callbacks;
-    apiCarte.champRmDefCbSize = &count;
+    mapApi.addrInstanceField = &manager;
+    mapApi.addrRes2HandleField = &live;
+    mapApi.addrRes2HandleEntriesField = &entries;
+    mapApi.addrRes2HandleCountField = &count;
+    mapApi.addrRes2HandleFreeField = &removed;
+    mapApi.res2HandleEntryStride = sizeof(Resource);
+    mapApi.res2HandleHashOffset = offsetof(Resource, hash);
+    mapApi.res2HandleKeyOffset = offsetof(Resource, type);
+    mapApi.addrSceneInstField = &scenes;
+    mapApi.addrSceneInstCountField = &count;
+    mapApi.addrRmField = &manager;
+    mapApi.rmOpCacheField = &operations;
+    mapApi.rmOpCacheCountField = &count;
+    mapApi.rmOpCacheFreeField = &removed;
+    mapApi.rmInstOpsField = &instances;
+    mapApi.rmInstOpsCountField = &count;
+    mapApi.rmDefCbField = &callbacks;
+    mapApi.rmDefCbSizeField = &count;
 
-    ChampRefStatique ref{&current, nullptr, false};
-    ref.champCount = &count;
-    ref.champFreeCount = &removed;
+    StaticRefField ref{&current, nullptr, false};
+    ref.countField = &count;
+    ref.freeCountField = &removed;
     strcpy_s(ref.label.data(), ref.label.size(), "Items");
-    apiStatiquesGeneriques.refs.push_back(ref);
-    ChampStatiqueObserve global{&sharedList, &count, &removed};
+    genericStaticsApi.refs.push_back(ref);
+    ObservedStaticField global{&sharedList, &count, &removed};
     strcpy_s(global.label.data(), global.label.size(), "Shared");
-    apiStatiquesGeneriques.globauxObserves.push_back(global);
+    genericStaticsApi.observedGlobals.push_back(global);
     EmitSample(1);
 
     // The active view's saved entry is stale until the next context switch.
     void* hostFields[]{&host};
     void* inactiveCopy[]{&stale};
-    statiquesGeneriquesRefs[0] = hostFields;
-    statiquesGeneriquesRefs[1] = inactiveCopy;
-    statiquesGeneriquesActif = 1;
+    genericStaticsRefs[0] = hostFields;
+    genericStaticsRefs[1] = inactiveCopy;
+    activeGenericStaticsSession = 1;
     operations.free = 7;
     instances.count = 1;
-    entitesEnAttente.resize(2);
+    pendingEntities.resize(2);
     EmitSample(9);
 }
 

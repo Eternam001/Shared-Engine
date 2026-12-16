@@ -13,70 +13,70 @@ namespace shared_engine {
 
 namespace {
 
-int CompteDictIl2Cpp(void* dict, void* champCount, void* champFreeCount) {
-    if (!dict || !champCount) return -1;
+int CountIl2CppDict(void* dict, void* countField, void* freeCountField) {
+    if (!dict || !countField) return -1;
     int count = 0;
     int freeCount = 0;
-    api.fieldGetValue(dict, champCount, &count);
-    if (champFreeCount) api.fieldGetValue(dict, champFreeCount, &freeCount);
+    api.fieldGetValue(dict, countField, &count);
+    if (freeCountField) api.fieldGetValue(dict, freeCountField, &freeCount);
     const int live = count - freeCount;
     return live >= 0 ? live : 0;
 }
 
 } // namespace
 
-void FormateDiagnosticMemoireAssets(char* buffer, std::size_t taille) {
-    if (!buffer || taille == 0) return;
+void FormatAssetMemoryDiagnostic(char* buffer, std::size_t byteSize) {
+    if (!buffer || byteSize == 0) return;
     buffer[0] = '\0';
     int d0Tot = -1, d0Num = -1, d1Tot = -1, d1Num = -1, d2Tot = -1, d2Num = -1;
     int fhod = -1, fhny = -1;
-    if (apiCartePrete && apiMondePrete && pointeurApiPret) {
-        if (apiCarte.champDglbUu && apiCarte.champEntriesDglb && apiCarte.champCountDglb
-            && apiCarte.champEntriesMapUu && apiCarte.champCountMapUu
-            && apiCarte.tailleEntreeDglb > 0 && apiCarte.tailleEntreeMapUu > 0) {
+    if (mapApiReady && worldApiReady && pointerApiReady) {
+        if (mapApi.uuDglbField && mapApi.dglbEntriesField && mapApi.dglbCountField
+            && mapApi.uuMapEntriesField && mapApi.uuMapCountField
+            && mapApi.dglbEntryStride > 0 && mapApi.uuMapEntryStride > 0) {
             void* dglb = nullptr;
-            pointeurApi.litStatique(apiCarte.champDglbUu, &dglb);
+            pointerApi.readStatic(mapApi.uuDglbField, &dglb);
             if (dglb) {
                 void* entries = nullptr;
                 int count = 0;
-                api.fieldGetValue(dglb, apiCarte.champEntriesDglb, &entries);
-                api.fieldGetValue(dglb, apiCarte.champCountDglb, &count);
+                api.fieldGetValue(dglb, mapApi.dglbEntriesField, &entries);
+                api.fieldGetValue(dglb, mapApi.dglbCountField, &count);
                 if (entries && count > 0) {
-                    const auto cap = apiMonde.tailleTableau(entries);
+                    const auto cap = worldApi.arrayLength(entries);
                     const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
-                    const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-                    const auto stride = static_cast<std::size_t>(apiCarte.tailleEntreeDglb);
+                    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                    const auto stride = static_cast<std::size_t>(mapApi.dglbEntryStride);
                     for (std::uint32_t i = 0; i < n; ++i) {
                         const char* elem = base + i * stride;
                         std::int32_t hashCode = -1;
                         std::int32_t key = -1;
-                        void* dictEnsemble = nullptr;
-                        std::memcpy(&hashCode, elem + apiCarte.offsetHashDglb, sizeof(hashCode));
+                        void* bundleDict = nullptr;
+                        std::memcpy(&hashCode, elem + mapApi.dglbHashOffset, sizeof(hashCode));
                         if (hashCode < 0) continue;
-                        std::memcpy(&key, elem + apiCarte.offsetKeyDglb, sizeof(key));
+                        std::memcpy(&key, elem + mapApi.dglbKeyOffset, sizeof(key));
                         if (key < 0 || key > 2) continue;
-                        std::memcpy(&dictEnsemble, elem + apiCarte.offsetValueDglb, sizeof(dictEnsemble));
-                        if (!dictEnsemble) continue;
+                        std::memcpy(&bundleDict, elem + mapApi.dglbValueOffset, sizeof(bundleDict));
+                        if (!bundleDict) continue;
                         void* mapEntries = nullptr;
                         int mapCount = 0;
-                        api.fieldGetValue(dictEnsemble, apiCarte.champEntriesMapUu, &mapEntries);
-                        api.fieldGetValue(dictEnsemble, apiCarte.champCountMapUu, &mapCount);
+                        api.fieldGetValue(bundleDict, mapApi.uuMapEntriesField, &mapEntries);
+                        api.fieldGetValue(bundleDict, mapApi.uuMapCountField, &mapCount);
                         int tot = 0, num = 0;
                         if (mapEntries && mapCount > 0) {
-                            const auto mcap = apiMonde.tailleTableau(mapEntries);
+                            const auto mcap = worldApi.arrayLength(mapEntries);
                             const auto mn = static_cast<std::uint32_t>(mapCount) <= mcap ? static_cast<std::uint32_t>(mapCount) : mcap;
-                            const char* mbase = static_cast<const char*>(mapEntries) + apiMonde.enteteTableau();
-                            const auto mstride = static_cast<std::size_t>(apiCarte.tailleEntreeMapUu);
+                            const char* mbase = static_cast<const char*>(mapEntries) + worldApi.arrayHeaderBytes();
+                            const auto mstride = static_cast<std::size_t>(mapApi.uuMapEntryStride);
                             for (std::uint32_t j = 0; j < mn; ++j) {
                                 const char* melem = mbase + j * mstride;
                                 std::int32_t mhash = -1;
-                                std::memcpy(&mhash, melem + apiCarte.offsetHashMapUu, sizeof(mhash));
+                                std::memcpy(&mhash, melem + mapApi.uuMapHashOffset, sizeof(mhash));
                                 if (mhash < 0) continue;
                                 ++tot;
-                                void* cleChaine = nullptr;
-                                std::memcpy(&cleChaine, melem + apiCarte.offsetKeyMapUu, sizeof(cleChaine));
+                                void* keyString = nullptr;
+                                std::memcpy(&keyString, melem + mapApi.uuMapKeyOffset, sizeof(keyString));
                                 std::int64_t mapId = 0;
-                                if (ParseMapIdIl2Cpp(cleChaine, mapId)) ++num;
+                                if (ParseIl2CppMapId(keyString, mapId)) ++num;
                             }
                         }
                         if (key == 0) { d0Tot = tot; d0Num = num; }
@@ -86,60 +86,60 @@ void FormateDiagnosticMemoireAssets(char* buffer, std::size_t taille) {
                 }
             }
         }
-        if (apiCarte.champFhodMhy) {
+        if (mapApi.mhyFhodField) {
             void* dict = nullptr;
-            pointeurApi.litStatique(apiCarte.champFhodMhy, &dict);
-            fhod = CompteDictIl2Cpp(dict, apiCarte.champCountFhodMhy, apiCarte.champFreeCountFhodMhy);
+            pointerApi.readStatic(mapApi.mhyFhodField, &dict);
+            fhod = CountIl2CppDict(dict, mapApi.mhyFhodCountField, mapApi.mhyFhodFreeCountField);
         }
-        if (apiCarte.champFhnyMhy) {
+        if (mapApi.mhyFhnyField) {
             void* dict = nullptr;
-            pointeurApi.litStatique(apiCarte.champFhnyMhy, &dict);
-            fhny = CompteDictIl2Cpp(dict, apiCarte.champCountFhnyMhy, apiCarte.champFreeCountFhnyMhy);
+            pointerApi.readStatic(mapApi.mhyFhnyField, &dict);
+            fhny = CountIl2CppDict(dict, mapApi.mhyFhnyCountField, mapApi.mhyFhnyFreeCountField);
         }
     }
     unsigned totalRoots = 0;
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (mondes[s].cree) totalRoots += mondes[s].dernieresRacinesB;
+        if (worlds[s].created) totalRoots += worlds[s].lastSecondaryRoots;
     }
-    _snprintf_s(buffer, taille, _TRUNCATE,
+    _snprintf_s(buffer, byteSize, _TRUNCATE,
         "  MEM_DIAG uu=(d0=%d/%d d1=%d/%d d2=%d/%d def=%zu freed=%u d0freed=%u) mhy=(fhod=%d fhny=%d def=%zu freed=%u excess=%u) "
         "tex=(def=%zu freed=%u) roots=%u",
-        d0Tot, d0Num, d1Tot, d1Num, d2Tot, d2Num, cartesUuDifferees.size(), totalUuDifferesLiberes,
-        totalUuPreloadD0Liberes,
-        fhod, fhny, assetsAnimesDifferees.size(), totalMhyDifferesLiberes, totalMhyExcedentairesLiberes,
-        texturesCarteDifferees.size(), totalTexDiffereesLiberees, totalRoots);
+        d0Tot, d0Num, d1Tot, d1Num, d2Tot, d2Num, deferredUuMaps.size(), totalDeferredUuReleased,
+        totalPreloadD0UuReleased,
+        fhod, fhny, deferredAnimatedAssets.size(), totalDeferredMhyReleased, totalExcessMhyReleased,
+        deferredMapTextures.size(), totalDeferredTexReleased, totalRoots);
 }
 
-void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
-    if (!buffer || taille == 0) return;
+void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize) {
+    if (!buffer || byteSize == 0) return;
     buffer[0] = '\0';
     int res2h = -1, opCache = -1, instOps = -1, scenes = -1, defCb = -1;
     ManagedTypeHistogram<64, 6> resTypes{};
-    if (apiCartePrete && pointeurApiPret && apiCarte.champAddrInstance) {
+    if (mapApiReady && pointerApiReady && mapApi.addrInstanceField) {
         void* addrImpl = nullptr;
-        pointeurApi.litStatique(apiCarte.champAddrInstance, &addrImpl);
+        pointerApi.readStatic(mapApi.addrInstanceField, &addrImpl);
         if (addrImpl) {
-            if (apiCarte.champAddrRes2Handle && apiCarte.champAddrRes2HandleCount) {
+            if (mapApi.addrRes2HandleField && mapApi.addrRes2HandleCountField) {
                 void* dict = nullptr;
-                api.fieldGetValue(addrImpl, apiCarte.champAddrRes2Handle, &dict);
-                res2h = CompteDictIl2Cpp(dict, apiCarte.champAddrRes2HandleCount, apiCarte.champAddrRes2HandleFree);
-                if (dict && apiMondePrete && apiCarte.champAddrRes2HandleEntries && apiCarte.tailleEntreeRes2Handle > 0) {
+                api.fieldGetValue(addrImpl, mapApi.addrRes2HandleField, &dict);
+                res2h = CountIl2CppDict(dict, mapApi.addrRes2HandleCountField, mapApi.addrRes2HandleFreeField);
+                if (dict && worldApiReady && mapApi.addrRes2HandleEntriesField && mapApi.res2HandleEntryStride > 0) {
                     void* entries = nullptr;
                     int count = 0;
-                    api.fieldGetValue(dict, apiCarte.champAddrRes2HandleEntries, &entries);
-                    api.fieldGetValue(dict, apiCarte.champAddrRes2HandleCount, &count);
+                    api.fieldGetValue(dict, mapApi.addrRes2HandleEntriesField, &entries);
+                    api.fieldGetValue(dict, mapApi.addrRes2HandleCountField, &count);
                     if (entries && count > 0) {
-                        const auto cap = apiMonde.tailleTableau(entries);
+                        const auto cap = worldApi.arrayLength(entries);
                         const auto n = (std::min)(static_cast<std::uint32_t>(count), (std::min)(cap, 32768u));
-                        const char* base = static_cast<const char*>(entries) + apiMonde.enteteTableau();
-                        const auto stride = static_cast<std::size_t>(apiCarte.tailleEntreeRes2Handle);
+                        const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                        const auto stride = static_cast<std::size_t>(mapApi.res2HandleEntryStride);
                         for (std::uint32_t i = 0; i < n; ++i) {
                             const char* elem = base + i * stride;
                             std::int32_t hashCode = -1;
-                            std::memcpy(&hashCode, elem + apiCarte.offsetHashRes2Handle, sizeof(hashCode));
+                            std::memcpy(&hashCode, elem + mapApi.res2HandleHashOffset, sizeof(hashCode));
                             if (hashCode < 0) continue;
                             void* obj = nullptr;
-                            std::memcpy(&obj, elem + apiCarte.offsetKeyRes2Handle, sizeof(obj));
+                            std::memcpy(&obj, elem + mapApi.res2HandleKeyOffset, sizeof(obj));
                             if (!obj) continue;
                             void* cls = api.objectGetClass(obj);
                             resTypes.Add(cls ? api.classGetName(cls) : "?");
@@ -147,29 +147,29 @@ void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
                     }
                 }
             }
-            if (apiCarte.champAddrSceneInst && apiCarte.champAddrSceneInstCount) {
+            if (mapApi.addrSceneInstField && mapApi.addrSceneInstCountField) {
                 void* set = nullptr;
-                api.fieldGetValue(addrImpl, apiCarte.champAddrSceneInst, &set);
-                scenes = CompteDictIl2Cpp(set, apiCarte.champAddrSceneInstCount, nullptr);
+                api.fieldGetValue(addrImpl, mapApi.addrSceneInstField, &set);
+                scenes = CountIl2CppDict(set, mapApi.addrSceneInstCountField, nullptr);
             }
-            if (apiCarte.champAddrRm) {
+            if (mapApi.addrRmField) {
                 void* rm = nullptr;
-                api.fieldGetValue(addrImpl, apiCarte.champAddrRm, &rm);
+                api.fieldGetValue(addrImpl, mapApi.addrRmField, &rm);
                 if (rm) {
-                    if (apiCarte.champRmOpCache && apiCarte.champRmOpCacheCount) {
+                    if (mapApi.rmOpCacheField && mapApi.rmOpCacheCountField) {
                         void* dict = nullptr;
-                        api.fieldGetValue(rm, apiCarte.champRmOpCache, &dict);
-                        opCache = CompteDictIl2Cpp(dict, apiCarte.champRmOpCacheCount, apiCarte.champRmOpCacheFree);
+                        api.fieldGetValue(rm, mapApi.rmOpCacheField, &dict);
+                        opCache = CountIl2CppDict(dict, mapApi.rmOpCacheCountField, mapApi.rmOpCacheFreeField);
                     }
-                    if (apiCarte.champRmInstOps && apiCarte.champRmInstOpsCount) {
+                    if (mapApi.rmInstOpsField && mapApi.rmInstOpsCountField) {
                         void* set = nullptr;
-                        api.fieldGetValue(rm, apiCarte.champRmInstOps, &set);
-                        instOps = CompteDictIl2Cpp(set, apiCarte.champRmInstOpsCount, nullptr);
+                        api.fieldGetValue(rm, mapApi.rmInstOpsField, &set);
+                        instOps = CountIl2CppDict(set, mapApi.rmInstOpsCountField, nullptr);
                     }
-                    if (apiCarte.champRmDefCb && apiCarte.champRmDefCbSize) {
+                    if (mapApi.rmDefCbField && mapApi.rmDefCbSizeField) {
                         void* list = nullptr;
-                        api.fieldGetValue(rm, apiCarte.champRmDefCb, &list);
-                        defCb = CompteDictIl2Cpp(list, apiCarte.champRmDefCbSize, nullptr);
+                        api.fieldGetValue(rm, mapApi.rmDefCbField, &list);
+                        defCb = CountIl2CppDict(list, mapApi.rmDefCbSizeField, nullptr);
                     }
                 }
             }
@@ -177,32 +177,32 @@ void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
     }
 
     TopManagedCollections<6> topStatic{};
-    if (apiStatiquesGeneriquesPrete && apiMondePrete && pointeurApiPret) {
-        const auto& etat = apiStatiquesGeneriques;
-        std::array<void**, MAX_SESSIONS> tableaux{};
+    if (genericStaticsApiReady && worldApiReady && pointerApiReady) {
+        const auto& stateObj = genericStaticsApi;
+        std::array<void**, MAX_SESSIONS> arraysList{};
         for (int s = 0; s < MAX_SESSIONS; ++s) {
-            if (statiquesGeneriquesRefs[s]) {
-                if (void* tab = vueApi.target(statiquesGeneriquesRefs[s])) {
-                    tableaux[s] = reinterpret_cast<void**>(static_cast<char*>(tab) + apiMonde.enteteTableau());
+            if (genericStaticsRefs[s]) {
+                if (void* tab = viewApi.target(genericStaticsRefs[s])) {
+                    arraysList[s] = reinterpret_cast<void**>(static_cast<char*>(tab) + worldApi.arrayHeaderBytes());
                 }
             }
         }
-        for (std::size_t i = 0; i < etat.refs.size(); ++i) {
-            const auto& ref = etat.refs[i];
-            if (!ref.champCount || ref.label[0] == '\0') continue;
+        for (std::size_t i = 0; i < stateObj.refs.size(); ++i) {
+            const auto& ref = stateObj.refs[i];
+            if (!ref.countField || ref.label[0] == '\0') continue;
             std::int64_t total = 0;
             std::int64_t maxSingle = 0;
             bool observed = false;
-            if (tableaux[0]) {
+            if (arraysList[0]) {
                 for (int s = 0; s < MAX_SESSIONS; ++s) {
-                    if (!tableaux[s]) continue;
+                    if (!arraysList[s]) continue;
                     void* col = nullptr;
-                    if (s == statiquesGeneriquesActif) {
-                        pointeurApi.litStatique(ref.champ, &col);
+                    if (s == activeGenericStaticsSession) {
+                        pointerApi.readStatic(ref.fieldPtr, &col);
                     } else {
-                        col = tableaux[s][i];
+                        col = arraysList[s][i];
                     }
-                    const int n = CompteDictIl2Cpp(col, ref.champCount, ref.champFreeCount);
+                    const int n = CountIl2CppDict(col, ref.countField, ref.freeCountField);
                     if (n >= 0) {
                         observed = true;
                         total += n;
@@ -211,8 +211,8 @@ void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
                 }
             } else {
                 void* col = nullptr;
-                pointeurApi.litStatique(ref.champ, &col);
-                const int n = CompteDictIl2Cpp(col, ref.champCount, ref.champFreeCount);
+                pointerApi.readStatic(ref.fieldPtr, &col);
+                const int n = CountIl2CppDict(col, ref.countField, ref.freeCountField);
                 if (n >= 0) {
                     observed = true;
                     total = maxSingle = n;
@@ -220,11 +220,11 @@ void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
             }
             if (observed) topStatic.Observe(ref.label.data(), total, maxSingle);
         }
-        for (const auto& glob : etat.globauxObserves) {
-            if (!glob.champ || !glob.champCount || glob.label[0] == '\0') continue;
+        for (const auto& glob : stateObj.observedGlobals) {
+            if (!glob.fieldPtr || !glob.countField || glob.label[0] == '\0') continue;
             void* col = nullptr;
-            pointeurApi.litStatique(glob.champ, &col);
-            const int n = CompteDictIl2Cpp(col, glob.champCount, glob.champFreeCount);
+            pointerApi.readStatic(glob.fieldPtr, &col);
+            const int n = CountIl2CppDict(col, glob.countField, glob.freeCountField);
             if (n >= 0) topStatic.Observe(glob.label.data(), n, n);
         }
     }
@@ -233,10 +233,10 @@ void FormateDiagnosticTasManage(char* buffer, std::size_t taille) {
     topStatic.FormatTop(topBuf, sizeof(topBuf));
     char typesBuf[256]{};
     resTypes.FormatTop(typesBuf, sizeof(typesBuf));
-    _snprintf_s(buffer, taille, _TRUNCATE,
+    _snprintf_s(buffer, byteSize, _TRUNCATE,
         "  MEM_HEAP addr=(res2h=%d opCache=%d instOps=%d scenes=%d defCb=%d) ent_wait=%zu "
         "static=(n=%zu sum=%lld top=%s) resTypes=%s",
-        res2h, opCache, instOps, scenes, defCb, entitesEnAttente.size(),
+        res2h, opCache, instOps, scenes, defCb, pendingEntities.size(),
         topStatic.Tracked(), static_cast<long long>(topStatic.SumAll()), topBuf, typesBuf);
 }
 

@@ -9,7 +9,7 @@
 
 namespace shared_engine {
 
-struct OptionsSecondaires;
+struct SecondaryOptions;
 
 struct Api {
     void* (*domainGet)();
@@ -68,7 +68,7 @@ bool BindApi(HMODULE game);
 void ConfigureBoehmMaxHeapExpansion(HMODULE game) noexcept;
 void* FindClass(const char* space, const char* name);
 void* ReferenceField(void* object, void* klass, const char* name);
-void Start(HMODULE game, OptionsSecondaires* options);
+void Start(HMODULE game, SecondaryOptions* options);
 void Tick(void* compositor);
 
 #ifdef DOFUS_SHARED_ENGINE
@@ -87,21 +87,21 @@ inline const wchar_t* (*il2cppStringChars)(void*) = nullptr;
 
 inline PVOID vehHandle = nullptr;
 
-void* TypeImbrique(void* parent, const char* nom);
+void* NestedType(void* parent, const char* nameStr);
 
-bool InstanceVivante(void* object, void* klass);
+bool IsInstanceAlive(void* object, void* klass);
 
-const void* MethodeAvecParametre(void* classe, const char* nom, void* parametre);
+const void* MethodWithParameter(void* clsPtr, const char* nameStr, void* paramVal);
 
-void AppelSondeExceptionUnity(void* receveur, void* exception, void* contexte, const void* original, const void* methode);
-void SignaleAppelHorsContexte(const char* etiquette, bool& dejaJournalise);
+void HandleUnityExceptionProbe(void* receiver, void* exception, void* context, const void* original, const void* methodInfo);
+void ReportOutOfContextCall(const char* tag, bool& alreadyLogged);
 
-void* PointeurNatifUnity(void* objet);
+void* UnityNativePointer(void* objPtr);
 
-bool ConstruitObjet(void*& objet, void* classe, const void* constructeur, const char* nom);
-void* TypeUnity(void* classe);
+bool ConstructObject(void*& objPtr, void* clsPtr, const void* ctorMethod, const char* nameStr);
+void* UnityType(void* clsPtr);
 
-void* AppelleMembreDuRegistre(void* objet, const void* membre, void** arguments = nullptr);
+void* InvokeRegistryMember(void* objPtr, const void* member, void** arguments = nullptr);
 
 #endif // DOFUS_SHARED_ENGINE
 

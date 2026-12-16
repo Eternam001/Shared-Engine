@@ -5,11 +5,11 @@
 namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
-LONG HauteurVue(int s);
-RECT RectangleImage(int s, const RECT& client);
-bool AssureTamponsDib(int s);
-void LibereTamponsDib(int s);
-void PeintImageVue(int s, HDC dc, const RECT& bounds, bool effaceMarges);
+LONG ViewHeight(int s);
+RECT ImageRect(int s, const RECT& client);
+bool EnsureViewDibBuffers(int s);
+void ReleaseViewDibBuffers(int s);
+void PaintViewImage(int s, HDC dc, const RECT& bounds, bool clearMargins);
 #endif
 
 } // namespace shared_engine

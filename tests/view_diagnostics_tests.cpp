@@ -23,15 +23,15 @@ void Receive(void* target, void* exception, void* data, const void* operation) {
 void Report(void* exception) {
     expected = exception;
     const int before = forwarded;
-    AppelSondeExceptionUnity(&receiver, exception, &context, reinterpret_cast<const void*>(&Receive), &method);
+    HandleUnityExceptionProbe(&receiver, exception, &context, reinterpret_cast<const void*>(&Receive), &method);
     CHECK(forwarded == before + 1);
 }
 }
 
 namespace shared_engine {
 void Log(const char* line) { records.emplace_back(line); }
-int SessionFenetrePremierPlan() { return focus; }
-bool FenetreSecondaireAuPremierPlan() { return EstSessionSecondaire(focus); }
+int ForegroundWindowSession() { return focus; }
+bool BringSecondaryWindowToFront() { return IsSecondarySession(focus); }
 }
 
 int main() {
@@ -41,17 +41,17 @@ int main() {
     api.objectGetClass = [](void* item) { return item; };
     api.classGetName = [](void*) { return "TestException"; };
     Report(&types[0]);
-    mondes[1].cree = true;
+    worlds[1].created = true;
     Report(nullptr);
     std::thread background([&] { Report(&types[0]); });
     background.join();
     CHECK(records.empty());
 
-    sessionVisuelle = 1;
+    visualSession = 1;
     Report(&types[0]);
     Report(&types[0]);
     CHECK(records.size() == 1 && records[0] == "exception_probe=TestException session=B focus=C");
-    sessionVisuelle = 2;
+    visualSession = 2;
     Report(&types[0]);
     CHECK(records.size() == 2 && records[1] == "exception_probe=TestException session=C focus=C");
     for (auto& type : types) Report(&type);
@@ -59,14 +59,14 @@ int main() {
     // The per-class cap must not suppress a different type of diagnostic.
     verboseLogging.store(true);
     bool logged = false;
-    SignaleAppelHorsContexte("paint", logged);
+    ReportOutOfContextCall("paint", logged);
     CHECK(!logged);
-    sessionVisuelle = SESSION_INDETERMINEE;
+    visualSession = UNKNOWN_SESSION;
     focus = 0;
-    SignaleAppelHorsContexte("paint", logged);
+    ReportOutOfContextCall("paint", logged);
     CHECK(!logged);
     focus = 1;
-    SignaleAppelHorsContexte("paint", logged);
-    SignaleAppelHorsContexte("paint", logged);
+    ReportOutOfContextCall("paint", logged);
+    ReportOutOfContextCall("paint", logged);
     CHECK(logged && records.size() == 33 && records.back() == "out_of_context_probe=paint");
 }

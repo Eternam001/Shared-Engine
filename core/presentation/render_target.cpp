@@ -12,47 +12,47 @@ bool CreateRenderTarget(void* texture, PresentationExtent extent) {
     if (!texture || !extent.width || !extent.height || extent.width > INT32_MAX || extent.height > INT32_MAX)
         return false;
     constexpr int depthBits = 24;
-    vueApi.construitTexture(texture, static_cast<int>(extent.width), static_cast<int>(extent.height),
+    viewApi.constructTexture(texture, static_cast<int>(extent.width), static_cast<int>(extent.height),
                            depthBits, nullptr);
-    return vueApi.creeTexture(texture, nullptr);
+    return viewApi.createTexture(texture, nullptr);
 }
 
 void CopyCameraPose(void* source, void* destination) {
-    if (!apiInstancesVuesPrete || !apiFabriqueEntites.deballe
-        || !apiCarte.litPositionTransform || !apiCarte.ecritPositionTransform
-        || !apiCarte.litRotationTransform || !apiCarte.ecritRotationTransform) return;
-    void* sourceObject = apiMonde.objetComposant(source, nullptr);
-    void* destinationObject = apiMonde.objetComposant(destination, nullptr);
-    if (!vueApi.isAlive(sourceObject, nullptr) || !vueApi.isAlive(destinationObject, nullptr)) return;
-    void* from = apiInstancesVues.transformObjet(sourceObject, nullptr);
-    void* to = apiInstancesVues.transformObjet(destinationObject, nullptr);
+    if (!viewInstancesApiReady || !entityFactoryApi.unbox
+        || !mapApi.getTransformPosition || !mapApi.setTransformPosition
+        || !mapApi.getTransformRotation || !mapApi.setTransformRotation) return;
+    void* sourceObject = worldApi.componentGameObject(source, nullptr);
+    void* destinationObject = worldApi.componentGameObject(destination, nullptr);
+    if (!viewApi.isAlive(sourceObject, nullptr) || !viewApi.isAlive(destinationObject, nullptr)) return;
+    void* from = viewInstancesApi.objectTransform(sourceObject, nullptr);
+    void* to = viewInstancesApi.objectTransform(destinationObject, nullptr);
     if (!from || !to) return;
     const auto copy = [from, to](const void* get, const void* set) {
         void* error = nullptr;
-        void* value = pointeurApi.appelle(get, from, nullptr, &error);
+        void* value = pointerApi.invoke(get, from, nullptr, &error);
         if (error || !value) return;
-        void* unboxed = apiFabriqueEntites.deballe(value);
+        void* unboxed = entityFactoryApi.unbox(value);
         if (!unboxed) return;
         void* args[]{unboxed};
-        pointeurApi.appelle(set, to, args, &error);
+        pointerApi.invoke(set, to, args, &error);
     };
-    copy(apiCarte.litPositionTransform, apiCarte.ecritPositionTransform);
-    copy(apiCarte.litRotationTransform, apiCarte.ecritRotationTransform);
+    copy(mapApi.getTransformPosition, mapApi.setTransformPosition);
+    copy(mapApi.getTransformRotation, mapApi.setTransformRotation);
 }
 
 void ConfigureViewCamera(int slot, void* source, void* destination, void* texture) {
     // CopyFrom can replace the existing render target. Bind the texture last,
     // both on initial creation and when the scene supplies a new camera.
-    apiCarte.copieCamera(destination, source, nullptr);
-    SynchroniseDonneesCameraUrp(source, destination, slot);
-    apiCarte.masqueEvenements(destination, 0, nullptr);
-    vueApi.cibleCamera(destination, texture, nullptr);
+    mapApi.copyCameraFrom(destination, source, nullptr);
+    SyncUrpCameraData(source, destination, slot);
+    mapApi.eventsMask(destination, 0, nullptr);
+    viewApi.setCameraTarget(destination, texture, nullptr);
 }
 
 void ConfigureViewPanel(void* panel, void* texture) {
-    vueApi.ciblePanneau(panel, texture, nullptr);
-    vueApi.regleEffacement(panel, false, nullptr);
-    vueApi.regleEffacementProfondeur(panel, true, nullptr);
+    viewApi.setPanelTarget(panel, texture, nullptr);
+    viewApi.setClearFlags(panel, false, nullptr);
+    viewApi.setDepthClear(panel, true, nullptr);
 }
 
 #endif

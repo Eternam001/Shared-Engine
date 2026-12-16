@@ -10,7 +10,7 @@
 #include <string>
 
 namespace shared_engine {
-bool InstanceVivante(void* object, void*) { return object != nullptr; }
+bool IsInstanceAlive(void* object, void*) { return object != nullptr; }
 void Log(const char*) {}
 }
 
@@ -46,37 +46,37 @@ bool IsFlag(const std::string& name) {
 }
 
 void InstallGraphicsApi() {
-    vueApi.construitTexture = [](void* object, int width, int height, int depth, const void*) {
+    viewApi.constructTexture = [](void* object, int width, int height, int depth, const void*) {
         auto& texture = *static_cast<Texture*>(object);
         texture.width = width;
         texture.height = height;
         texture.depth = depth;
     };
-    vueApi.creeTexture = [](void* object, const void*) { return static_cast<Texture*>(object)->available; };
-    vueApi.ciblePanneau = [](void* p, void* t, const void*) { static_cast<Panel*>(p)->target = t; };
-    vueApi.regleEffacement = [](void* p, bool value, const void*) { static_cast<Panel*>(p)->clear = value; };
-    vueApi.regleEffacementProfondeur = [](void* p, bool value, const void*) { static_cast<Panel*>(p)->depth = value; };
-    vueApi.cibleCamera = [](void* camera, void* t, const void*) { static_cast<Camera*>(camera)->target = t; };
-    vueApi.isAlive = [](void* item, const void*) { return item != nullptr; };
-    apiCarte.copieCamera = [](void* dst, void* src, const void*) {
+    viewApi.createTexture = [](void* object, const void*) { return static_cast<Texture*>(object)->available; };
+    viewApi.setPanelTarget = [](void* p, void* t, const void*) { static_cast<Panel*>(p)->target = t; };
+    viewApi.setClearFlags = [](void* p, bool value, const void*) { static_cast<Panel*>(p)->clear = value; };
+    viewApi.setDepthClear = [](void* p, bool value, const void*) { static_cast<Panel*>(p)->depth = value; };
+    viewApi.setCameraTarget = [](void* camera, void* t, const void*) { static_cast<Camera*>(camera)->target = t; };
+    viewApi.isAlive = [](void* item, const void*) { return item != nullptr; };
+    mapApi.copyCameraFrom = [](void* dst, void* src, const void*) {
         static_cast<Camera*>(dst)->target = static_cast<Camera*>(src)->target;
     };
-    apiCarte.masqueEvenements = [](void* dst, int mask, const void*) { static_cast<Camera*>(dst)->events = mask; };
-    apiMonde.objetComposant = [](void* item, const void*) { return item; };
-    apiAmorcage.litComposant = [](void* item, void*, const void*) { return item; };
+    mapApi.eventsMask = [](void* dst, int mask, const void*) { static_cast<Camera*>(dst)->events = mask; };
+    worldApi.componentGameObject = [](void* item, const void*) { return item; };
+    bootstrapApi.getComponent = [](void* item, void*, const void*) { return item; };
     api.fieldGetValue = [](void* obj, void* field, void* out) {
         const auto& name = *static_cast<std::string*>(field);
         const int value = static_cast<Camera*>(obj)->values.at(name);
         if (IsFlag(name)) *static_cast<std::uint8_t*>(out) = static_cast<std::uint8_t>(value);
         else *static_cast<std::int32_t*>(out) = value;
     };
-    apiAmorcage.ecritChamp = [](void* obj, void* field, void* value) {
+    bootstrapApi.writeField = [](void* obj, void* field, void* value) {
         const auto& name = *static_cast<std::string*>(field);
         static_cast<Camera*>(obj)->values[name] = IsFlag(name)
             ? *static_cast<std::uint8_t*>(value) : *static_cast<std::int32_t*>(value);
     };
-    apiCarte.typeUrpCameraData = &fields;
-    apiCartePrete = apiMondePrete = apiAmorcagePrete = true;
+    mapApi.urpCameraDataType = &fields;
+    mapApiReady = worldApiReady = bootstrapApiReady = true;
 }
 
 struct Pose { int position, rotation; };
@@ -84,13 +84,13 @@ int getPosition, setPosition, getRotation, setRotation;
 bool failPosition;
 
 void VerifyPose() {
-    apiCarte.litPositionTransform = &getPosition;
-    apiCarte.ecritPositionTransform = &setPosition;
-    apiCarte.litRotationTransform = &getRotation;
-    apiCarte.ecritRotationTransform = &setRotation;
-    apiInstancesVues.transformObjet = [](void* item, const void*) { return item; };
-    apiFabriqueEntites.deballe = [](void* value) { return value; };
-    pointeurApi.appelle = [](const void* op, void* item, void** args, void** error) -> void* {
+    mapApi.getTransformPosition = &getPosition;
+    mapApi.setTransformPosition = &setPosition;
+    mapApi.getTransformRotation = &getRotation;
+    mapApi.setTransformRotation = &setRotation;
+    viewInstancesApi.objectTransform = [](void* item, const void*) { return item; };
+    entityFactoryApi.unbox = [](void* value) { return value; };
+    pointerApi.invoke = [](const void* op, void* item, void** args, void** error) -> void* {
         auto& pose = *static_cast<Pose*>(item);
         CHECK(!*error);
         if (op == &getPosition) {
@@ -103,10 +103,10 @@ void VerifyPose() {
         return nullptr;
     };
     Pose source{3, 5}, target{1, 2};
-    apiInstancesVuesPrete = false;
+    viewInstancesApiReady = false;
     CopyCameraPose(&source, &target);
     CHECK(target.position == 1 && target.rotation == 2);
-    apiInstancesVuesPrete = true;
+    viewInstancesApiReady = true;
     CopyCameraPose(nullptr, &target);
     CHECK(target.position == 1 && target.rotation == 2);
     failPosition = true;
@@ -116,7 +116,7 @@ void VerifyPose() {
     source.rotation = 7;
     CopyCameraPose(&source, &target);
     CHECK(target.position == 3 && target.rotation == 7);
-    apiFabriqueEntites.deballe = [](void*) -> void* { return nullptr; };
+    entityFactoryApi.unbox = [](void*) -> void* { return nullptr; };
     target = {10, 11};
     CopyCameraPose(&target, &source);
     CHECK(source.position == 3 && source.rotation == 7);
@@ -124,10 +124,10 @@ void VerifyPose() {
 
 void VerifyFieldInventory() {
     CHECK(!UrpCameraFields{}.Complete());
-    apiCarte.urp = UrpCameraFields::Read([](const char* name) {
+    mapApi.urp = UrpCameraFields::Read([](const char* name) {
         return &fields.emplace(name, name).first->second;
     });
-    CHECK(fields.size() == 18 && apiCarte.urp.Complete());
+    CHECK(fields.size() == 18 && mapApi.urp.Complete());
     for (const auto& entry : fields) {
         const auto partial = UrpCameraFields::Read([&](const char* name) {
             return entry.first == name ? nullptr : &fields.at(name);
@@ -166,7 +166,7 @@ int main() {
             source.values[field.first] = IsFlag(field.first)
                 ? (ordinal >> ((slot - 1) % 5)) & 1 : 513 + slot * 32 + ordinal;
         }
-        source.values["m_VolumeLayerMask"] = MASQUE_TOUTES_SECONDAIRES | 1;
+        source.values["m_VolumeLayerMask"] = ALL_SECONDARY_LAYERS_MASK | 1;
         source.values["m_RequiresColorTexture"] = 0;
         destination = {};
         auto expected = source.values;
@@ -174,7 +174,7 @@ int main() {
         CHECK(destination.target == &texture && destination.events == 0);
         expected["m_VolumeLayerMask"] = 1;
         CHECK(source.target == &panel && source.values == expected);
-        expected["m_VolumeLayerMask"] = MasqueCoucheSession(slot);
+        expected["m_VolumeLayerMask"] = SessionLayerMask(slot);
         expected["m_RequiresOpaqueTextureOption"] = 1;
         expected["m_RequiresColorTexture"] = 1;
         CHECK(destination.values == expected);

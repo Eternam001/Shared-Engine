@@ -15,22 +15,22 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void AnnuleClavier(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& cl = claviers[s];
-    cl.nombreTouches = 0;
-    const auto& etat = cl.evenement.etat;
-    cl.efface = std::any_of(etat.begin(), etat.end(), [](std::uint8_t bits) { return bits != 0; });
+void CancelKeyboard(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& cl = secondaryKeyboards[s];
+    cl.keyCount = 0;
+    const auto& stateObj = cl.evt.stateObj;
+    cl.clearFn = std::any_of(stateObj.begin(), stateObj.end(), [](std::uint8_t bits) { return bits != 0; });
 }
 
 
-std::uint8_t ToucheUnity(WPARAM touche, LPARAM details) {
+std::uint8_t UnityKey(WPARAM keyValCode, LPARAM details) {
     const auto code = static_cast<unsigned>((static_cast<UINT_PTR>(details) >> 16) & 0x7f);
-    const bool etendue = (details & (1L << 24)) != 0;
-    if (touche == VK_PAUSE) return 76;
-    if (touche == VK_SNAPSHOT) return 74;
+    const bool extentPx = (details & (1L << 24)) != 0;
+    if (keyValCode == VK_PAUSE) return 76;
+    if (keyValCode == VK_SNAPSHOT) return 74;
     // Unity Key uses physical positions. Set 1 scan codes preserve bindings across layouts.
-    constexpr std::array<std::uint8_t, 89> normales{
+    constexpr std::array<std::uint8_t, 89> normalCount{
         0, 60, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 13, 14, 65, 3,
         31, 37, 19, 32, 34, 39, 35, 23, 29, 30, 11, 12, 2, 55, 15, 33,
         18, 20, 21, 22, 24, 25, 26, 6, 5, 4, 51, 10, 40, 38, 17, 36,
@@ -38,9 +38,9 @@ std::uint8_t ToucheUnity(WPARAM touche, LPARAM details) {
         99, 100, 101, 102, 103, 73, 75, 91, 92, 93, 81, 88, 89, 90, 80, 85,
         86, 87, 84, 82, 0, 0, 106, 104, 105,
     };
-    if (!etendue) {
-        if (touche >= VK_F13 && touche <= VK_F24) return static_cast<std::uint8_t>(112 + touche - VK_F13);
-        return code < normales.size() ? normales[code] : 0;
+    if (!extentPx) {
+        if (keyValCode >= VK_F13 && keyValCode <= VK_F24) return static_cast<std::uint8_t>(112 + keyValCode - VK_F13);
+        return code < normalCount.size() ? normalCount[code] : 0;
     }
     switch (code) {
     case 0x1c: return 77; // Numpad Enter
@@ -65,856 +65,856 @@ std::uint8_t ToucheUnity(WPARAM touche, LPARAM details) {
 }
 
 
-void EnregistreClavier(int s, HWND window, UINT message, WPARAM touche, LPARAM details) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& v = vues[s];
-    auto& cl = claviers[s];
-    if (window != v.window || !v.hasFrame || GetForegroundWindow() != window || !cl.peripherique) return;
-    if (touche == VK_F4 && (details & (1L << 29))) return; // Windows handles Alt+F4.
-    const bool appui = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+void RecordKeyboardEvent(int s, HWND window, UINT message, WPARAM keyValCode, LPARAM details) {
+    if (!IsSecondarySession(s)) return;
+    auto& v = views[s];
+    auto& cl = secondaryKeyboards[s];
+    if (window != v.window || !v.hasFrame || GetForegroundWindow() != window || !cl.device) return;
+    if (keyValCode == VK_F4 && (details & (1L << 29))) return; // Windows handles Alt+F4.
+    const bool pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
     // Keep printable keys out of game shortcuts while editing text. ChatView
     // still needs the Up and Down shortcuts for message history.
-    if (appui && v.champTexteActif
-        && touche != VK_ESCAPE && touche != VK_RETURN
-        && touche != VK_UP && touche != VK_DOWN
-        && touche != VK_SHIFT && touche != VK_LSHIFT && touche != VK_RSHIFT
-        && touche != VK_CONTROL && touche != VK_LCONTROL && touche != VK_RCONTROL
-        && touche != VK_MENU && touche != VK_LMENU && touche != VK_RMENU) {
+    if (pressed && v.textFieldActive
+        && keyValCode != VK_ESCAPE && keyValCode != VK_RETURN
+        && keyValCode != VK_UP && keyValCode != VK_DOWN
+        && keyValCode != VK_SHIFT && keyValCode != VK_LSHIFT && keyValCode != VK_RSHIFT
+        && keyValCode != VK_CONTROL && keyValCode != VK_LCONTROL && keyValCode != VK_RCONTROL
+        && keyValCode != VK_MENU && keyValCode != VK_LMENU && keyValCode != VK_RMENU) {
         return;
     }
-    if (appui && (details & (1L << 30))) return;
-    const std::uint8_t code = ToucheUnity(touche, details);
+    if (pressed && (details & (1L << 30))) return;
+    const std::uint8_t code = UnityKey(keyValCode, details);
     if (!code) return;
-    if (cl.nombreTouches == cl.touches.size()) AnnuleClavier(s);
-    cl.touches[cl.nombreTouches++] = {code, appui, ++v.prochaineSequenceEntree};
+    if (cl.keyCount == cl.keyBuffer.size()) CancelKeyboard(s);
+    cl.keyBuffer[cl.keyCount++] = {code, pressed, ++v.nextInputSequence};
 }
 
 
-void** ElementsPeripheriques(FiltrePeripheriques filtre) {
-    const auto& liste = filtre.liste;
-    if (!filtre.present || !liste.tableau || liste.debut < 0 || liste.longueur <= 0
-        || static_cast<std::uint64_t>(liste.debut) + liste.longueur > apiMonde.tailleTableau(liste.tableau)) return nullptr;
-    return reinterpret_cast<void**>(static_cast<char*>(liste.tableau) + apiMonde.enteteTableau()) + liste.debut;
+void** DeviceElements(FilterDevices filter) {
+    const auto& listPtr = filter.listPtr;
+    if (!filter.present || !listPtr.arrObj || listPtr.start < 0 || listPtr.lenVal <= 0
+        || static_cast<std::uint64_t>(listPtr.start) + listPtr.lenVal > worldApi.arrayLength(listPtr.arrObj)) return nullptr;
+    return reinterpret_cast<void**>(static_cast<char*>(listPtr.arrObj) + worldApi.arrayHeaderBytes()) + listPtr.start;
 }
 
 
-static void* ActionsDuLecteur(void* reference) {
-    void* lecteur = reference ? vueApi.target(reference) : nullptr;
-    return InstanceVivante(lecteur, apiClavier.classeLecteur) ? apiClavier.actions(lecteur, nullptr) : nullptr;
+static void* ReaderActions(void* reference) {
+    void* readerObj = reference ? viewApi.target(reference) : nullptr;
+    return IsInstanceAlive(readerObj, keyboardApi.readerClass) ? keyboardApi.actions(readerObj, nullptr) : nullptr;
 }
 
 
-static bool LecteursDistincts(int s, void* actions, void* clavier = nullptr, void* souris = nullptr) {
-    const bool neutre = HoteUnityNeutre();
+static bool DistinctReaders(int s, void* actions, void* keyboard = nullptr, void* mouse = nullptr) {
+    const bool isNeutral = IsNeutralUnityHost();
     // A neutral host may have no PlayerInput. Check isolation between account windows.
-    for (int k = 0; k < (neutre ? MAX_SESSIONS : 1); ++k) {
+    for (int k = 0; k < (isNeutral ? MAX_SESSIONS : 1); ++k) {
         if (k == s) continue;
-        void* autres = ActionsDuLecteur(k == 0 ? lecteurEntreesA : claviers[k].lecteurB);
-        if (!autres) {
-            if (!neutre) return false;
+        void* otherDevices = ReaderActions(k == 0 ? hostInputReader : secondaryKeyboards[k].secondaryReader);
+        if (!otherDevices) {
+            if (!isNeutral) return false;
             continue;
         }
-        if (actions == autres) return false;
-        if (!clavier) continue;
-        const auto filtre = apiClavier.peripheriques(autres, nullptr);
-        void** peripheriques = ElementsPeripheriques(filtre);
-        if (!peripheriques) {
-            if (!neutre) return false;
+        if (actions == otherDevices) return false;
+        if (!keyboard) continue;
+        const auto filter = keyboardApi.previousDevices(otherDevices, nullptr);
+        void** previousDevices = DeviceElements(filter);
+        if (!previousDevices) {
+            if (!isNeutral) return false;
             continue;
         }
-        void** fin = peripheriques + filtre.liste.longueur;
-        if (std::find(peripheriques, fin, clavier) != fin || (souris && std::find(peripheriques, fin, souris) != fin))
+        void** endPos = previousDevices + filter.listPtr.lenVal;
+        if (std::find(previousDevices, endPos, keyboard) != endPos || (mouse && std::find(previousDevices, endPos, mouse) != endPos))
             return false;
     }
     return true;
 }
 
 
-static bool PeripheriquesIsoles(int s, void* clavier, void* souris) {
-    void* actions = ActionsDuLecteur(claviers[s].lecteurB);
-    if (!clavier || !actions) return false;
-    const auto filtre = apiClavier.peripheriques(actions, nullptr);
-    void** peripheriques = ElementsPeripheriques(filtre);
-    return peripheriques && filtre.liste.longueur == (souris ? 2 : 1) && peripheriques[0] == clavier
-        && (!souris || peripheriques[1] == souris) && LecteursDistincts(s, actions, clavier, souris);
+static bool IsolatedDevices(int s, void* keyboard, void* mouse) {
+    void* actions = ReaderActions(secondaryKeyboards[s].secondaryReader);
+    if (!keyboard || !actions) return false;
+    const auto filter = keyboardApi.previousDevices(actions, nullptr);
+    void** previousDevices = DeviceElements(filter);
+    return previousDevices && filter.listPtr.lenVal == (mouse ? 2 : 1) && previousDevices[0] == keyboard
+        && (!mouse || previousDevices[1] == mouse) && DistinctReaders(s, actions, keyboard, mouse);
 }
 
 
-PeripheriquesCourants LitPeripheriquesCourants() {
-    return {apiSouris.courante(nullptr), apiSouris.pointeurCourant(nullptr)};
+CurrentDevices ReadCurrentDevices() {
+    return {mouseApi.current(nullptr), mouseApi.currentPointer(nullptr)};
 }
 
 
-void FixePeripheriquesCourants(PeripheriquesCourants peripheriques) {
-    apiSouris.fixeCourante(peripheriques.souris, nullptr);
-    apiSouris.fixePointeurCourant(peripheriques.pointeur, nullptr);
+void SetCurrentDevices(CurrentDevices previousDevices) {
+    mouseApi.setCurrent(previousDevices.mouse, nullptr);
+    mouseApi.setCurrentPointer(previousDevices.pointer, nullptr);
 }
 
 
-void ApparieSouris(int s, void* clavier, UtilisateurEntrees utilisateur) {
-    if (!apiSourisPrete || !EstSessionSecondaire(s)) return;
-    auto& cl = claviers[s];
-    auto& sou = sourisSecondaires[s];
-    const char* disposition = GetHostConfig().inputMouseLayoutName;
-    if (!dispositionSourisBEnregistree) {
-        void* json = apiAmorcage.chaine(GetHostConfig().inputMouseLayoutJson);
-        apiClavier.enregistreDisposition(json, nullptr, {}, nullptr);
-        dispositionSourisBEnregistree = true;
+void PairMouse(int s, void* keyboard, InputUser user) {
+    if (!mouseApiReady || !IsSecondarySession(s)) return;
+    auto& cl = secondaryKeyboards[s];
+    auto& sou = secondaryMice[s];
+    const char* layout = GetHostConfig().inputMouseLayoutName;
+    if (!secondaryMouseLayoutRegistered) {
+        void* json = bootstrapApi.str(GetHostConfig().inputMouseLayoutJson);
+        keyboardApi.registerLayout(json, nullptr, {}, nullptr);
+        secondaryMouseLayoutRegistered = true;
     }
-    const auto peripheriquesAvant = LitPeripheriquesCourants();
-    void* souris = nullptr;
+    const auto prevDevices = ReadCurrentDevices();
+    void* mouse = nullptr;
     {
-        ScopedBoolFlag gardeAjoutPrive(ajoutPeripheriquePriveEnCours);
-        souris = apiClavier.ajoutePeripherique(apiAmorcage.chaine(disposition), nullptr, nullptr, nullptr);
+        ScopedBoolFlag privateAddGuard(addingPrivateDeviceInProgress);
+        mouse = keyboardApi.addDevice(bootstrapApi.str(layout), nullptr, nullptr, nullptr);
     }
-    FixePeripheriquesCourants(peripheriquesAvant);
-    if (!souris) return;
-    const int id = apiClavier.identifiantPeripherique(souris, nullptr);
-    void* handle = vueApi.keep(souris, false);
-    if (handle && id > 0 && id <= UINT16_MAX && apiClavier.resteActifSansFocusUnity(souris, nullptr)) {
-        constexpr int sansSelectionCompte = 2;
-        apiClavier.associePeripherique(souris, utilisateur, sansSelectionCompte, nullptr);
-        if (PeripheriquesIsoles(s, clavier, souris)) {
-            cl.souris = handle;
-            sou.evenement.entete.taille = apiSouris.tailleEvenement;
-            sou.evenement.entete.peripherique = static_cast<std::uint16_t>(id);
+    SetCurrentDevices(prevDevices);
+    if (!mouse) return;
+    const int id = keyboardApi.deviceId(mouse, nullptr);
+    void* handle = viewApi.keep(mouse, false);
+    if (handle && id > 0 && id <= UINT16_MAX && keyboardApi.stayActiveWithoutUnityFocus(mouse, nullptr)) {
+        constexpr int noAccountSelected = 2;
+        keyboardApi.pairDevice(mouse, user, noAccountSelected, nullptr);
+        if (IsolatedDevices(s, keyboard, mouse)) {
+            cl.mouse = handle;
+            sou.evt.header.byteSize = mouseApi.eventSize;
+            sou.evt.header.device = static_cast<std::uint16_t>(id);
             LogVerbose("input=mouse_paired");
             return;
         }
     }
-    apiClavier.retirePeripherique(souris, nullptr);
-    if (handle) vueApi.release(handle);
+    keyboardApi.removeDevice(mouse, nullptr);
+    if (handle) viewApi.release(handle);
     Log("input=mouse_pairing_rejected");
 }
 
 
-bool ApparieClavier(int s) {
-    if (!EstSessionSecondaire(s)) return false;
-    auto& cl = claviers[s];
-    if (!cl.lecteurB || cl.appariementRefuse) return false;
-    if (cl.prochainEssaiAppariement && GetTickCount64() < cl.prochainEssaiAppariement) return false;
-    auto& apiEntrees = apiClavier;
-    void* lecteurS = vueApi.target(cl.lecteurB);
-    if (!InstanceVivante(lecteurS, apiEntrees.classeLecteur)) return false;
-    void* actionsS = apiEntrees.actions(lecteurS, nullptr);
-    if (!actionsS || !LecteursDistincts(s, actionsS)) return false;
+bool PairKeyboard(int s) {
+    if (!IsSecondarySession(s)) return false;
+    auto& cl = secondaryKeyboards[s];
+    if (!cl.secondaryReader || cl.pairingRejected) return false;
+    if (cl.nextPairingRetryMs && GetTickCount64() < cl.nextPairingRetryMs) return false;
+    auto& inputApi = keyboardApi;
+    void* sessionReader = viewApi.target(cl.secondaryReader);
+    if (!IsInstanceAlive(sessionReader, inputApi.readerClass)) return false;
+    void* actionsS = inputApi.actions(sessionReader, nullptr);
+    if (!actionsS || !DistinctReaders(s, actionsS)) return false;
 
-    void* clavierA = nullptr;
-    if (void* actionsA = ActionsDuLecteur(lecteurEntreesA)) {
-        const auto filtreA = apiEntrees.peripheriques(actionsA, nullptr);
-        if (void** peripheriquesA = ElementsPeripheriques(filtreA)) {
-            for (int i = 0; !clavierA && i < filtreA.liste.longueur; ++i) {
-                void* peripherique = peripheriquesA[i];
-                for (void* classe = peripherique ? api.objectGetClass(peripherique) : nullptr;
-                     classe; classe = api.classGetParent(classe)) {
-                    if (classe != apiEntrees.classeClavier) continue;
-                    clavierA = peripherique;
+    void* hostKeyboard = nullptr;
+    if (void* actionsA = ReaderActions(hostInputReader)) {
+        const auto hostFilter = inputApi.previousDevices(actionsA, nullptr);
+        if (void** hostDevices = DeviceElements(hostFilter)) {
+            for (int i = 0; !hostKeyboard && i < hostFilter.listPtr.lenVal; ++i) {
+                void* device = hostDevices[i];
+                for (void* clsPtr = device ? api.objectGetClass(device) : nullptr;
+                     clsPtr; clsPtr = api.classGetParent(clsPtr)) {
+                    if (clsPtr != inputApi.keyboardClass) continue;
+                    hostKeyboard = device;
                     break;
                 }
             }
         }
     }
-    const bool neutre = HoteUnityNeutre();
-    if (!clavierA && !neutre) return false;
-    void* clavierAvant = clavierA ? clavierA : (apiEntrees.clavierCourant ? apiEntrees.clavierCourant(nullptr) : nullptr);
-    const char* disposition = GetHostConfig().inputKeyboardLayoutName;
-    if (!dispositionClavierBEnregistree) {
-        void* json = apiAmorcage.chaine(GetHostConfig().inputKeyboardLayoutJson);
-        apiEntrees.enregistreDisposition(json, nullptr, {}, nullptr);
-        dispositionClavierBEnregistree = true;
+    const bool isNeutral = IsNeutralUnityHost();
+    if (!hostKeyboard && !isNeutral) return false;
+    void* prevKeyboard = hostKeyboard ? hostKeyboard : (inputApi.currentKeyboard ? inputApi.currentKeyboard(nullptr) : nullptr);
+    const char* layout = GetHostConfig().inputKeyboardLayoutName;
+    if (!secondaryKeyboardLayoutRegistered) {
+        void* json = bootstrapApi.str(GetHostConfig().inputKeyboardLayoutJson);
+        inputApi.registerLayout(json, nullptr, {}, nullptr);
+        secondaryKeyboardLayoutRegistered = true;
     }
-    void* clavier = nullptr;
+    void* keyboard = nullptr;
     {
-        ScopedBoolFlag gardeAjoutPrive(ajoutPeripheriquePriveEnCours);
-        clavier = apiEntrees.ajoutePeripherique(apiAmorcage.chaine(disposition), nullptr, nullptr, nullptr);
+        ScopedBoolFlag privateAddGuard(addingPrivateDeviceInProgress);
+        keyboard = inputApi.addDevice(bootstrapApi.str(layout), nullptr, nullptr, nullptr);
     }
-    if (!clavier) return false;
-    if (clavierAvant) apiEntrees.rendCourant(clavierAvant, nullptr);
-    const int id = apiEntrees.identifiantPeripherique(clavier, nullptr);
-    if (!apiEntrees.resteActifSansFocusUnity(clavier, nullptr) || id <= 0 || id > UINT16_MAX) {
-        cl.appariementRefuse = true;
-        apiEntrees.retirePeripherique(clavier, nullptr);
+    if (!keyboard) return false;
+    if (prevKeyboard) inputApi.makeCurrent(prevKeyboard, nullptr);
+    const int id = inputApi.deviceId(keyboard, nullptr);
+    if (!inputApi.stayActiveWithoutUnityFocus(keyboard, nullptr) || id <= 0 || id > UINT16_MAX) {
+        cl.pairingRejected = true;
+        inputApi.removeDevice(keyboard, nullptr);
         Log("input=keyboard_layout_rejected");
         return false;
     }
-    if (clavierA && (!clavierPhysiqueA || vueApi.target(clavierPhysiqueA) != clavierA)) {
-        if (clavierPhysiqueA) vueApi.release(clavierPhysiqueA);
-        clavierPhysiqueA = vueApi.keepWeak(clavierA, false);
+    if (hostKeyboard && (!hostPhysicalKeyboard || viewApi.target(hostPhysicalKeyboard) != hostKeyboard)) {
+        if (hostPhysicalKeyboard) viewApi.release(hostPhysicalKeyboard);
+        hostPhysicalKeyboard = viewApi.keepWeak(hostKeyboard, false);
     }
-    cl.clavierA = clavierA ? vueApi.keepWeak(clavierA, false) : nullptr;
-    cl.peripherique = vueApi.keep(clavier, false);
-    if ((!neutre && !cl.clavierA) || !cl.peripherique) {
-        apiEntrees.retirePeripherique(clavier, nullptr);
-        if (cl.clavierA) vueApi.release(cl.clavierA);
-        if (cl.peripherique) vueApi.release(cl.peripherique);
-        cl.clavierA = cl.peripherique = nullptr;
-        cl.appariementRefuse = true;
+    cl.hostKeyboard = hostKeyboard ? viewApi.keepWeak(hostKeyboard, false) : nullptr;
+    cl.device = viewApi.keep(keyboard, false);
+    if ((!isNeutral && !cl.hostKeyboard) || !cl.device) {
+        inputApi.removeDevice(keyboard, nullptr);
+        if (cl.hostKeyboard) viewApi.release(cl.hostKeyboard);
+        if (cl.device) viewApi.release(cl.device);
+        cl.hostKeyboard = cl.device = nullptr;
+        cl.pairingRejected = true;
         return false;
     }
-    constexpr int sansSelectionCompte = 2, retirePeripheriquesPrecedents = 8;
-    auto utilisateur = apiEntrees.utilisateur(lecteurS, nullptr);
-    if (!apiEntrees.utilisateurValide(&utilisateur, nullptr)) utilisateur = {};
-    utilisateur = apiEntrees.associePeripherique(clavier, utilisateur,
-        sansSelectionCompte | retirePeripheriquesPrecedents, nullptr);
-    apiAmorcage.ecritChamp(lecteurS, apiEntrees.champUtilisateur, &utilisateur);
-    apiEntrees.associeActions(&utilisateur, actionsS, nullptr);
-    if (!PeripheriquesIsoles(s, clavier, nullptr)) {
-        LibereClavier(s, true);
+    constexpr int noAccountSelected = 2, removePrevDevices = 8;
+    auto user = inputApi.user(sessionReader, nullptr);
+    if (!inputApi.userValid(&user, nullptr)) user = {};
+    user = inputApi.pairDevice(keyboard, user,
+        noAccountSelected | removePrevDevices, nullptr);
+    bootstrapApi.writeField(sessionReader, inputApi.userField, &user);
+    inputApi.associateActions(&user, actionsS, nullptr);
+    if (!IsolatedDevices(s, keyboard, nullptr)) {
+        ReleaseKeyboard(s, true);
         // PlayerInput recreation can temporarily leave a session without a keyboard.
-        cl.prochainEssaiAppariement = GetTickCount64() + 500;
+        cl.nextPairingRetryMs = GetTickCount64() + 500;
         LogVerbose("input=keyboard_pairing_retry");
         return false;
     }
-    cl.prochainEssaiAppariement = 0;
-    cl.evenement.entete.peripherique = static_cast<std::uint16_t>(id);
-    ApparieSouris(s, clavier, utilisateur);
+    cl.nextPairingRetryMs = 0;
+    cl.evt.header.device = static_cast<std::uint16_t>(id);
+    PairMouse(s, keyboard, user);
     LogVerbose("input=keyboard_paired");
     return true;
 }
 
 
-void AppliqueEtatClavier(int s, void* clavier, EvenementClavierUnity& evenement) {
-    apiClavier.tempsEvenement(&evenement, apiClavier.tempsEntrees(nullptr), nullptr);
-    const int precedent = traiteToucheDeSession;
-    traiteToucheDeSession = s;
+void ApplyKeyboardState(int s, void* keyboard, UnityKeyboardEvent& evt) {
+    keyboardApi.eventTime(&evt, keyboardApi.inputTime(nullptr), nullptr);
+    const int prevItem = processSessionKey;
+    processSessionKey = s;
     // Synchronous InputSystem shortcut handlers (e.g. F1 skip turn, spell hotkeys)
     // clear combat previews and access per-session entity/zone statics.
-    const int cible = (GetCurrentThreadId() == mainThread && EstSessionSecondaire(s))
-        ? s : SESSION_INDETERMINEE;
-    const auto avant = EntreContexteVisuel(cible, OrigineBascule::PointeurUi);
+    const int destTarget = (GetCurrentThreadId() == mainThread && IsSecondarySession(s))
+        ? s : UNKNOWN_SESSION;
+    const auto prevVal = EnterVisualContext(destTarget, SwitchOrigin::UiPointer);
     __try {
-        constexpr int miseAJourParDefaut = 0;
-        apiClavier.appliqueEtat(clavier, &evenement, miseAJourParDefaut, nullptr);
+        constexpr int defaultUpdate = 0;
+        keyboardApi.applyState(keyboard, &evt, defaultUpdate, nullptr);
     } __finally {
-        QuitteContexteVisuel(avant);
-        traiteToucheDeSession = precedent;
+        LeaveVisualContext(prevVal);
+        processSessionKey = prevItem;
     }
 }
 
 
-static void* PrepareClavierSession(int s, void*& referenceClavier) {
-    referenceClavier = nullptr;
-    if (!apiClavierPrete || !EstSessionSecondaire(s)) return nullptr;
-    auto& v = vues[s];
-    auto& cl = claviers[s];
-    if (!v.window || !v.hasFrame || !cl.lecteurB) return nullptr;
-    if (!cl.peripherique && !ApparieClavier(s)) {
-        if (!cl.journaliseLecteurs && mondes[s].affiche) {
-            cl.journaliseLecteurs = true;
+static void* PrepareSessionKeyboard(int s, void*& keyboardRef) {
+    keyboardRef = nullptr;
+    if (!keyboardApiReady || !IsSecondarySession(s)) return nullptr;
+    auto& v = views[s];
+    auto& cl = secondaryKeyboards[s];
+    if (!v.window || !v.hasFrame || !cl.secondaryReader) return nullptr;
+    if (!cl.device && !PairKeyboard(s)) {
+        if (!cl.loggedReaders && worlds[s].show) {
+            cl.loggedReaders = true;
             Log("input=keyboard_devices_unavailable");
         }
         return nullptr;
     }
 
-    auto& evenement = cl.evenement;
+    auto& evt = cl.evt;
     const bool focus = GetForegroundWindow() == v.window;
-    if (!focus) AnnuleClavier(s);
-    if (cl.restaureCourant && !focus) {
-        if (cl.clavierA) {
-            void* clavierA = vueApi.target(cl.clavierA);
-            if (clavierA) apiClavier.rendCourant(clavierA, nullptr);
+    if (!focus) CancelKeyboard(s);
+    if (cl.restoreCurrent && !focus) {
+        if (cl.hostKeyboard) {
+            void* hostKeyboard = viewApi.target(cl.hostKeyboard);
+            if (hostKeyboard) keyboardApi.makeCurrent(hostKeyboard, nullptr);
         }
-        cl.restaureCourant = false;
+        cl.restoreCurrent = false;
     }
-    if (!cl.nombreTouches && !cl.efface) return nullptr;
-    if (!cl.peripherique) return nullptr;
-    void* clavier = vueApi.target(cl.peripherique);
-    if (!PeripheriquesIsoles(s, clavier, cl.souris ? vueApi.target(cl.souris) : nullptr)) {
-        LibereClavier(s, true);
+    if (!cl.keyCount && !cl.clearFn) return nullptr;
+    if (!cl.device) return nullptr;
+    void* keyboard = viewApi.target(cl.device);
+    if (!IsolatedDevices(s, keyboard, cl.mouse ? viewApi.target(cl.mouse) : nullptr)) {
+        ReleaseKeyboard(s, true);
         LogVerbose("input=keyboard_pairing_reset");
         return nullptr;
     }
-    if (!apiClavier.peripheriqueActif(clavier, nullptr)) {
-        if (apiClavier.activePeripherique) {
-            apiClavier.activePeripherique(clavier, nullptr);
+    if (!keyboardApi.activeDevice(keyboard, nullptr)) {
+        if (keyboardApi.enableDevice) {
+            keyboardApi.enableDevice(keyboard, nullptr);
         }
     }
-    if (!apiClavier.peripheriqueActif(clavier, nullptr)) {
-        cl.nombreTouches = 0;
-        cl.evenement.etat = {};
-        cl.efface = false;
-        if (!cl.journaliseInactif) {
-            cl.journaliseInactif = true;
+    if (!keyboardApi.activeDevice(keyboard, nullptr)) {
+        cl.keyCount = 0;
+        cl.evt.stateObj = {};
+        cl.clearFn = false;
+        if (!cl.loggedInactive) {
+            cl.loggedInactive = true;
             Log("input=keyboard_suspended_by_unity");
         }
         return nullptr;
     }
-    referenceClavier = cl.peripherique;
-    if (cl.efface) {
-        cl.efface = false;
-        evenement.etat = {};
-        AppliqueEtatClavier(s, clavier, evenement);
-        if (cl.peripherique != referenceClavier) return nullptr;
-        if (!focus && SessionFenetrePremierPlan() == 0) {
-            if (cl.clavierA) {
-                if (void* clavierA = vueApi.target(cl.clavierA)) {
-                    apiClavier.rendCourant(clavierA, nullptr);
-                    cl.restaureCourant = false;
+    keyboardRef = cl.device;
+    if (cl.clearFn) {
+        cl.clearFn = false;
+        evt.stateObj = {};
+        ApplyKeyboardState(s, keyboard, evt);
+        if (cl.device != keyboardRef) return nullptr;
+        if (!focus && ForegroundWindowSession() == 0) {
+            if (cl.hostKeyboard) {
+                if (void* hostKeyboard = viewApi.target(cl.hostKeyboard)) {
+                    keyboardApi.makeCurrent(hostKeyboard, nullptr);
+                    cl.restoreCurrent = false;
                 }
             } else {
-                cl.restaureCourant = false;
+                cl.restoreCurrent = false;
             }
         } else {
-            cl.restaureCourant = true;
+            cl.restoreCurrent = true;
         }
     }
-    return focus ? clavier : nullptr;
+    return focus ? keyboard : nullptr;
 }
 
 
-static bool TraiteToucheClavier(int s, void* clavier, void* referenceClavier, const ToucheFenetre& entree) {
-    auto& v = vues[s];
-    auto& cl = claviers[s];
-    if (!v.window || GetForegroundWindow() != v.window || cl.peripherique != referenceClavier) {
+static bool ProcessKeyboardKey(int s, void* keyboard, void* keyboardRef, const WindowKey& entryItem) {
+    auto& v = views[s];
+    auto& cl = secondaryKeyboards[s];
+    if (!v.window || GetForegroundWindow() != v.window || cl.device != keyboardRef) {
         return false;
     }
-    apiClavier.rendCourant(clavier, nullptr);
-    apiClavier.etatTouche(cl.evenement.etat.data(), entree.touche, entree.appui, nullptr);
-    AppliqueEtatClavier(s, clavier, cl.evenement);
-    if (cl.peripherique != referenceClavier) return false;
-    if (entree.appui && !cl.journaliseUneTouche) {
-        cl.journaliseUneTouche = true;
-        void* controle = apiClavier.controleTouche(clavier, entree.touche, nullptr);
-        LogVerbose(controle && apiClavier.toucheEnfoncee(controle, nullptr)
+    keyboardApi.makeCurrent(keyboard, nullptr);
+    keyboardApi.keyState(cl.evt.stateObj.data(), entryItem.keyValCode, entryItem.pressed, nullptr);
+    ApplyKeyboardState(s, keyboard, cl.evt);
+    if (cl.device != keyboardRef) return false;
+    if (entryItem.pressed && !cl.loggedKey) {
+        cl.loggedKey = true;
+        void* ctrlObj = keyboardApi.keyControl(keyboard, entryItem.keyValCode, nullptr);
+        LogVerbose(ctrlObj && keyboardApi.keyDown(ctrlObj, nullptr)
             ? "input=keyboard_press_verified"
             : "input=keyboard_press_missing");
     }
-    cl.restaureCourant = true;
+    cl.restoreCurrent = true;
     return true;
 }
 
 
-bool AClicCarteEnAttente(int s) {
-    if (!EstSessionSecondaire(s) || !apiMondePrete || !mondes[s].affiche || !FocusCarteSession(s)) {
+bool HasPendingMapClick(int s) {
+    if (!IsSecondarySession(s) || !worldApiReady || !worlds[s].show || !SessionMapFocus(s)) {
         return false;
     }
-    const int trame = apiMonde.trame();
+    const int frameCount = worldApi.frameCount();
     // Only left (0) and right (1) buttons are consumed by InteractiveCellManager.
-    return mondes[s].boutons[0].EnAttenteLecture(trame)
-        || mondes[s].boutons[1].EnAttenteLecture(trame);
+    return worlds[s].buttons[0].PendingRead(frameCount)
+        || worlds[s].buttons[1].PendingRead(frameCount);
 }
 
 
-void ActualiseClavier(int s) {
-    void* referenceClavier = nullptr;
-    void* clavier = PrepareClavierSession(s, referenceClavier);
-    if (!clavier) return;
-    auto& cl = claviers[s];
-    const auto touches = cl.touches;
-    const size_t nombre = cl.nombreTouches;
-    cl.nombreTouches = 0;
-    for (size_t i = 0; i < nombre; ++i) {
-        if (!TraiteToucheClavier(s, clavier, referenceClavier, touches[i])) return;
+void UpdateKeyboard(int s) {
+    void* keyboardRef = nullptr;
+    void* keyboard = PrepareSessionKeyboard(s, keyboardRef);
+    if (!keyboard) return;
+    auto& cl = secondaryKeyboards[s];
+    const auto keyBuffer = cl.keyBuffer;
+    const size_t itemCount = cl.keyCount;
+    cl.keyCount = 0;
+    for (size_t i = 0; i < itemCount; ++i) {
+        if (!ProcessKeyboardKey(s, keyboard, keyboardRef, keyBuffer[i])) return;
     }
 }
 
 
-void ActualiseEntreesFenetre(int s) {
-    static thread_local bool enCours = false;
-    if (enCours || !EstSessionSecondaire(s)) return;
-    auto& v = vues[s];
-    auto& cl = claviers[s];
+void UpdateWindowInput(int s) {
+    static thread_local bool inProgressFlag = false;
+    if (inProgressFlag || !IsSecondarySession(s)) return;
+    auto& v = views[s];
+    auto& cl = secondaryKeyboards[s];
     if (!v.window) return;
 
-    enCours = true;
+    inProgressFlag = true;
     __try {
-        void* referenceClavier = nullptr;
-        void* clavier = apiClavierPrete ? PrepareClavierSession(s, referenceClavier) : nullptr;
-        const size_t nbPtr = v.nombreEntrees;
-        const size_t nbKey = clavier ? cl.nombreTouches : 0;
-        if (!nbPtr && !nbKey) return;
+        void* keyboardRef = nullptr;
+        void* keyboard = keyboardApiReady ? PrepareSessionKeyboard(s, keyboardRef) : nullptr;
+        const size_t ptrCount = v.inputEventCount;
+        const size_t kbCount = keyboard ? cl.keyCount : 0;
+        if (!ptrCount && !kbCount) return;
 
-        void* panneau = nbPtr ? PanneauSecondaireCourant(s) : nullptr;
-        void* donnees = (nbPtr && v.donneesPointeurHandle) ? vueApi.target(v.donneesPointeurHandle) : nullptr;
+        void* panelObj = ptrCount ? CurrentSecondaryPanel(s) : nullptr;
+        void* dataBuf = (ptrCount && v.pointerDataHandle) ? viewApi.target(v.pointerDataHandle) : nullptr;
         size_t iPtr = 0;
         size_t iKey = 0;
 
-        while (v.window && (iPtr < nbPtr || iKey < nbKey)) {
-            const bool aPtr = iPtr < nbPtr && iPtr < v.nombreEntrees;
-            const bool aKey = clavier && iKey < nbKey && iKey < cl.nombreTouches
-                && cl.peripherique == referenceClavier && GetForegroundWindow() == v.window;
+        while (v.window && (iPtr < ptrCount || iKey < kbCount)) {
+            const bool aPtr = iPtr < ptrCount && iPtr < v.inputEventCount;
+            const bool aKey = keyboard && iKey < kbCount && iKey < cl.keyCount
+                && cl.device == keyboardRef && GetForegroundWindow() == v.window;
             if (!aPtr && !aKey) break;
 
-            const bool suivantClavier = aKey && (!aPtr || cl.touches[iKey].sequence < v.entrees[iPtr].sequence);
-            if (suivantClavier) {
+            const bool nextKeyboard = aKey && (!aPtr || cl.keyBuffer[iKey].sequence < v.inputEvents[iPtr].sequence);
+            if (nextKeyboard) {
                 // Keep shortcuts (F1, spell hotkeys) strictly behind any unread map click so
                 // F1 cannot cancel or overtake a fast spell click before InteractiveCellManager reads it.
-                if (AClicCarteEnAttente(s)) break;
-                const ToucheFenetre touche = cl.touches[iKey];
+                if (HasPendingMapClick(s)) break;
+                const WindowKey keyValCode = cl.keyBuffer[iKey];
                 ++iKey;
-                if (!TraiteToucheClavier(s, clavier, referenceClavier, touche)) {
-                    clavier = nullptr;
+                if (!ProcessKeyboardKey(s, keyboard, keyboardRef, keyValCode)) {
+                    keyboard = nullptr;
                 }
             } else {
-                const EvenementFenetre entree = v.entrees[iPtr];
-                if (AClicCarteEnAttente(s)) {
-                    const bool relacheBoutonEnfonce = entree.type == Entree::Relache
-                        && entree.bouton >= 0 && entree.bouton < 2
-                        && mondes[s].boutons[entree.bouton].enfonce;
-                    if (!relacheBoutonEnfonce && entree.type != Entree::Annule && entree.type != Entree::Quitte) {
+                const WindowEvent entryItem = v.inputEvents[iPtr];
+                if (HasPendingMapClick(s)) {
+                    const bool releaseHeldButton = entryItem.type == InputKind::Release
+                        && entryItem.mouseBtn >= 0 && entryItem.mouseBtn < 2
+                        && worlds[s].buttons[entryItem.mouseBtn].isDown;
+                    if (!releaseHeldButton && entryItem.type != InputKind::Cancel && entryItem.type != InputKind::Leave) {
                         break;
                     }
                 }
                 ++iPtr;
-                if (!panneau || !donnees) {
-                    OrienteEntreeCarte(s, nullptr, {}, entree);
-                } else if (!DistribuePointeur(s, panneau, donnees, entree)) {
-                    AnnuleAppuisCarte(s);
+                if (!panelObj || !dataBuf) {
+                    RouteMapInput(s, nullptr, {}, entryItem);
+                } else if (!DispatchPointer(s, panelObj, dataBuf, entryItem)) {
+                    CancelMapPresses(s);
                     Log("view=pointer_event_rejected");
-                    iPtr = nbPtr;
+                    iPtr = ptrCount;
                     break;
                 }
                 if (!v.window) break;
-                if (iPtr < nbPtr) {
-                    panneau = PanneauSecondaireCourant(s);
-                    donnees = v.donneesPointeurHandle ? vueApi.target(v.donneesPointeurHandle) : nullptr;
+                if (iPtr < ptrCount) {
+                    panelObj = CurrentSecondaryPanel(s);
+                    dataBuf = v.pointerDataHandle ? viewApi.target(v.pointerDataHandle) : nullptr;
                 }
             }
         }
 
         if (iPtr > 0) {
-            const size_t restant = v.nombreEntrees > iPtr ? v.nombreEntrees - iPtr : 0;
-            if (restant > 0) {
-                std::memmove(v.entrees.data(), v.entrees.data() + iPtr, restant * sizeof(EvenementFenetre));
+            const size_t remainingVal = v.inputEventCount > iPtr ? v.inputEventCount - iPtr : 0;
+            if (remainingVal > 0) {
+                std::memmove(v.inputEvents.data(), v.inputEvents.data() + iPtr, remainingVal * sizeof(WindowEvent));
             }
-            v.nombreEntrees = restant;
+            v.inputEventCount = remainingVal;
         }
         if (iKey > 0) {
-            const size_t restant = cl.nombreTouches > iKey ? cl.nombreTouches - iKey : 0;
-            if (restant > 0) {
-                std::memmove(cl.touches.data(), cl.touches.data() + iKey, restant * sizeof(ToucheFenetre));
+            const size_t remainingVal = cl.keyCount > iKey ? cl.keyCount - iKey : 0;
+            if (remainingVal > 0) {
+                std::memmove(cl.keyBuffer.data(), cl.keyBuffer.data() + iKey, remainingVal * sizeof(WindowKey));
             }
-            cl.nombreTouches = restant;
+            cl.keyCount = remainingVal;
         }
     } __finally {
-        enCours = false;
+        inProgressFlag = false;
     }
 }
 
 
 namespace {
 
-void* PanneauPrincipalCourant() {
-    if (!pointeurApiPret) return nullptr;
+void* CurrentPrimaryPanel() {
+    if (!pointerApiReady) return nullptr;
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (!vues[s].panneauPrincipalHandle) continue;
-        void* reglages = vueApi.target(vues[s].panneauPrincipalHandle);
-        if (InstanceVivante(reglages, vueApi.panelClass)) {
-            return pointeurApi.panneau(reglages, nullptr);
+        if (!views[s].primaryPanelHandle) continue;
+        void* panelSettings = viewApi.target(views[s].primaryPanelHandle);
+        if (IsInstanceAlive(panelSettings, viewApi.panelClass)) {
+            return pointerApi.panelObj(panelSettings, nullptr);
         }
     }
     return nullptr;
 }
 
-bool FenetreFocusAUnChampTexteEditable(int focusS) {
-    if (!pointeurApiPret || !pointeurApi.controleurFocus || !pointeurApi.elementFocusFeuille) {
+bool FocusedWindowHasEditableText(int focusS) {
+    if (!pointerApiReady || !pointerApi.focusController || !pointerApi.leafFocusedElement) {
         return false;
     }
-    void* panneau = nullptr;
-    if (EstSessionSecondaire(focusS)) {
-        panneau = PanneauSecondaireCourant(focusS);
+    void* panelObj = nullptr;
+    if (IsSecondarySession(focusS)) {
+        panelObj = CurrentSecondaryPanel(focusS);
     } else if (focusS == 0) {
-        panneau = PanneauPrincipalCourant();
+        panelObj = CurrentPrimaryPanel();
     }
-    if (!panneau) return false;
-    void* controleur = pointeurApi.controleurFocus(panneau, nullptr);
-    void* focus = controleur ? pointeurApi.elementFocusFeuille(controleur, nullptr) : nullptr;
-    return EstElementTexteUi(focus);
+    if (!panelObj) return false;
+    void* controller = pointerApi.focusController(panelObj, nullptr);
+    void* focus = controller ? pointerApi.leafFocusedElement(controller, nullptr) : nullptr;
+    return IsUiTextElement(focus);
 }
 
 } // namespace
 
 
-void SynchroniseFocusClavierPartage() {
-    if (!apiClavierPrete) return;
+void SyncSharedKeyboardFocus() {
+    if (!keyboardApiReady) return;
 
-    const int focusS = SessionFenetrePremierPlan();
-    static int dernierFocusS = SESSION_INDETERMINEE;
-    const bool focusAChange = focusS != dernierFocusS;
-    dernierFocusS = focusS;
+    const int focusS = ForegroundWindowSession();
+    static int lastFocusedSlot = UNKNOWN_SESSION;
+    const bool focusAChange = focusS != lastFocusedSlot;
+    lastFocusedSlot = focusS;
 
     // CheckEventValidity reads modifiers from Keyboard.current across all sessions.
-    void* clavierAttendu = nullptr;
-    if (focusS == 0 && clavierPhysiqueA) {
-        clavierAttendu = vueApi.target(clavierPhysiqueA);
-    } else if (EstSessionSecondaire(focusS) && claviers[focusS].peripherique) {
-        clavierAttendu = vueApi.target(claviers[focusS].peripherique);
+    void* expectedKeyboard = nullptr;
+    if (focusS == 0 && hostPhysicalKeyboard) {
+        expectedKeyboard = viewApi.target(hostPhysicalKeyboard);
+    } else if (IsSecondarySession(focusS) && secondaryKeyboards[focusS].device) {
+        expectedKeyboard = viewApi.target(secondaryKeyboards[focusS].device);
     }
-    if (clavierAttendu) {
-        if (!apiClavier.clavierCourant || apiClavier.clavierCourant(nullptr) != clavierAttendu) {
-            apiClavier.rendCourant(clavierAttendu, nullptr);
+    if (expectedKeyboard) {
+        if (!keyboardApi.currentKeyboard || keyboardApi.currentKeyboard(nullptr) != expectedKeyboard) {
+            keyboardApi.makeCurrent(expectedKeyboard, nullptr);
         }
     }
 
     // Closing a popup or switching windows can drop FocusOutEvent and block shortcuts.
     // Clear the stale flag only after checking the active view for an editable field.
-    if (!apiClavier.focusTexteActif || !apiClavier.champFocusTexteInput || !apiInterfacePrete) {
+    if (!keyboardApi.textFocusActive || !keyboardApi.textInputFocusField || !uiApiReady) {
         return;
     }
-    static ULONGLONG debutDesyncMs = 0;
-    static bool journaliseDeblocage = false;
-    if (!apiClavier.focusTexteActif(nullptr)) {
-        debutDesyncMs = 0;
+    static ULONGLONG desyncStartMs = 0;
+    static bool loggedUnblock = false;
+    if (!keyboardApi.textFocusActive(nullptr)) {
+        desyncStartMs = 0;
         return;
     }
-    if (EstSessionValide(focusS) && FenetreFocusAUnChampTexteEditable(focusS)) {
-        debutDesyncMs = 0;
+    if (IsValidSession(focusS) && FocusedWindowHasEditableText(focusS)) {
+        desyncStartMs = 0;
         return;
     }
-    const ULONGLONG maintenant = GetTickCount64();
-    if (focusAChange || (debutDesyncMs != 0 && maintenant - debutDesyncMs >= 250)) {
-        std::uint8_t faux = 0;
-        apiInterface.ecritStatique(apiClavier.champFocusTexteInput, &faux);
-        debutDesyncMs = 0;
-        if (!journaliseDeblocage) {
-            journaliseDeblocage = true;
+    const ULONGLONG nowTick = GetTickCount64();
+    if (focusAChange || (desyncStartMs != 0 && nowTick - desyncStartMs >= 250)) {
+        std::uint8_t falseVal = 0;
+        uiApi.writeStatic(keyboardApi.textInputFocusField, &falseVal);
+        desyncStartMs = 0;
+        if (!loggedUnblock) {
+            loggedUnblock = true;
             LogVerbose("input=text_focus_unblocked");
         }
-    } else if (debutDesyncMs == 0) {
-        debutDesyncMs = maintenant;
+    } else if (desyncStartMs == 0) {
+        desyncStartMs = nowTick;
     }
 }
 
 
-void LibereClavier(int s, bool gardeLecteurs) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& cl = claviers[s];
-    if (cl.souris) {
-        if (void* souris = vueApi.target(cl.souris)) apiClavier.retirePeripherique(souris, nullptr);
+void ReleaseKeyboard(int s, bool readerGuards) {
+    if (!IsSecondarySession(s)) return;
+    auto& cl = secondaryKeyboards[s];
+    if (cl.mouse) {
+        if (void* mouse = viewApi.target(cl.mouse)) keyboardApi.removeDevice(mouse, nullptr);
     }
-    if (cl.peripherique) {
-        if (void* clavier = vueApi.target(cl.peripherique)) apiClavier.retirePeripherique(clavier, nullptr);
+    if (cl.device) {
+        if (void* keyboard = viewApi.target(cl.device)) keyboardApi.removeDevice(keyboard, nullptr);
     }
-    if (cl.clavierA) {
-        if (void* clavier = vueApi.target(cl.clavierA)) apiClavier.rendCourant(clavier, nullptr);
+    if (cl.hostKeyboard) {
+        if (void* keyboard = viewApi.target(cl.hostKeyboard)) keyboardApi.makeCurrent(keyboard, nullptr);
     }
-    for (void* handle : {cl.clavierA, cl.peripherique, cl.souris}) {
-        if (handle) vueApi.release(handle);
+    for (void* handle : {cl.hostKeyboard, cl.device, cl.mouse}) {
+        if (handle) viewApi.release(handle);
     }
-    void* lecteurS = cl.lecteurB;
-    void* serviceS = cl.serviceB;
+    void* sessionReader = cl.secondaryReader;
+    void* serviceS = cl.secondaryService;
     cl = {};
-    sourisSecondaires[s] = {};
-    if (gardeLecteurs) {
-        cl.lecteurB = lecteurS;
-        cl.serviceB = serviceS;
+    secondaryMice[s] = {};
+    if (readerGuards) {
+        cl.secondaryReader = sessionReader;
+        cl.secondaryService = serviceS;
     } else {
-        if (lecteurS) vueApi.release(lecteurS);
-        if (serviceS) vueApi.release(serviceS);
+        if (sessionReader) viewApi.release(sessionReader);
+        if (serviceS) viewApi.release(serviceS);
     }
 }
 
 
-bool FocusCarteSession(int s) {
-    return EstSessionSecondaire(s) && vues[s].window && vues[s].hasFrame
-        && GetForegroundWindow() == vues[s].window;
+bool SessionMapFocus(int s) {
+    return IsSecondarySession(s) && views[s].window && views[s].hasFrame
+        && GetForegroundWindow() == views[s].window;
 }
 
 
-bool CarteSecondaireVisible(int s) {
-    return EstSessionSecondaire(s) && mondes[s].affiche;
+bool IsSecondaryMapVisible(int s) {
+    return IsSecondarySession(s) && worlds[s].show;
 }
 
 
-void AnnuleAppuisCarte(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    mondes[s].boutons = {};
-    mondes[s].molette = {};
-    mondes[s].pointeurSurInterface = false;
+void CancelMapPresses(int s) {
+    if (!IsSecondarySession(s)) return;
+    worlds[s].buttons = {};
+    worlds[s].wheel = {};
+    worlds[s].pointerOverUi = false;
 }
 
 
-bool EstElementVisuel(void* cible) {
-    for (void* type = cible ? api.objectGetClass(cible) : nullptr; type; type = api.classGetParent(type)) {
-        if (type == apiMonde.classeVisuel) return true;
+bool IsVisualElement(void* destTarget) {
+    for (void* type = destTarget ? api.objectGetClass(destTarget) : nullptr; type; type = api.classGetParent(type)) {
+        if (type == worldApi.visualClass) return true;
     }
     return false;
 }
 
 
-bool InterfacePrendPointeur(int s, void* panneau, Coordonnees2 position) {
-    if (!panneau || !EstSessionSecondaire(s)) return false;
-    void* racine = apiMonde.racinePanneau(panneau, nullptr);
-    if (!racine) return false;
-    const auto cadre = apiMonde.limitesElement(racine, nullptr);
-    if (!(cadre.largeur > 0.0f && cadre.hauteur > 0.0f)) return false;
-    const auto couvrePanneau = [cadre](RectangleUnity zone) {
-        constexpr float marge = 1.0f;
-        return zone.x <= cadre.x + marge && zone.y <= cadre.y + marge
-            && zone.x + zone.largeur >= cadre.x + cadre.largeur - marge
-            && zone.y + zone.hauteur >= cadre.y + cadre.hauteur - marge;
+bool UiConsumesPointer(int s, void* panelObj, Vec2 position) {
+    if (!panelObj || !IsSecondarySession(s)) return false;
+    void* rootNode = worldApi.panelRootElement(panelObj, nullptr);
+    if (!rootNode) return false;
+    const auto frameRect = worldApi.elementWorldBound(rootNode, nullptr);
+    if (!(frameRect.widthPx > 0.0f && frameRect.heightPx > 0.0f)) return false;
+    const auto coversPanel = [frameRect](UnityRect zone) {
+        constexpr float marginPx = 1.0f;
+        return zone.x <= frameRect.x + marginPx && zone.y <= frameRect.y + marginPx
+            && zone.x + zone.widthPx >= frameRect.x + frameRect.widthPx - marginPx
+            && zone.y + zone.heightPx >= frameRect.y + frameRect.heightPx - marginPx;
     };
-    const int idPointeur = vues[s].identifiantPointeur;
-    void* capture = apiMonde.capturePointeur(panneau, idPointeur, nullptr);
-    if (EstElementVisuel(capture) && !couvrePanneau(apiMonde.limitesElement(capture, nullptr))) return true;
+    const int ptrId = views[s].pointerId;
+    void* capture = worldApi.pointerCaptured(panelObj, ptrId, nullptr);
+    if (IsVisualElement(capture) && !coversPanel(worldApi.elementWorldBound(capture, nullptr))) return true;
     constexpr int pickingPosition = 0;
-    void* feuille = apiMonde.choisitElement(panneau, position, idPointeur, nullptr);
-    int profondeur = 0;
-    for (void* p = feuille; p && p != racine && profondeur < 4; p = apiMonde.parentVisuel(p, nullptr)) {
-        ++profondeur;
+    void* leafElem = worldApi.pickElement(panelObj, position, ptrId, nullptr);
+    int depthVal = 0;
+    for (void* p = leafElem; p && p != rootNode && depthVal < 4; p = worldApi.visualElementParent(p, nullptr)) {
+        ++depthVal;
     }
-    for (void* cible = feuille;
-         cible && cible != racine;
-         cible = apiMonde.parentVisuel(cible, nullptr)) {
-        if (apiMonde.modeSelection(cible, nullptr) == pickingPosition
-            && (profondeur >= 3 || !couvrePanneau(apiMonde.limitesElement(cible, nullptr)))) {
+    for (void* destTarget = leafElem;
+         destTarget && destTarget != rootNode;
+         destTarget = worldApi.visualElementParent(destTarget, nullptr)) {
+        if (worldApi.selectionMode(destTarget, nullptr) == pickingPosition
+            && (depthVal >= 3 || !coversPanel(worldApi.elementWorldBound(destTarget, nullptr)))) {
             return true;
         }
-        if (profondeur > 0) --profondeur;
+        if (depthVal > 0) --depthVal;
     }
     return false;
 }
 
 
-void OrienteEntreeCarte(int s, void* panneau, Coordonnees2 positionPanneau, const EvenementFenetre& entree) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& m = mondes[s];
-    if (entree.type == Entree::Annule) {
-        AnnuleAppuisCarte(s);
+void RouteMapInput(int s, void* panelObj, Vec2 panelPosition, const WindowEvent& entryItem) {
+    if (!IsSecondarySession(s)) return;
+    auto& m = worlds[s];
+    if (entryItem.type == InputKind::Cancel) {
+        CancelMapPresses(s);
         return;
     }
-    if (entree.type == Entree::Quitte) {
-        m.pointeurSurInterface = false;
+    if (entryItem.type == InputKind::Leave) {
+        m.pointerOverUi = false;
         return;
     }
-    if (!m.affiche || !FocusCarteSession(s)) return;
-    m.pointeurSurInterface = InterfacePrendPointeur(s, panneau, positionPanneau);
-    if (entree.type == Entree::Molette && !m.pointeurSurInterface) {
-        m.molette.x += entree.molette.x;
-        m.molette.y += entree.molette.y;
+    if (!m.show || !SessionMapFocus(s)) return;
+    m.pointerOverUi = UiConsumesPointer(s, panelObj, panelPosition);
+    if (entryItem.type == InputKind::Wheel && !m.pointerOverUi) {
+        m.wheel.x += entryItem.wheel.x;
+        m.wheel.y += entryItem.wheel.y;
     }
-    if (entree.bouton < 0 || static_cast<size_t>(entree.bouton) >= m.boutons.size()) return;
-    const int trame = apiMonde.trame();
-    auto& bouton = m.boutons[entree.bouton];
-    if (entree.type == Entree::Relache) {
-        bouton.Relache(trame, {entree.position.x, HauteurVue(s) - 1.0f - entree.position.y, 0.0f});
-    } else if (entree.type == Entree::Appui) {
-        if (m.pointeurSurInterface) {
-            if (!appuiBRetenuParInterfaceObserve) {
-                appuiBRetenuParInterfaceObserve = true;
+    if (entryItem.mouseBtn < 0 || static_cast<size_t>(entryItem.mouseBtn) >= m.buttons.size()) return;
+    const int frameCount = worldApi.frameCount();
+    auto& mouseBtn = m.buttons[entryItem.mouseBtn];
+    if (entryItem.type == InputKind::Release) {
+        mouseBtn.Release(frameCount, {entryItem.position.x, ViewHeight(s) - 1.0f - entryItem.position.y, 0.0f});
+    } else if (entryItem.type == InputKind::Press) {
+        if (m.pointerOverUi) {
+            if (!secondaryPressBlockedByUiObserved) {
+                secondaryPressBlockedByUiObserved = true;
                 LogVerbose("input=click_consumed_by_ui");
             }
             return;
         }
-        bouton.Presse(trame, {entree.position.x, HauteurVue(s) - 1.0f - entree.position.y, 0.0f});
-        if (!appuiSolBObserve) {
-            appuiSolBObserve = true;
+        mouseBtn.Pressed(frameCount, {entryItem.position.x, ViewHeight(s) - 1.0f - entryItem.position.y, 0.0f});
+        if (!secondaryGroundPressObserved) {
+            secondaryGroundPressObserved = true;
             LogVerbose("input=click_forwarded_to_map");
         }
     }
 }
 
 
-bool PositionFenetreSession(int s, Coordonnees3& position) {
-    if (!EstSessionSecondaire(s)) return false;
-    auto& v = vues[s];
-    POINT souris{};
+bool SessionWindowPosition(int s, Vec3& position) {
+    if (!IsSecondarySession(s)) return false;
+    auto& v = views[s];
+    POINT mouse{};
     RECT client{};
-    if (!FocusCarteSession(s) || !GetCursorPos(&souris)
-        || WindowFromPoint(souris) != v.window || !ScreenToClient(v.window, &souris)
+    if (!SessionMapFocus(s) || !GetCursorPos(&mouse)
+        || WindowFromPoint(mouse) != v.window || !ScreenToClient(v.window, &mouse)
         || !GetClientRect(v.window, &client)) {
         return false;
     }
-    const RECT image = RectangleImage(s, client);
-    if (!PtInRect(&image, souris) || image.left == image.right || image.top == image.bottom) {
+    const RECT image = ImageRect(s, client);
+    if (!PtInRect(&image, mouse) || image.left == image.right || image.top == image.bottom) {
         return false;
     }
     // Unity uses a bottom-left origin even over UI elements.
     position = {
-        static_cast<float>(souris.x - image.left) * v.bitmap.bmiHeader.biWidth / (image.right - image.left),
-        static_cast<float>(image.bottom - 1 - souris.y) * HauteurVue(s) / (image.bottom - image.top),
+        static_cast<float>(mouse.x - image.left) * v.bitmap.bmiHeader.biWidth / (image.right - image.left),
+        static_cast<float>(image.bottom - 1 - mouse.y) * ViewHeight(s) / (image.bottom - image.top),
         0.0f};
     return true;
 }
 
 
-bool AppliqueEtatSourisTemporaire(int s, Coordonnees2 position, std::uint16_t boutons, EtatSourisUnity& precedent) {
-    if (!EstSessionSecondaire(s)) return false;
-    void* souris = claviers[s].souris ? vueApi.target(claviers[s].souris) : nullptr;
-    if (!souris || !apiSourisPrete || !apiClavierPrete || !apiClavier.peripheriqueActif(souris, nullptr)) {
+bool ApplyTemporaryMouseState(int s, Vec2 position, std::uint16_t buttons, UnityMouseState& prevItem) {
+    if (!IsSecondarySession(s)) return false;
+    void* mouse = secondaryKeyboards[s].mouse ? viewApi.target(secondaryKeyboards[s].mouse) : nullptr;
+    if (!mouse || !mouseApiReady || !keyboardApiReady || !keyboardApi.activeDevice(mouse, nullptr)) {
         return false;
     }
-    auto& sou = sourisSecondaires[s];
-    precedent = sou.evenement.etat;
-    auto temporaire = precedent;
-    temporaire.position = position;
-    temporaire.delta = {};
-    temporaire.boutons = boutons;
-    temporaire.clics = boutons ? 1 : 0;
-    const auto courants = LitPeripheriquesCourants();
-    auto& evenement = sou.evenement;
-    evenement.etat = temporaire;
-    apiClavier.tempsEvenement(&evenement, apiClavier.tempsEntrees(nullptr), nullptr);
+    auto& sou = secondaryMice[s];
+    prevItem = sou.evt.stateObj;
+    auto tempObj = prevItem;
+    tempObj.position = position;
+    tempObj.delta = {};
+    tempObj.buttons = buttons;
+    tempObj.clicks = buttons ? 1 : 0;
+    const auto currDevices = ReadCurrentDevices();
+    auto& evt = sou.evt;
+    evt.stateObj = tempObj;
+    keyboardApi.eventTime(&evt, keyboardApi.inputTime(nullptr), nullptr);
     __try {
-        apiClavier.appliqueEtat(souris, &evenement, 0, nullptr);
+        keyboardApi.applyState(mouse, &evt, 0, nullptr);
     } __finally {
-        FixePeripheriquesCourants(courants);
+        SetCurrentDevices(currDevices);
     }
     return true;
 }
 
 
-bool AppliquePositionSourisTemporaire(int s, Coordonnees2 position, EtatSourisUnity& precedent) {
-    if (!EstSessionSecondaire(s)) return false;
-    return AppliqueEtatSourisTemporaire(s, position, sourisSecondaires[s].evenement.etat.boutons, precedent);
+bool ApplyTemporaryMousePosition(int s, Vec2 position, UnityMouseState& prevItem) {
+    if (!IsSecondarySession(s)) return false;
+    return ApplyTemporaryMouseState(s, position, secondaryMice[s].evt.stateObj.buttons, prevItem);
 }
 
 
-void RestaureEtatSouris(int s, const EtatSourisUnity& precedent) {
-    if (!EstSessionSecondaire(s)) return;
-    void* souris = claviers[s].souris ? vueApi.target(claviers[s].souris) : nullptr;
-    if (!souris || !apiSourisPrete || !apiClavierPrete || !apiClavier.peripheriqueActif(souris, nullptr)) {
+void RestoreMouseState(int s, const UnityMouseState& prevItem) {
+    if (!IsSecondarySession(s)) return;
+    void* mouse = secondaryKeyboards[s].mouse ? viewApi.target(secondaryKeyboards[s].mouse) : nullptr;
+    if (!mouse || !mouseApiReady || !keyboardApiReady || !keyboardApi.activeDevice(mouse, nullptr)) {
         return;
     }
-    const auto courants = LitPeripheriquesCourants();
-    auto& evenement = sourisSecondaires[s].evenement;
-    evenement.etat = precedent;
-    apiClavier.tempsEvenement(&evenement, apiClavier.tempsEntrees(nullptr), nullptr);
+    const auto currDevices = ReadCurrentDevices();
+    auto& evt = secondaryMice[s].evt;
+    evt.stateObj = prevItem;
+    keyboardApi.eventTime(&evt, keyboardApi.inputTime(nullptr), nullptr);
     __try {
-        apiClavier.appliqueEtat(souris, &evenement, 0, nullptr);
+        keyboardApi.applyState(mouse, &evt, 0, nullptr);
     } __finally {
-        FixePeripheriquesCourants(courants);
+        SetCurrentDevices(currDevices);
     }
 }
 
 
-bool PositionCarteSession(int s, Coordonnees3& position) {
-    if (!EstSessionSecondaire(s) || !mondes[s].affiche || !FocusCarteSession(s)) {
+bool SessionMapPosition(int s, Vec3& position) {
+    if (!IsSecondarySession(s) || !worlds[s].show || !SessionMapFocus(s)) {
         return false;
     }
-    const int trame = apiMonde.trame();
-    for (const auto& bouton : mondes[s].boutons) {
-        if (bouton.appui.Disponible(trame)) {
-            position = bouton.position;
+    const int frameCount = worldApi.frameCount();
+    for (const auto& mouseBtn : worlds[s].buttons) {
+        if (mouseBtn.pressed.Available(frameCount)) {
+            position = mouseBtn.position;
             return true;
         }
-        if (bouton.relache.Disponible(trame)) {
-            position = bouton.positionRelache;
+        if (mouseBtn.releaseFlag.Available(frameCount)) {
+            position = mouseBtn.releasePosition;
             return true;
         }
     }
-    if (mondes[s].pointeurSurInterface) {
+    if (worlds[s].pointerOverUi) {
         return false;
     }
-    return PositionFenetreSession(s, position);
+    return SessionWindowPosition(s, position);
 }
 
 
-void ActualiseSouris(int s) {
-    if (!EstSessionSecondaire(s)) return;
-    auto& m = mondes[s];
-    auto& cl = claviers[s];
-    auto& sou = sourisSecondaires[s];
-    const auto molette = m.molette;
-    m.molette = {};
-    void* souris = cl.souris ? vueApi.target(cl.souris) : nullptr;
-    if (!souris || !apiClavier.peripheriqueActif(souris, nullptr)) return;
-    void* clavier = cl.peripherique ? vueApi.target(cl.peripherique) : nullptr;
-    if (!PeripheriquesIsoles(s, clavier, souris)) {
-        LibereClavier(s, true);
+void UpdateMouse(int s) {
+    if (!IsSecondarySession(s)) return;
+    auto& m = worlds[s];
+    auto& cl = secondaryKeyboards[s];
+    auto& sou = secondaryMice[s];
+    const auto wheel = m.wheel;
+    m.wheel = {};
+    void* mouse = cl.mouse ? viewApi.target(cl.mouse) : nullptr;
+    if (!mouse || !keyboardApi.activeDevice(mouse, nullptr)) return;
+    void* keyboard = cl.device ? viewApi.target(cl.device) : nullptr;
+    if (!IsolatedDevices(s, keyboard, mouse)) {
+        ReleaseKeyboard(s, true);
         LogVerbose("input=mouse_pairing_reset");
         return;
     }
-    EtatSourisUnity etat{};
-    Coordonnees3 curseur{};
-    const bool terrain = PositionCarteSession(s, curseur);
-    etat.position = terrain ? Coordonnees2{curseur.x, curseur.y} : Coordonnees2{-1.0f, -1.0f};
-    const auto& precedent = sou.evenement.etat;
-    if (terrain && sou.positionConnue) {
-        etat.delta = {etat.position.x - precedent.position.x, etat.position.y - precedent.position.y};
+    UnityMouseState stateObj{};
+    Vec3 iterCursor{};
+    const bool terrain = SessionMapPosition(s, iterCursor);
+    stateObj.position = terrain ? Vec2{iterCursor.x, iterCursor.y} : Vec2{-1.0f, -1.0f};
+    const auto& prevItem = sou.evt.stateObj;
+    if (terrain && sou.positionKnown) {
+        stateObj.delta = {stateObj.position.x - prevItem.position.x, stateObj.position.y - prevItem.position.y};
     }
-    sou.positionConnue = terrain;
-    if (FocusCarteSession(s) && m.affiche) {
-        etat.molette = molette;
+    sou.positionKnown = terrain;
+    if (SessionMapFocus(s) && m.show) {
+        stateObj.wheel = wheel;
         if (terrain) {
-            const int trame = apiMonde.trame();
-            for (size_t i = 0; i < m.boutons.size(); ++i) {
-                if (m.boutons[i].Maintenu(trame)) etat.boutons |= static_cast<std::uint16_t>(1u << i);
+            const int frameCount = worldApi.frameCount();
+            for (size_t i = 0; i < m.buttons.size(); ++i) {
+                if (m.buttons[i].Held(frameCount)) stateObj.buttons |= static_cast<std::uint16_t>(1u << i);
             }
-            etat.clics = etat.boutons ? 1 : 0;
+            stateObj.clicks = stateObj.buttons ? 1 : 0;
         }
     }
-    if (etat.position.x == precedent.position.x && etat.position.y == precedent.position.y
-        && etat.delta.x == precedent.delta.x && etat.delta.y == precedent.delta.y
-        && etat.molette.x == precedent.molette.x && etat.molette.y == precedent.molette.y
-        && etat.boutons == precedent.boutons) return;
-    const auto courants = LitPeripheriquesCourants();
-    auto& evenement = sou.evenement;
-    evenement.etat = etat;
-    apiClavier.tempsEvenement(&evenement, apiClavier.tempsEntrees(nullptr), nullptr);
+    if (stateObj.position.x == prevItem.position.x && stateObj.position.y == prevItem.position.y
+        && stateObj.delta.x == prevItem.delta.x && stateObj.delta.y == prevItem.delta.y
+        && stateObj.wheel.x == prevItem.wheel.x && stateObj.wheel.y == prevItem.wheel.y
+        && stateObj.buttons == prevItem.buttons) return;
+    const auto currDevices = ReadCurrentDevices();
+    auto& evt = sou.evt;
+    evt.stateObj = stateObj;
+    keyboardApi.eventTime(&evt, keyboardApi.inputTime(nullptr), nullptr);
     __try {
-        apiClavier.appliqueEtat(souris, &evenement, 0, nullptr);
+        keyboardApi.applyState(mouse, &evt, 0, nullptr);
     } __finally {
-        FixePeripheriquesCourants(courants);
+        SetCurrentDevices(currDevices);
     }
-    if (!sou.journaliseMolette && (etat.molette.x != 0.0f || etat.molette.y != 0.0f)) {
-        sou.journaliseMolette = true;
+    if (!sou.loggedWheel && (stateObj.wheel.x != 0.0f || stateObj.wheel.y != 0.0f)) {
+        sou.loggedWheel = true;
         LogVerbose("input=mouse_wheel_forwarded");
     }
 }
 
 
-void AppelleLecteurSouris(void* service, std::uintptr_t suivant, AppelSession appel, const void* original,
-                         const void* methode) {
-    if (appel == AppelSession::LitSourisGrille) {
-        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, suivant, methode);
+void InvokeMouseReader(void* service, std::uintptr_t next, SessionCall call, const void* original,
+                         const void* methodInfo) {
+    if (call == SessionCall::ReadGridMouse) {
+        reinterpret_cast<void (*)(void*, std::uintptr_t, const void*)>(original)(service, next, methodInfo);
     } else {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methode);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(service, methodInfo);
     }
 }
 
 
-void AppelSourisCarte(void* service, std::uintptr_t suivant, AppelSession appel, const void* original,
-                     const void* methode) {
-    if (!service || mainThread != GetCurrentThreadId() || !MondeSecondaireActif()) {
-        AppelleLecteurSouris(service, suivant, appel, original, methode);
+void HandleMapMouse(void* service, std::uintptr_t next, SessionCall call, const void* original,
+                     const void* methodInfo) {
+    if (!service || mainThread != GetCurrentThreadId() || !IsSecondaryWorldActive()) {
+        InvokeMouseReader(service, next, call, original, methodInfo);
         return;
     }
-    const int s = SessionDuServiceCarte(appel == AppelSession::LitSourisGrille ? apiCarte.cellules : apiCarte.curseur,
+    const int s = SessionFromMapService(call == SessionCall::ReadGridMouse ? mapApi.cells : mapApi.iterCursor,
                                         service);
-    if (!EstSessionValide(s)) {
-        AppelleLecteurSouris(service, suivant, appel, original, methode);
+    if (!IsValidSession(s)) {
+        InvokeMouseReader(service, next, call, original, methodInfo);
         return;
     }
     // Only the foreground view controls the shared DofusCursor layers.
-    const int focus = SessionFenetrePremierPlan();
-    if (appel == AppelSession::LitSourisCurseur && focus >= 0 && s != focus) {
+    const int focus = ForegroundWindowSession();
+    if (call == SessionCall::ReadCursorMouse && focus >= 0 && s != focus) {
         return;
     }
-    const auto avant = EntreContexteVisuel(s);
+    const auto prevVal = EnterVisualContext(s);
     __try {
-        if (EstSessionSecondaire(s) && claviers[s].souris && !sourisSecondaires[s].journaliseLecture
-            && sourisSecondaires[s].positionConnue) {
-            sourisSecondaires[s].journaliseLecture = true;
+        if (IsSecondarySession(s) && secondaryKeyboards[s].mouse && !secondaryMice[s].loggedRead
+            && secondaryMice[s].positionKnown) {
+            secondaryMice[s].loggedRead = true;
             LogVerbose("input=mouse_map_read_active");
         }
-        AppelleLecteurSouris(service, suivant, appel, original, methode);
+        InvokeMouseReader(service, next, call, original, methodInfo);
         // InteractiveCellManager just consumed any pending map press/release for this frame.
         // Immediately flush queued shortcuts (e.g. F1, next spell) once the click barrier clears.
-        if (appel == AppelSession::LitSourisGrille && EstSessionSecondaire(s) && vues[s].textureHandle
-            && (vues[s].nombreEntrees > 0 || claviers[s].nombreTouches > 0)
-            && !AClicCarteEnAttente(s)) {
-            ActualiseEntreesFenetre(s);
-            if (apiClavierPrete) ActualiseSouris(s);
+        if (call == SessionCall::ReadGridMouse && IsSecondarySession(s) && views[s].textureHandle
+            && (views[s].inputEventCount > 0 || secondaryKeyboards[s].keyCount > 0)
+            && !HasPendingMapClick(s)) {
+            UpdateWindowInput(s);
+            if (keyboardApiReady) UpdateMouse(s);
         }
     } __finally {
-        QuitteContexteVisuel(avant);
+        LeaveVisualContext(prevVal);
     }
 }
 
 
-void AppelNotifieChangementPeripheriqueEntree(void* peripherique, int changement, const void* original,
-                                             const void* methode) {
+void HandleInputDeviceChangeNotification(void* device, int change, const void* original,
+                                             const void* methodInfo) {
     if (ShouldSkipPrivateDeviceChangeNotification(
-            GetCurrentThreadId() == mainThread, ajoutPeripheriquePriveEnCours, changement)) {
-        static bool journalise = false;
-        if (!journalise) {
-            journalise = true;
+            GetCurrentThreadId() == mainThread, addingPrivateDeviceInProgress, change)) {
+        static bool log = false;
+        if (!log) {
+            log = true;
             LogVerbose("input=private_device_notification_skipped");
         }
         return;
     }
-    reinterpret_cast<void (*)(void*, int, const void*)>(original)(peripherique, changement, methode);
+    reinterpret_cast<void (*)(void*, int, const void*)>(original)(device, change, methodInfo);
 }
 
 #endif // DOFUS_SHARED_ENGINE

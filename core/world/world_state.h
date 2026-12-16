@@ -12,414 +12,414 @@ namespace shared_engine {
 #ifdef DOFUS_SHARED_ENGINE
 
 // Scene, PhysicsScene and ManagedSpanWrapper layouts for the target build.
-using SceneUnity = std::int32_t;
-struct ScenePhysique { std::uint32_t index, version; };
-struct NomSceneUnity { const wchar_t* texte; std::int32_t longueur; };
-static_assert(sizeof(ScenePhysique) == 8 && sizeof(NomSceneUnity) == 16);
+using UnityScene = std::int32_t;
+struct PhysicsScene { std::uint32_t index, version; };
+struct UnitySceneName { const wchar_t* text; std::int32_t lenVal; };
+static_assert(sizeof(PhysicsScene) == 8 && sizeof(UnitySceneName) == 16);
 
-struct ApiMonde {
+struct WorldApi {
     void* (*resolveIcall)(const char*);
-    int (*longueurChaine)(void*);
-    std::uint32_t (*tailleTableau)(void*);
-    std::uint32_t (*enteteTableau)();
-    void* classeRendu;
-    void* champRendu;
-    void* champPointeurNatif;
-    void* classeRenderer;
-    bool (*sceneValide)(SceneUnity*, const void*);
-    bool (*sceneChargee)(SceneUnity*, const void*);
-    SceneUnity (*sceneActive)(const void*);
-    void* (*dechargeScene)(SceneUnity, int, const void*);
-    void* (*dechargeAssetsInutilises)(const void*);
-    void (*collecteGc)(int);
-    void (*deplaceObjet)(void*, SceneUnity, const void*);
-    SceneUnity (*sceneObjet)(void*, const void*);
-    int (*coucheObjet)(void*, const void*);
-    void (*affecteCoucheObjet)(void*, int, const void*);
-    void* classeListeObjets;
-    const void* constructeurListeObjets;
+    int (*getStringLength)(void*);
+    std::uint32_t (*arrayLength)(void*);
+    std::uint32_t (*arrayHeaderBytes)();
+    void* renderClass;
+    void* renderField;
+    void* nativePtrField;
+    void* rendererClass;
+    bool (*isSceneValid)(UnityScene*, const void*);
+    bool (*isSceneLoaded)(UnityScene*, const void*);
+    UnityScene (*activeScene)(const void*);
+    void* (*unloadScene)(UnityScene, int, const void*);
+    void* (*unloadUnusedAssets)(const void*);
+    void (*gcCollect)(int);
+    void (*moveObjectToScene)(void*, UnityScene, const void*);
+    UnityScene (*objectScene)(void*, const void*);
+    int (*getObjectLayer)(void*, const void*);
+    void (*setObjectLayer)(void*, int, const void*);
+    void* objectListClass;
+    const void* objectListCtor;
     const void* clearRootList;
-    void* champItemsListe;
-    void* champTailleListe;
-    void (*racinesScene)(SceneUnity*, void*, const void*);
-    SceneUnity (*sceneCamera)(void*, const void*);
-    void (*affecteSceneCamera)(void*, SceneUnity, const void*);
-    int (*masqueCamera)(void*, const void*);
-    void (*affecteMasqueCamera)(void*, int, const void*);
-    int (*nombreCameras)(const void*);
-    void* (*toutesCameras)(const void*);
-    void* (*premierComposantEnfant)(void*, void*, bool, const void*);
-    void* (*objetsRendus)(void*, void*, bool, const void*);
-    void* (*objetsRendusDansListe)(void*, void*, bool, bool, bool, bool, void*, const void*);
-    void* classeListeComposants;
-    const void* constructeurListeComposants;
-    const void* videListeComposants;
-    void* champItemsListeComposants;
-    void* champTailleListeComposants;
-    void* (*objetComposant)(void*, const void*);
-    ScenePhysique (*physiqueParDefaut)(const void*);
-    void* (*capturePointeur)(void*, int, const void*);
-    void* (*racineDocument)(void*, const void*);
-    void* (*racinePanneau)(void*, const void*);
-    void* (*choisitElement)(void*, Coordonnees2, int, const void*);
-    void* (*parentVisuel)(void*, const void*);
-    RectangleUnity (*limitesElement)(void*, const void*);
-    int (*modeSelection)(void*, const void*);
-    void* classeVisuel;
-    void (*creeScene)(const NomSceneUnity*, const int*, SceneUnity*);
-    void (*litPhysique)(const SceneUnity*, ScenePhysique*);
-    bool (*physiqueValide)(const ScenePhysique*);
-    void (*simule)(const ScenePhysique*, float, int, int);
-    int (*trame)();
-    double (*tempsPhysique)();
-    float (*pasPhysique)();
-    bool (*arrierePlan)();
-    void (*setArrierePlan)(bool);
-    void* icallSceneCamera;
-    std::uint64_t (*masqueSceneObjet)(void*);
+    void* listItemsField;
+    void* listSizeField;
+    void (*getSceneRoots)(UnityScene*, void*, const void*);
+    UnityScene (*getCameraScene)(void*, const void*);
+    void (*setCameraScene)(void*, UnityScene, const void*);
+    int (*getCameraCullingMask)(void*, const void*);
+    void (*setCameraCullingMask)(void*, int, const void*);
+    int (*cameraCount)(const void*);
+    void* (*getAllCameras)(const void*);
+    void* (*getFirstChildComponent)(void*, void*, bool, const void*);
+    void* (*getRenderersInChildren)(void*, void*, bool, const void*);
+    void* (*getRenderersInChildrenList)(void*, void*, bool, bool, bool, bool, void*, const void*);
+    void* componentListClass;
+    const void* componentListCtor;
+    const void* clearComponentList;
+    void* componentListItemsField;
+    void* componentListSizeField;
+    void* (*componentGameObject)(void*, const void*);
+    PhysicsScene (*defaultPhysicsScene)(const void*);
+    void* (*pointerCaptured)(void*, int, const void*);
+    void* (*documentRootElement)(void*, const void*);
+    void* (*panelRootElement)(void*, const void*);
+    void* (*pickElement)(void*, Vec2, int, const void*);
+    void* (*visualElementParent)(void*, const void*);
+    UnityRect (*elementWorldBound)(void*, const void*);
+    int (*selectionMode)(void*, const void*);
+    void* visualClass;
+    void (*createScene)(const UnitySceneName*, const int*, UnityScene*);
+    void (*getPhysicsScene)(const UnityScene*, PhysicsScene*);
+    bool (*isPhysicsSceneValid)(const PhysicsScene*);
+    void (*simulatePhysics)(const PhysicsScene*, float, int, int);
+    int (*frameCount)();
+    double (*physicsAccumulator)();
+    float (*physicsStep)();
+    bool (*background)();
+    void (*setRunInBackground)(bool);
+    void* cameraSceneIcall;
+    std::uint64_t (*getObjectSceneMask)(void*);
 };
 
-struct ImpulsionCarte {
-    int trameReception{-1};
-    int trameLecture{-1};
+struct MapButtonPulse {
+    int receivedFrame{-1};
+    int readFrame{-1};
 
-    constexpr bool Disponible(int trame) const {
-        if (trameReception < 0) return false;
-        if (trameLecture >= 0) return trameLecture == trame;
-        return trame == trameReception || (trame > 0 && trame - 1 == trameReception);
+    constexpr bool Available(int frameCount) const {
+        if (receivedFrame < 0) return false;
+        if (readFrame >= 0) return readFrame == frameCount;
+        return frameCount == receivedFrame || (frameCount > 0 && frameCount - 1 == receivedFrame);
     }
 
-    constexpr bool Lire(int trame) {
-        if (!Disponible(trame)) return false;
-        trameLecture = trame;
+    constexpr bool Read(int frameCount) {
+        if (!Available(frameCount)) return false;
+        readFrame = frameCount;
         return true;
     }
 };
 
-struct BoutonCarte {
-    ImpulsionCarte appui;
-    ImpulsionCarte relache;
-    Coordonnees3 position;
-    Coordonnees3 positionRelache;
-    bool enfonce;
+struct MapButton {
+    MapButtonPulse pressed;
+    MapButtonPulse releaseFlag;
+    Vec3 position;
+    Vec3 releasePosition;
+    bool isDown;
 
-    void Presse(int trame, Coordonnees3 positionAppui) {
-        enfonce = true;
-        appui = {trame, -1};
-        relache = {};
-        position = positionAppui;
-        positionRelache = positionAppui;
+    void Pressed(int frameCount, Vec3 pressPosition) {
+        isDown = true;
+        pressed = {frameCount, -1};
+        releaseFlag = {};
+        position = pressPosition;
+        releasePosition = pressPosition;
     }
 
-    void Relache(int trame) {
-        Relache(trame, position);
+    void Release(int frameCount) {
+        Release(frameCount, position);
     }
 
-    void Relache(int trame, Coordonnees3 posRelache) {
-        if (!enfonce) return;
-        enfonce = false;
-        relache = {trame, -1};
-        positionRelache = posRelache;
+    void Release(int frameCount, Vec3 releasePos) {
+        if (!isDown) return;
+        isDown = false;
+        releaseFlag = {frameCount, -1};
+        releasePosition = releasePos;
     }
 
-    bool Maintenu(int trame) const {
-        return enfonce || (relache.Disponible(trame) && appui.Disponible(trame));
+    bool Held(int frameCount) const {
+        return isDown || (releaseFlag.Available(frameCount) && pressed.Available(frameCount));
     }
 
-    bool LitRelache(int trame) {
+    bool ReadRelease(int frameCount) {
         // The grid checks presses first. Deliver a quick release on a separate Update.
-        if (appui.Disponible(trame)) {
-            if (relache.Disponible(trame)) relache.trameReception = trame;
+        if (pressed.Available(frameCount)) {
+            if (releaseFlag.Available(frameCount)) releaseFlag.receivedFrame = frameCount;
             return false;
         }
-        return relache.Lire(trame);
+        return releaseFlag.Read(frameCount);
     }
 
-    bool EnAttenteLecture(int trame) const {
-        const bool appuiEnAttente = appui.trameReception >= 0 && appui.trameLecture < 0
-            && appui.Disponible(trame);
-        const bool relacheEnAttente = relache.trameReception >= 0 && relache.trameLecture < 0
-            && relache.Disponible(trame);
-        return appuiEnAttente || relacheEnAttente;
+    bool PendingRead(int frameCount) const {
+        const bool pressPending = pressed.receivedFrame >= 0 && pressed.readFrame < 0
+            && pressed.Available(frameCount);
+        const bool releasePending = releaseFlag.receivedFrame >= 0 && releaseFlag.readFrame < 0
+            && releaseFlag.Available(frameCount);
+        return pressPending || releasePending;
     }
 };
 
-struct RenduSession {
-    SceneUnity scene;
-    SceneUnity sceneCameraAppliquee;
-    SceneUnity sceneCameraInitiale;
-    SceneUnity layerSweepScene;
+struct SessionRender {
+    UnityScene scene;
+    UnityScene cameraSceneApplied;
+    UnityScene initialCameraScene;
+    UnityScene layerSweepScene;
     ULONGLONG nextLayerSweep;
     std::uint32_t nextLayerRoot;
-    int masqueCameraInitial;
+    int initialCameraMask;
     void* camera;
-    void* proprietaireCarte;
-    bool sceneAffectee;
-    bool masqueInitialConnu;
+    void* mapOwner;
+    bool sceneAssigned;
+    bool initialMaskKnown;
 };
 
-struct MondeSecondaire {
-    ScenePhysique physique;
-    bool cree;
-    bool affiche;
-    bool journalise;
-    bool journaliseIsolationCouches;
-    bool couchesASynchroniser;
-    bool restaureArrierePlan;
-    void* typeRenderer;
-    void* typeCanvas;
-    void* typeDocument;
-    void* listeRacinesScene;
-    std::array<void*, 64> racines;
-    std::array<BoutonCarte, 3> boutons;
-    Coordonnees2 molette;
-    bool pointeurSurInterface;
-    double tempsPhysique;
-    ULONGLONG prochainControle;
-    unsigned dernieresRacinesB;
-    unsigned derniersRenderersB;
+struct SecondaryWorld {
+    PhysicsScene physicsScene;
+    bool created;
+    bool show;
+    bool log;
+    bool loggedLayerIsolation;
+    bool layersToSync;
+    bool restoreRunInBackground;
+    void* rendererType;
+    void* canvasType;
+    void* documentType;
+    void* sceneRootsList;
+    std::array<void*, 64> rootsList;
+    std::array<MapButton, 3> buttons;
+    Vec2 wheel;
+    bool pointerOverUi;
+    double physicsAccumulator;
+    ULONGLONG nextCheckMs;
+    unsigned lastSecondaryRoots;
+    unsigned lastSecondaryRenderers;
 };
 
-inline ApiMonde apiMonde{};
-inline std::array<MondeSecondaire, MAX_SESSIONS> mondes{};
-inline std::array<RenduSession, MAX_SESSIONS> rendusSessions{};
-inline void* typeRendererPartage = nullptr;
-inline void* typeCanvasPartage = nullptr;
-inline void* typeDocumentPartage = nullptr;
-inline void* listeRacinesScenePartagee = nullptr;
-inline bool restaureArrierePlanPartage = false;
-inline bool tuilesCombatAASynchroniser = false;
-inline std::uint64_t masqueCullingSceneA = 0;
-inline bool parentTuilesBObserve = false;
-inline bool conteneursCarteBObserves = false;
-inline bool apiMondePrete = false;
+inline WorldApi worldApi{};
+inline std::array<SecondaryWorld, MAX_SESSIONS> worlds{};
+inline std::array<SessionRender, MAX_SESSIONS> sessionRenders{};
+inline void* sharedRendererType = nullptr;
+inline void* sharedCanvasType = nullptr;
+inline void* sharedDocumentType = nullptr;
+inline void* sharedSceneRootsList = nullptr;
+inline bool sharedRestoreRunInBackground = false;
+inline bool hostCombatTilesToSync = false;
+inline std::uint64_t hostSceneCullingMask = 0;
+inline bool secondaryTilesParentObserved = false;
+inline bool secondaryMapContainersObserved = false;
+inline bool worldApiReady = false;
 
-inline bool MondeSecondaireActif() {
+inline bool IsSecondaryWorldActive() {
     for (int s = 1; s < MAX_SESSIONS; ++s) {
-        if (mondes[s].cree) return true;
+        if (worlds[s].created) return true;
     }
     return false;
 }
 
-struct ApiFabriqueEntites {
-    void* classeEntites;
-    void* classeSolvers;
-    void* classeOptions;
-    void* classeWs;
-    void* classeYh;
-    void* classeTn;
-    void* classeApparences;
-    void* classeGwn;
-    void* classeGwm;
-    void* classeEvs;
-    void* classeObjet;
-    void* champBusInit;
-    void* champServicePopulation;
-    void* champBusPopulation;
-    void* champObjetEntite;
-    void* champJoueurApparences;
-    void* champContextePopulation;
-    void* champRegistreEvs;
-    void* champRegistreCompositeur;
-    void* classeExceptionNulle;
-    const void* methodePopulation;
-    const void* methodeIdJoueur;
-    const void* methodeApparenceJoueur;
-    const void* methodeRegistreInfos;
-    const void* methodeRegistreActeurs;
-    const void* methodeInfoParId;
-    const void* methodeActeurParId;
-    const void* methodeApparence;
-    std::array<void*, 3> dependancesPopulation;
+struct EntityFactoryApi {
+    void* entitiesClass;
+    void* solversClass;
+    void* optionsClass;
+    void* wsClass;
+    void* yhClass;
+    void* tnClass;
+    void* looksClass;
+    void* gwnClass;
+    void* gwmClass;
+    void* evsClass;
+    void* objectClass;
+    void* initBusField;
+    void* populationServiceField;
+    void* populationBusField;
+    void* entityObjectField;
+    void* looksPlayerField;
+    void* populationContextField;
+    void* evsRegistryField;
+    void* compositorRegistryField;
+    void* nullRefExceptionClass;
+    const void* populateMethod;
+    const void* playerIdMethod;
+    const void* playerLookMethod;
+    const void* infosRegistryMethod;
+    const void* actorsRegistryMethod;
+    const void* infoByIdMethod;
+    const void* actorByIdMethod;
+    const void* lookMethod;
+    std::array<void*, 3> populationDependencies;
     // Per-session statics for entity factories, solvers, effects and appearances.
     std::array<void*, 19> references;
     // Slot 0 holds actor converters and slot 1 holds the associated factory registry.
-    std::array<void*, 2> convertisseurs;
-    std::array<void*, 2> bornes;
-    void (*ecritStatique)(void*, void*);
-    void (*initialiseEntites)(void*, void*, void*, const void*);
-    void (*initialiseSolveurs)(void*, void*, const void*);
-    void (*populationOriginale)(void*, void*, const void*);
-    void* (*apparenceCache)(void*, std::int64_t, const void*);
-    void* (*copieApparence)(void*, const void*);
-    std::int64_t (*idEntite)(void*, const void*);
-    const void* (*methodeVirtuelle)(void*, const void*);
-    void* (*deballe)(void*);
+    std::array<void*, 2> previousConverters;
+    std::array<void*, 2> tileBounds;
+    void (*writeStatic)(void*, void*);
+    void (*initEntities)(void*, void*, void*, const void*);
+    void (*initSolvers)(void*, void*, const void*);
+    void (*originalPopulate)(void*, void*, const void*);
+    void* (*cachedLook)(void*, std::int64_t, const void*);
+    void* (*copyLook)(void*, const void*);
+    std::int64_t (*entityId)(void*, const void*);
+    const void* (*virtualMethod)(void*, const void*);
+    void* (*unbox)(void*);
 };
 
-struct EtatFabriqueEntites {
+struct EntityFactoryState {
     void* references;
-    std::array<std::int32_t, 2> bornes;
+    std::array<std::int32_t, 2> tileBounds;
 };
 
-inline ApiFabriqueEntites apiFabriqueEntites{};
-inline std::array<EtatFabriqueEntites, MAX_SESSIONS> fabriquesEntites{};
-inline std::array<void*, MAX_SESSIONS> convertisseursActeurs{};
-inline bool apiFabriqueEntitesPrete = false;
-inline bool reprisePopulationPrete = false;
-inline int fabriqueEntitesActive = 0;
-inline int convertisseursActeursActif = 0;
-inline std::array<bool, MAX_SESSIONS> fabriqueInitialisee{};
-inline bool convertisseursBObserves = false;
-inline std::array<bool, MAX_SESSIONS> populationObservee{};
-inline bool creationActeurAObservee = false;
-inline bool acteurAPresentDansBObserve = false;
-inline bool appuiCarteAObserve = false;
-inline bool appuiCarteBObserve = false;
-inline bool appuiSolBObserve = false;
-inline bool appuiBRetenuParInterfaceObserve = false;
-inline bool entiteEtrangereObservee = false;
-inline std::array<bool, MAX_SESSIONS> exceptionPopulationObservee{};
-inline std::array<bool, MAX_SESSIONS> repriseSansApparenceObservee{};
-inline bool apparenceLocaleRecuperee = false;
+inline EntityFactoryApi entityFactoryApi{};
+inline std::array<EntityFactoryState, MAX_SESSIONS> entityFactories{};
+inline std::array<void*, MAX_SESSIONS> actorConverters{};
+inline bool entityFactoryApiReady = false;
+inline bool populationResumeReady = false;
+inline int activeEntityFactorySession = 0;
+inline int activeActorConvertersSession = 0;
+inline std::array<bool, MAX_SESSIONS> factoryInitialized{};
+inline bool secondaryConvertersObserved = false;
+inline std::array<bool, MAX_SESSIONS> populationObserved{};
+inline bool hostActorCreationObserved = false;
+inline bool hostActorInSecondaryObserved = false;
+inline bool hostMapPressObserved = false;
+inline bool secondaryMapPressObserved = false;
+inline bool secondaryGroundPressObserved = false;
+inline bool secondaryPressBlockedByUiObserved = false;
+inline bool foreignEntityObserved = false;
+inline std::array<bool, MAX_SESSIONS> populationExceptionObserved{};
+inline std::array<bool, MAX_SESSIONS> resumeWithoutLookObserved{};
+inline bool localLookRecovered = false;
 
-struct PopulationEntiteEnCours {
+struct IsEntityPopulationInProgress {
     void* service;
-    void* entite;
-    void* sourceApparence;
-    bool apparenceAbsente;
+    void* entity;
+    void* lookSource;
+    bool lookMissing;
 };
-inline thread_local PopulationEntiteEnCours* populationEntiteEnCours = nullptr;
+inline thread_local IsEntityPopulationInProgress* entityPopulationInProgress = nullptr;
 
-struct EntiteEnAttente {
+struct PendingEntity {
     void* population;
-    void* entite;
-    void* apparences;
+    void* entity;
+    void* looks;
     std::int64_t id;
     ULONGLONG expiration;
     int session;
 };
-inline std::vector<EntiteEnAttente> entitesEnAttente;
-inline ULONGLONG prochaineReprisePopulation = 0;
-inline std::array<bool, MAX_SESSIONS> attentePopulationObservee{};
-inline std::array<bool, MAX_SESSIONS> rattrapagePopulationObserve{};
+inline std::vector<PendingEntity> pendingEntities;
+inline ULONGLONG nextPopulationResumeMs = 0;
+inline std::array<bool, MAX_SESSIONS> populationWaitObserved{};
+inline std::array<bool, MAX_SESSIONS> populationCatchupObserved{};
 
-inline bool resetAggroEvhObserve = false;
-inline bool resetIconesEwmObserve = false;
+inline bool evhAggroResetObserved = false;
+inline bool ewmIconsResetObserved = false;
 
-inline void* parentsTuilesSessions = nullptr;
-inline std::array<std::uint8_t, MAX_SESSIONS> dragCameraSessions{};
-inline int etatCarteStatiqueActif = 0;
+inline void* sessionTileParents = nullptr;
+inline std::array<std::uint8_t, MAX_SESSIONS> sessionCameraDrag{};
+inline int activeStaticMapSession = 0;
 
 template <typename T>
-bool LieAppelUnity(const char* nom, T& fonction) {
-    void* adresse = apiMonde.resolveIcall(nom);
-    static_assert(sizeof(adresse) == sizeof(fonction));
-    std::memcpy(&fonction, &adresse, sizeof(fonction));
-    return adresse != nullptr;
+bool BindUnityCall(const char* nameStr, T& func) {
+    void* address = worldApi.resolveIcall(nameStr);
+    static_assert(sizeof(address) == sizeof(func));
+    std::memcpy(&func, &address, sizeof(func));
+    return address != nullptr;
 }
 
-inline bool LieApiRenduArrierePlan() {
-    return apiMonde.resolveIcall
-        && (apiMonde.arrierePlan || LieAppelUnity("UnityEngine.Application::get_runInBackground", apiMonde.arrierePlan))
-        && (apiMonde.setArrierePlan || LieAppelUnity("UnityEngine.Application::set_runInBackground", apiMonde.setArrierePlan));
+inline bool BindBackgroundRenderApi() {
+    return worldApi.resolveIcall
+        && (worldApi.background || BindUnityCall("UnityEngine.Application::get_runInBackground", worldApi.background))
+        && (worldApi.setRunInBackground || BindUnityCall("UnityEngine.Application::set_runInBackground", worldApi.setRunInBackground));
 }
 
-inline bool reprisePopulationEnCours = false;
+inline bool populationResumeInProgress = false;
 
-void MaintientCameraSecondaireActive(int s);
+void MaintainSecondaryCameraActive(int s);
 
-bool LieApiMonde(HMODULE jeu);
+bool BindWorldApi(HMODULE gameModule);
 
-bool LieApiFabriqueEntites(HMODULE jeu);
-bool LieReprisePopulation();
+bool BindEntityFactoryApi(HMODULE gameModule);
+bool BindPopulationResume();
 
-int SessionDeScene(SceneUnity scene);
+int SessionFromScene(UnityScene scene);
 
-void** DonneesReferencesFabrique(void* tableau);
-void LibereEntiteEnAttente(const EntiteEnAttente& entree);
+void** FactoryReferenceSlots(void* arrObj);
+void ReleasePendingEntity(const PendingEntity& entryItem);
 
-void LibereConvertisseursActeurs(int s = -1);
-bool PrepareConvertisseursActeurs(int s);
-void ChangeConvertisseursActeurs(int compte);
-void LibereFabriquesEntites(int s = -1);
-bool PrepareFabriqueEntites(int s);
-void ChangeFabriqueEntites(int compte);
+void ReleaseActorConverters(int s = -1);
+bool PrepareActorConverters(int s);
+void SwitchActorConverters(int accountSlot);
+void ReleaseEntityFactories(int s = -1);
+bool PrepareEntityFactory(int s);
+void SwitchEntityFactory(int accountSlot);
 
-void AppelMiseAJourCombatInput(void* controleur, const void* original, const void* methode);
+void HandleUpdateCombatInput(void* controller, const void* original, const void* methodInfo);
 
-void AppelActivationElementSol(void* element, const void* original, const void* methode);
-void AppelAutomateFlecheBordure(void* automate, const void* original, const void* methode);
+void HandleGroundElementActivation(void* element, const void* original, const void* methodInfo);
+void HandleBorderArrowStateMachine(void* stateMachine, const void* original, const void* methodInfo);
 
-void AppelAutomateCombat(void* automate, AppelSession appel, const void* original, const void* methode);
-void AppelAutomateSequenceurGph(void* automate, const void* original, const void* methode);
-int SessionDeSelectionCellules(void* selection);
-void AppelSelectionCellules(void* selection, void* cellules, AppelSession appel, const void* original, const void* methode);
+void HandleCombatStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo);
+void HandleGphSequencerStateMachine(void* stateMachine, const void* original, const void* methodInfo);
+int SessionFromCellSelection(void* selection);
+void HandleCellSelection(void* selection, void* cells, SessionCall call, const void* original, const void* methodInfo);
 
-void AppelAutomateApparitionJoueurFdn(void* automate, const void* original, const void* methode);
+void HandlePlayerSpawnStateMachineFdn(void* stateMachine, const void* original, const void* methodInfo);
 
-std::uintptr_t AppelEffetSortEal(void* parametres, void* contexte, const void* original, const void* methode);
-void AppelDemarreRegenVieHh(void* service, std::uint32_t taux, const void* original, const void* methode);
-void AppelAutomateRegenVieHh(void* automate, const void* original, const void* methode);
-void AppelAutomateEntites(void* automate, AppelSession appel, const void* original, const void* methode);
+std::uintptr_t HandleSpellEffectEal(void* parameters, void* context, const void* original, const void* methodInfo);
+void HandleStartHealthRegenHh(void* service, std::uint32_t sampleRate, const void* original, const void* methodInfo);
+void HandleHealthRegenStateMachineHh(void* stateMachine, const void* original, const void* methodInfo);
+void HandleEntityStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo);
 
-void AppelResetEntitesEvh(void* service, const void* original, const void* methode);
-void AppelResetIconesEwm(void* service, const void* original, const void* methode);
-std::uintptr_t AppelCreeConteneurIconeEntite(void* parent, const void* original, const void* methode);
+void HandleResetEvhEntities(void* service, const void* original, const void* methodInfo);
+void HandleResetEwmIcons(void* service, const void* original, const void* methodInfo);
+std::uintptr_t HandleCreateEntityIconContainer(void* parent, const void* original, const void* methodInfo);
 
-void SynchroniseDonneesCameraUrp(void* cameraSrc, void* cameraDst, int s);
-void IsoleVolumeCameraPrincipale(void* cameraA);
-void RejoueGlobalesShaderSession(void* camera, int s);
+void SyncUrpCameraData(void* cameraSrc, void* cameraDst, int s);
+void IsolateHostCameraVolume(void* hostCamera);
+void ReplaySessionShaderGlobals(void* camera, int s);
 
-void AppelDemarreIconesEntites(void* service, const void* original, const void* methode);
-std::uintptr_t AppelCreeIconeEntite(void* parent, void* fsm, void* fnx, const void* original, const void* methode);
+void HandleStartEntityIcons(void* service, const void* original, const void* methodInfo);
+std::uintptr_t HandleCreateEntityIcon(void* parent, void* fsm, void* fnx, const void* original, const void* methodInfo);
 
-void AppelInitialiseServiceTextesExu(void* automate, const void* original, const void* methode);
-void AppelMetAJourPostProcess(void* parametres, const void* original, const void* methode);
-void AppelGardeTexturesGlobalesTu(void* dict, void* tu, const void* original, const void* methode);
-std::uintptr_t AppelRecupereTexteFlottantExu(void* service, const void* original, const void* methode);
-void AppelAjouteComposantTexteStyle(void* element, const void* original, const void* methode);
+void HandleInitExuTextService(void* stateMachine, const void* original, const void* methodInfo);
+void HandlePostProcessUpdate(void* parameters, const void* original, const void* methodInfo);
+void HandleGuardTuGlobalTextures(void* dict, void* tu, const void* original, const void* methodInfo);
+std::uintptr_t HandleAcquireExuFloatingText(void* service, const void* original, const void* methodInfo);
+void HandleAddStyledTextComponent(void* element, const void* original, const void* methodInfo);
 
-void LibereFrustumSecondaire(int s);
-void ActualiseFrustum(int s);
+void ReleaseSecondaryFrustum(int s);
+void UpdateFrustum(int s);
 
-bool SceneDisponible(SceneUnity scene);
-bool MaintientSceneCamera(RenduSession& rendu, void* camera);
-void RelacheCameraScene(RenduSession& rendu, int s);
+bool IsSceneAvailable(UnityScene scene);
+bool MaintainCameraScene(SessionRender& render, void* camera);
+void ReleaseSceneCamera(SessionRender& render, int s);
 
-bool ExtraitOffsetsCullingScene(std::uint32_t& offsetCameraScene, std::uint32_t& offsetSceneHandle,
-                                std::uint32_t& offsetSceneMasque);
-bool IsoleMasqueSceneSecondaire(int s, void* cameraA, void* cameraB, SceneUnity sceneA, SceneUnity sceneB);
-bool VerifieMasquesObjetsDisjoints(int s, void* cameraA, void* objetSceneB);
+bool ExtractSceneCullingOffsets(std::uint32_t& cameraSceneOffset, std::uint32_t& sceneHandleOffset,
+                                std::uint32_t& sceneMaskOffset);
+bool IsolateSecondarySceneMask(int s, void* hostCamera, void* secondaryCamera, UnityScene hostScene, UnityScene secondaryScene);
+bool VerifyDisjointObjectMasks(int s, void* hostCamera, void* secondarySceneObject);
 
-bool OuvreMondeSecondaire(int s, void* cameraA);
-void FermeMondeSecondaire(int s);
-void AppliqueCoucheArbre(void* racine, int couche,
-                         unsigned* compteurRenderers = nullptr, unsigned* compteurCorriges = nullptr,
-                         bool inclutInactifs = true);
-bool LitRacinesScene(SceneUnity scene, void**& objets, std::uint32_t& nombre);
-unsigned RepareCouchesArbreSessionA(void* racine);
-void SynchroniseCouchesEntitesSecondaires(int sessionCible = SESSION_INDETERMINEE);
-void SynchroniseCouchesScenes(int firstReadyScene = SESSION_INDETERMINEE);
-void MaintientMasqueCamera(void* camera, int s);
-void AppelRenduCamera(void* contexte, void* camera, bool derniere, const void* original, const void* methode);
+bool OpenSecondaryWorld(int s, void* hostCamera);
+void CloseSecondaryWorld(int s);
+void ApplyLayerToHierarchy(void* rootNode, int layer,
+                         unsigned* rendererCount = nullptr, unsigned* fixedCount = nullptr,
+                         bool includeInactive = true);
+bool ReadSceneRoots(UnityScene scene, void**& objList, std::uint32_t& itemCount);
+unsigned RepairHostHierarchyLayers(void* rootNode);
+void SyncSecondaryEntityLayers(int targetSession = UNKNOWN_SESSION);
+void SyncSceneLayers(int firstReadyScene = UNKNOWN_SESSION);
+void MaintainCameraMask(void* camera, int s);
+void HandleCameraRender(void* context, void* camera, bool last, const void* original, const void* methodInfo);
 
-void ActualiseMondeSecondaire(int s);
+void UpdateSecondaryWorld(int s);
 
-std::uintptr_t AppelConvertisseursActeurs(void* argument, std::uintptr_t suivant, void* progression,
-                                          AppelSession appel, const void* original, const void* methode);
+std::uintptr_t HandleActorConverters(void* argument, std::uintptr_t next, void* progress,
+                                          SessionCall call, const void* original, const void* methodInfo);
 
-std::uintptr_t AppelMonde(void* argument, std::uintptr_t suivant, void* proprietaire, AppelSession appel,
-                         const void* original, const void* methode, void* troisieme);
+std::uintptr_t HandleWorldCall(void* argument, std::uintptr_t next, void* owner, SessionCall call,
+                         const void* original, const void* methodInfo, void* third);
 
-void RattacheRacinesEntitesSession(int s);
-void* ObjetDeLEntite(void* entite);
-void* GardeEntiteDeLaSession(void* entite, void* service);
-void RattacheEntiteSession(void* entite, void* service);
-std::uintptr_t AppelAvecFabriqueEntite(void* entite, std::uintptr_t parametre, AppelSession appel,
-                                       const void* original, const void* methode);
-void RecycleEntiteAvecFabrique(void* entite, const void* original, const void* methode);
-bool InitialiseFabriqueDepuisPopulation(int s, void* service);
-void* ApparenceJoueurCorrespondante(void* source, std::int64_t id);
-void* ResoutApparenceAvecCache(void* source, void* entite, const void* original, const void* methode);
-void DifferePopulation(void* population, void* entite, void* apparences, int s);
-bool PeupleEntiteDeLaCarte(void* receveur, void* service, void* entite, int s, const void* original, const void* methode);
-bool AppelRenduEntites(void* receveur, void* entite, AppelSession appel, const void* original, const void* methode);
+void AttachSessionEntityRoots(int s);
+void* EntityGameObject(void* entity);
+void* GuardSessionEntity(void* entity, void* service);
+void AttachEntityToSession(void* entity, void* service);
+std::uintptr_t HandleWithEntityFactory(void* entity, std::uintptr_t paramVal, SessionCall call,
+                                       const void* original, const void* methodInfo);
+void RecycleEntityWithFactory(void* entity, const void* original, const void* methodInfo);
+bool InitializeFactoryFromPopulation(int s, void* service);
+void* MatchingPlayerLook(void* source, std::int64_t id);
+void* ResolveLookWithCache(void* source, void* entity, const void* original, const void* methodInfo);
+void DeferPopulation(void* population, void* entity, void* looks, int s);
+bool PopulateMapEntity(void* receiver, void* service, void* entity, int s, const void* original, const void* methodInfo);
+bool HandleEntityRendering(void* receiver, void* entity, SessionCall call, const void* original, const void* methodInfo);
 
-bool GardePopulationEnAttente(const EntiteEnAttente& entree, ULONGLONG maintenant, unsigned& budget);
-void ActualisePopulationEnAttente();
-void* ConstruitAvecFabrique(void* service, std::uintptr_t entree, void* variante, void* valeurs,
-                            AppelSession appel, const void* original, const void* methode);
+bool GuardPendingPopulation(const PendingEntity& entryItem, ULONGLONG nowTick, unsigned& budget);
+void FlushPendingPopulation();
+void* BuildWithFactory(void* service, std::uintptr_t entryItem, void* variant, void* valList,
+                            SessionCall call, const void* original, const void* methodInfo);
 
 #endif // DOFUS_SHARED_ENGINE
 

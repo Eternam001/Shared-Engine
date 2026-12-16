@@ -2,10 +2,10 @@
 
 namespace shared_engine {
 
-int SessionFenetrePremierPlan();
-bool FenetreSecondaireAuPremierPlan();
-int NombreFenetresActives();
-void InvalideOcclusionFenetres();
+int ForegroundWindowSession();
+bool BringSecondaryWindowToFront();
+int ActiveWindowCount();
+void InvalidateWindowOcclusion();
 bool IsViewCovered(int slot);
 
 } // namespace shared_engine
