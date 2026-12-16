@@ -171,6 +171,49 @@ void AppelAutomateDragCarteUi(void* automate, const void* original, const void* 
 }
 
 
+void AppelAutomateColorPicker(void* automate, const void* original, const void* methode) {
+    if (GetCurrentThreadId() != mainThread || !apiInterfacePrete || !apiMondePrete || !automate) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        return;
+    }
+    // Unboxed ColorPicker.<UpdateMousePosition>d__19 stores <>4__this at +0x10.
+    // The loop awaits UniTask.NextFrame() outside any session context, then polls
+    // Mouse.current.leftButton.isPressed, Mouse.current.position, and Screen.width/height.
+    void* colorPicker = nullptr;
+    std::memcpy(&colorPicker, static_cast<const char*>(automate) + 0x10, sizeof(colorPicker));
+    void* panneau = (colorPicker && EstElementVisuel(colorPicker) && apiInterface.panneauVisuel)
+        ? apiInterface.panneauVisuel(colorPicker, nullptr) : nullptr;
+    const int s = panneau ? SessionDuPanneau(panneau) : 0;
+    if (!EstSessionSecondaire(s)) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+        return;
+    }
+    const auto avant = EntreContexteVisuel(s);
+    EtatSourisUnity etatSourisAvant{};
+    bool sourisTemporaire = false;
+    Coordonnees3 pos{};
+    if (PositionFenetreSession(s, pos)) {
+        sourisTemporaire = AppliqueEtatSourisTemporaire(
+            s, {pos.x, pos.y}, static_cast<std::uint16_t>(vues[s].boutonsWin32), etatSourisAvant);
+    } else if (vues[s].window) {
+        sourisTemporaire = AppliqueEtatSourisTemporaire(
+            s, {vues[s].dernierePositionWin32.x, HauteurVue(s) - 1.0f - vues[s].dernierePositionWin32.y},
+            static_cast<std::uint16_t>(vues[s].boutonsWin32), etatSourisAvant);
+    }
+    __try {
+        static bool colorPickerBObserve = false;
+        if (!colorPickerBObserve) {
+            colorPickerBObserve = true;
+            LogVerbose("ui=color_picker_isolated");
+        }
+        reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);
+    } __finally {
+        if (sourisTemporaire) RestaureEtatSouris(s, etatSourisAvant);
+        QuitteContexteVisuel(avant);
+    }
+}
+
+
 void AppelAutomateFocusMenuContextuel(void* automate, const void* original, const void* methode) {
     if (GetCurrentThreadId() != mainThread || !MondeSecondaireActif() || !apiInterfacePrete || !automate) {
         reinterpret_cast<void (*)(void*, const void*)>(original)(automate, methode);

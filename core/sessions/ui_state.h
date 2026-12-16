@@ -232,6 +232,7 @@ void AppelAutomatePopupQuantite(void* automate, bool positionnement, const void*
 std::uintptr_t AppelRacineDragAndDrop(void* manipulateur, const void* original, const void* methode);
 std::uintptr_t AppelRacineMenuContextuel(void* service, const void* original, const void* methode);
 void AppelAutomateDragCarteUi(void* automate, const void* original, const void* methode);
+void AppelAutomateColorPicker(void* automate, const void* original, const void* methode);
 void AppelAutomateFocusMenuContextuel(void* automate, const void* original, const void* methode);
 void AppelAutomateVue(void* automate, AppelSession appel, const void* original, const void* methode);
 

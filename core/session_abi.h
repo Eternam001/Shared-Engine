@@ -86,7 +86,7 @@ enum class AppelSession : unsigned {
     AutomateAttenteJetonRelogin, ConstructeurEcranAuthBdc,
     AjouteElementCarteUi, RafraichitMarqueursCarteUi,
     IgnoreReordonnancementCacheLru, NotifieChangementPeripheriqueEntree,
-    AfficheMinimapCarteUi, AfficheBanniereMinimap
+    AfficheMinimapCarteUi, AfficheBanniereMinimap, AutomateColorPicker
 };
 
 std::uintptr_t AppelOriginal(AppelSession appel, void* argument, std::uintptr_t suivant,

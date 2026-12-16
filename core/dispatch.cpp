@@ -217,6 +217,9 @@ std::uintptr_t AppelAvecSession(void* argument, std::uintptr_t suivant, void* pr
     case AppelSession::AutomateDragCarteUi:
         AppelAutomateDragCarteUi(argument, original, methode);
         return 0;
+    case AppelSession::AutomateColorPicker:
+        AppelAutomateColorPicker(argument, original, methode);
+        return 0;
     case AppelSession::AutomateFocusMenuContextuel:
         AppelAutomateFocusMenuContextuel(argument, original, methode);
         return 0;
