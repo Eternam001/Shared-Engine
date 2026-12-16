@@ -3,7 +3,9 @@
 #include "ui_state.h"
 #include "view_bindings.h"
 #include "input/input_state.h"
+#include "presentation/frame_rate_policy.h"
 #include "presentation/view_state.h"
+#include "presentation/win32_view.h"
 #include "world/map_state.h"
 #include "world/scene_layers.h"
 #include "world/world_state.h"
@@ -296,7 +298,7 @@ void AppelModeArrierePlanCarte(void* receveur, const void* original, const void*
             const int actuelle = vueApi.cadenceCible(nullptr);
             const int focus = SessionFenetrePremierPlan();
             if (EstSessionSecondaire(focus) && focus == dernierFocusCadence
-                && actuelle != 8 && actuelle != 30 && actuelle != 0) {
+                && !EstCadenceHorsFocusActive() && FrameRatePolicy::CanLearn(actuelle)) {
                 vues[focus].cadenceActive = actuelle;
                 vues[focus].cadenceActiveConnue = true;
                 cadenceActiveUnity = actuelle;
@@ -306,7 +308,7 @@ void AppelModeArrierePlanCarte(void* receveur, const void* original, const void*
             int cadence = aCadenceVue
                 ? vues[focus].cadenceActive
                 : (cadenceActiveUnityConnue ? cadenceActiveUnity : actuelle);
-            if ((!aCadenceVue && (cadence == 8 || cadence == 30)) || cadence == 0) cadence = -1;
+            if ((!aCadenceVue && !FrameRatePolicy::CanLearn(cadence)) || cadence == 0) cadence = -1;
             std::memcpy(static_cast<char*>(chargeur) + 0x108, &cadence, sizeof(cadence));
         }
         static bool journalise = false;

@@ -28,10 +28,17 @@ void RecordPresentedFrames(int slot, bool foreground, std::uint64_t count) {
     }
 }
 
+namespace {
+int cadenceArrierePlanCible = 0;
+} // namespace
+
+bool EstCadenceHorsFocusActive() {
+    return cadenceArrierePlanCible != 0;
+}
+
 void MaintientCadencePremierPlan(int focus, bool allowUnfocusedCap, bool hasVisibleView) {
     static FrameRatePolicy policy;
     static bool journaliseCadenceLeveeUnity = false;
-    static int cadenceArrierePlanCible = 0;
     const ULONGLONG maintenantMs = GetTickCount64();
     SynchroniseAudioFocus(focus, maintenantMs);
     // Concurrent sessions can exceed DOTween's default capacity of 200 during loading.

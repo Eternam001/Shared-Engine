@@ -4,6 +4,9 @@
 
 namespace shared_engine {
 
+inline constexpr int UnfocusedVisibleFpsCap = 30;
+inline constexpr int UnfocusedHiddenFpsCap = 20;
+
 struct FrameRateDecision {
     int remembered;
     bool updateActive;
@@ -12,10 +15,12 @@ struct FrameRateDecision {
 
 class FrameRatePolicy {
 public:
-    // The runtime temporarily reports 8 or 30 FPS in the background. Zero is
-    // transient too. A user preference already stored for a view takes precedence.
+    // The runtime temporarily reports 8 or 30 FPS in the background, and our
+    // unfocused engine cap writes 20 or 30 FPS. Zero is transient too. A user
+    // preference already stored for a view takes precedence.
     static constexpr bool CanLearn(int current) noexcept {
-        return current != 8 && current != 30 && current != 0;
+        return current != 8 && current != UnfocusedHiddenFpsCap
+            && current != UnfocusedVisibleFpsCap && current != 0;
     }
 
     void Observe(int current) noexcept {
@@ -38,8 +43,15 @@ private:
     std::optional<int> initial_;
 };
 
-inline constexpr int UnfocusedVisibleFpsCap = 30;
-inline constexpr int UnfocusedHiddenFpsCap = 20;
+// Decide whether an FPS option sync should record the current Unity targetFrameRate
+// as the session's active preference. Bulk option saves (SaveAllOptionsManager) can
+// run while unfocused and must never latch our temporary 20/30 FPS background cap.
+constexpr bool ShouldRecordFpsOption(int candidate, bool directChange,
+                                     bool unfocusedCapActive, bool sourceFocused) noexcept {
+    if (unfocusedCapActive || candidate == 0 || candidate == 8) return false;
+    if (directChange) return true;
+    return sourceFocused && FrameRatePolicy::CanLearn(candidate);
+}
 
 struct UnfocusedFrameRateDecision {
     int target;

@@ -49,7 +49,17 @@ int main() {
     using namespace shared_engine;
     verboseLogging.store(true);
     FrameRatePolicy cold;
-    for (int transient : {0, 8, 30}) cold.Observe(transient);
+    for (int transient : {0, 8, UnfocusedHiddenFpsCap, UnfocusedVisibleFpsCap}) cold.Observe(transient);
+    CHECK(!FrameRatePolicy::CanLearn(UnfocusedHiddenFpsCap));
+    CHECK(!FrameRatePolicy::CanLearn(UnfocusedVisibleFpsCap));
+    CHECK(!ShouldRecordFpsOption(30, false, true, false));
+    CHECK(!ShouldRecordFpsOption(30, false, false, true));
+    CHECK(!ShouldRecordFpsOption(20, false, true, true));
+    CHECK(!ShouldRecordFpsOption(60, false, true, false));
+    CHECK(!ShouldRecordFpsOption(60, false, false, false));
+    CHECK(ShouldRecordFpsOption(60, false, false, true));
+    CHECK(ShouldRecordFpsOption(30, true, false, true));
+    CHECK(!ShouldRecordFpsOption(30, true, true, false));
     CHECK(cold.Select(30, true, {}, {}).remembered == -1);
     CHECK(cold.Select(30, true, {}, 75).remembered == 75);
     CHECK(!cold.Select(30, false, 0, 75).apply);
@@ -132,12 +142,18 @@ int main() {
 
     // End-to-end unfocused cap and instant foreground restore for secondary and primary views.
     TickRate(2, -1, -1, false, true, true);
+    CHECK(!EstCadenceHorsFocusActive());
     TickRate(SESSION_INDETERMINEE, -1, UnfocusedHiddenFpsCap, true, true, false);
+    CHECK(EstCadenceHorsFocusActive());
     TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedHiddenFpsCap, false, true, false);
     TickRate(SESSION_INDETERMINEE, UnfocusedHiddenFpsCap, UnfocusedVisibleFpsCap, true, true, true);
+    CHECK(EstCadenceHorsFocusActive());
     TickRate(SESSION_INDETERMINEE, UnfocusedVisibleFpsCap, UnfocusedHiddenFpsCap, true, true, false);
     TickRate(2, UnfocusedHiddenFpsCap, -1, true, true, true);
+    CHECK(!EstCadenceHorsFocusActive());
     TickRate(1, -1, 120, true, true, true);
     TickRate(SESSION_INDETERMINEE, 120, UnfocusedVisibleFpsCap, true, true, true);
+    CHECK(EstCadenceHorsFocusActive());
     TickRate(0, UnfocusedVisibleFpsCap, 120, true, true, true);
+    CHECK(!EstCadenceHorsFocusActive());
 }
