@@ -114,6 +114,35 @@ void CheckStaticCollections() {
     CHECK(selected == 8);
     LibereStatiquesGeneriques();
     CHECK(retained.empty() && rows == &hostRows && list == &hostList && selected == -1);
+
+    // Two plain static service references (matching StatBoostUI + StatBoostMinimizedUI) across reopen.
+    int hostSvc[2]{}, bSvc[2]{}, cSvc[2]{};
+    void* svcMain = &hostSvc[0];
+    void* svcMini = &hostSvc[1];
+    apiStatiquesGeneriques.refs = {{&svcMain, nullptr, false}, {&svcMini, nullptr, false}};
+    apiStatiquesGeneriques.vals.clear();
+    CHECK(PrepareStatiquesGeneriques(1));
+    ChangeStatiquesGeneriques(1);
+    CHECK(!svcMain && !svcMini);
+    svcMain = &bSvc[0];
+    svcMini = &bSvc[1];
+    CHECK(PrepareStatiquesGeneriques(2));
+    ChangeStatiquesGeneriques(2);
+    CHECK(!svcMain && !svcMini);
+    svcMain = &cSvc[0];
+    svcMini = &cSvc[1];
+    ChangeStatiquesGeneriques(1);
+    CHECK(svcMain == &bSvc[0] && svcMini == &bSvc[1]);
+    ChangeStatiquesGeneriques(0);
+    CHECK(svcMain == &hostSvc[0] && svcMini == &hostSvc[1]);
+    LibereStatiquesGeneriques(1);
+    CHECK(PrepareStatiquesGeneriques(1));
+    ChangeStatiquesGeneriques(1);
+    CHECK(!svcMain && !svcMini);
+    ChangeStatiquesGeneriques(2);
+    CHECK(svcMain == &cSvc[0] && svcMini == &cSvc[1]);
+    LibereStatiquesGeneriques();
+    CHECK(retained.empty() && svcMain == &hostSvc[0] && svcMini == &hostSvc[1]);
 }
 
 void CheckFactoryLifetime() {

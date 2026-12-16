@@ -569,6 +569,33 @@ bool LieApiStatiquesGeneriques(HMODULE jeu) {
         }
     };
 
+    // StatBoost<T>.s_playedCharacterService lives on the closed generic base class
+    // (StatBoost<StatBoostUiBinding> and StatBoost<StatBoostMinimizedUiBinding>).
+    for (const char* derivedName : {"StatBoostUI", "StatBoostMinimizedUI"}) {
+        void* derived = FindClass("Core.UILogic.CharacterSheet", derivedName);
+        void* base = (derived && api.classGetParent) ? api.classGetParent(derived) : nullptr;
+        void* field = base ? api.classGetFieldFromName(base, "s_playedCharacterService") : nullptr;
+        bool valid = false;
+        if (field) {
+            const int flags = apiEtatOptions.drapeauxChamp(field);
+            if ((flags & CHAMP_STATIQUE) && !(flags & CHAMP_CONST)) {
+                const void* type = apiEtatOptions.typeChamp(field);
+                void* fieldClass = type ? vueApi.classFromType(type) : nullptr;
+                const bool isRef = fieldClass && !etat.estTypeValeur(fieldClass);
+                if (isRef) {
+                    etat.classes.push_back(base);
+                    etat.refs.push_back({field, fieldClass, false});
+                    valid = true;
+                }
+            }
+        }
+        char msg[128]{};
+        _snprintf_s(msg, sizeof(msg), _TRUNCATE, "statboost_static=%s derived=%s",
+                    valid ? "ok" : "missing", derivedName);
+        if (valid) LogVerbose(msg);
+        else Log(msg);
+    }
+
     if (void* classePq = FindClass("", symbols::Ui_VisualElementTrackerClass)) {
         if (void* champDejn = api.classGetFieldFromName(classePq, symbols::Ui_VisualElementTrackerActiveField)) {
             etat.classes.push_back(classePq);
