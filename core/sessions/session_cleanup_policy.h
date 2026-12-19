@@ -498,10 +498,13 @@ private:
     std::uint64_t coalescedCount_ = 0;
 };
 
-// Coalesce and stagger void(this) UI rebuilds (such as PartyDisplayUi.UpdateGrid)
-// across frames for background sessions while running foreground views immediately.
+// Coalesce and stagger UI rebuilds taking (this, optional managed arg) such as
+// PartyDisplayUi.UpdateGrid across frames for background sessions while running
+// foreground views immediately. The optional argument is retained via a strong
+// GC handle so it stays valid across frame boundaries.
 struct PendingVoidUiCall {
     void* weakHandle = nullptr;
+    void* argHandle = nullptr;
     const void* original = nullptr;
     const void* method = nullptr;
     int session = -1;
@@ -521,26 +524,56 @@ public:
         lastDispatchedFrame_ = currentFrame;
     }
 
-    template <class TargetLookup, class MakeWeak>
+    template <class TargetLookup, class MakeWeak, class MakeStrong, class ReleaseHandle>
     MapRefreshEnqueueStatus Enqueue(
         void* target,
+        void* arg,
         const void* original,
         const void* method,
         int session,
         TargetLookup targetOf,
-        MakeWeak makeWeak) noexcept {
+        MakeWeak makeWeak,
+        MakeStrong makeStrong,
+        ReleaseHandle releaseHandle) noexcept {
         if (!target || !original) return MapRefreshEnqueueStatus::Full;
         for (std::size_t i = 0; i < count_; ++i) {
             if (targetOf(entries_[i].weakHandle) == target) {
+                void* newArgHandle = nullptr;
+                if (arg) {
+                    newArgHandle = makeStrong(arg);
+                    if (!newArgHandle) {
+                        // Drop the older queued entry before returning Full so the
+                        // caller's immediate fallback is not overwritten by stale data.
+                        if (entries_[i].argHandle) releaseHandle(entries_[i].argHandle);
+                        if (entries_[i].weakHandle) releaseHandle(entries_[i].weakHandle);
+                        for (std::size_t j = i + 1; j < count_; ++j) {
+                            entries_[j - 1] = entries_[j];
+                        }
+                        --count_;
+                        return MapRefreshEnqueueStatus::Full;
+                    }
+                }
+                if (entries_[i].argHandle) releaseHandle(entries_[i].argHandle);
+                entries_[i].argHandle = newArgHandle;
+                entries_[i].original = original;
+                entries_[i].method = method;
                 if (session >= 0) entries_[i].session = session;
                 ++coalescedCount_;
                 return MapRefreshEnqueueStatus::Coalesced;
             }
         }
         if (count_ >= Capacity) return MapRefreshEnqueueStatus::Full;
+        void* argHandle = nullptr;
+        if (arg) {
+            argHandle = makeStrong(arg);
+            if (!argHandle) return MapRefreshEnqueueStatus::Full;
+        }
         void* handle = makeWeak(target);
-        if (!handle) return MapRefreshEnqueueStatus::Full;
-        entries_[count_++] = {handle, original, method, session};
+        if (!handle) {
+            if (argHandle) releaseHandle(argHandle);
+            return MapRefreshEnqueueStatus::Full;
+        }
+        entries_[count_++] = {handle, argHandle, original, method, session};
         return MapRefreshEnqueueStatus::Enqueued;
     }
 

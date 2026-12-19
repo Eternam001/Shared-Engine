@@ -577,9 +577,19 @@ void NetworkPacketSliceEnforcesBudgetAndAllowsOverdueFirstPacket() {
 
 void StaggeredVoidUiQueueCoalescesAndPromotesFocus() {
     StaggeredVoidUiQueue<4> queue;
-    int uiA = 1, uiB = 2, uiC = 3, fn = 4, meth = 5;
+    int uiA = 1, uiB = 2, uiC = 3, fn = 4, meth = 5, arg1 = 6, arg2 = 7, arg3 = 8;
+    int strongLive = 0;
+    int failStrongOn = 0;
     auto targetOf = [](void* h) { return h; };
     auto makeWeak = [](void* p) { return p; };
+    auto makeStrong = [&](void* p) -> void* {
+        if (failStrongOn && p == &arg3) return nullptr;
+        ++strongLive;
+        return p;
+    };
+    auto releaseHandle = [&](void* h) {
+        if (h == &arg1 || h == &arg2 || h == &arg3) --strongLive;
+    };
 
     CHECK(!queue.ShouldDefer(true, 10, 2));
     queue.RecordImmediateDispatch(10);
@@ -587,11 +597,26 @@ void StaggeredVoidUiQueueCoalescesAndPromotesFocus() {
     CHECK(queue.ShouldDefer(false, 11, 2));
     CHECK(!queue.ShouldDefer(false, 12, 2));
 
-    CHECK(queue.Enqueue(&uiA, &fn, &meth, 1, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(queue.Enqueue(&uiA, &fn, &meth, 1, targetOf, makeWeak) == MapRefreshEnqueueStatus::Coalesced);
-    CHECK(queue.Enqueue(&uiB, &fn, &meth, 2, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(queue.Enqueue(&uiC, &fn, &meth, 3, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(queue.PendingCount() == 3 && queue.CoalescedCount() == 1);
+    CHECK(queue.Enqueue(&uiA, &arg1, &fn, &meth, 1, targetOf, makeWeak, makeStrong, releaseHandle)
+          == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(strongLive == 1);
+    // Coalescing replaces the retained arg handle and method info, releasing the old handle.
+    CHECK(queue.Enqueue(&uiA, &arg2, &fn, &meth, 1, targetOf, makeWeak, makeStrong, releaseHandle)
+          == MapRefreshEnqueueStatus::Coalesced);
+    CHECK(strongLive == 1);
+    CHECK(queue.Enqueue(&uiB, nullptr, &fn, &meth, 2, targetOf, makeWeak, makeStrong, releaseHandle)
+          == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(queue.Enqueue(&uiC, &arg2, &fn, &meth, 3, targetOf, makeWeak, makeStrong, releaseHandle)
+          == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(queue.PendingCount() == 3 && queue.CoalescedCount() == 1 && strongLive == 2);
+
+    // If strong-handle retention fails during coalescing, drop the stale queued entry
+    // before returning Full so the caller's immediate fallback stays authoritative.
+    failStrongOn = 1;
+    CHECK(queue.Enqueue(&uiC, &arg3, &fn, &meth, 3, targetOf, makeWeak, makeStrong, releaseHandle)
+          == MapRefreshEnqueueStatus::Full);
+    failStrongOn = 0;
+    CHECK(queue.PendingCount() == 2 && strongLive == 1);
 
     std::vector<int> drained;
     CHECK(!queue.DrainFocusedOrNextIfReady(0, 11, 2, [&](const PendingVoidUiCall& item) {
@@ -602,22 +627,19 @@ void StaggeredVoidUiQueueCoalescesAndPromotesFocus() {
     // Focusing session 2 immediately promotes it.
     CHECK(queue.DrainFocusedOrNextIfReady(2, 11, 2, [&](const PendingVoidUiCall& item) {
         drained.push_back(item.session);
-        CHECK(item.weakHandle == &uiB);
+        CHECK(item.weakHandle == &uiB && item.argHandle == nullptr);
     }));
-    CHECK(drained.size() == 1 && drained[0] == 2 && queue.PendingCount() == 2);
+    CHECK(drained.size() == 1 && drained[0] == 2 && queue.PendingCount() == 1);
 
-    // Remaining background entries drain FIFO every 2 frames.
+    // Remaining background entry carries the updated arg2 handle and drains after the gap.
     CHECK(!queue.DrainFocusedOrNextIfReady(0, 12, 2, [&](const PendingVoidUiCall&) { CHECK(false); }));
     CHECK(queue.DrainFocusedOrNextIfReady(0, 13, 2, [&](const PendingVoidUiCall& item) {
         drained.push_back(item.session);
-        CHECK(item.weakHandle == &uiA);
+        CHECK(item.weakHandle == &uiA && item.argHandle == &arg2);
+        releaseHandle(item.argHandle);
     }));
-    CHECK(queue.DrainFocusedOrNextIfReady(0, 15, 2, [&](const PendingVoidUiCall& item) {
-        drained.push_back(item.session);
-        CHECK(item.weakHandle == &uiC);
-    }));
-    CHECK(drained.size() == 3 && drained[1] == 1 && drained[2] == 3);
-    CHECK(queue.PendingCount() == 0);
+    CHECK(drained.size() == 2 && drained[1] == 1);
+    CHECK(queue.PendingCount() == 0 && strongLive == 0);
 }
 
 } // namespace

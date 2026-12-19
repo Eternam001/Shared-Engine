@@ -190,7 +190,7 @@ int SessionFromAnimated(void* animated) noexcept {
             const int byScene = SessionFromScene(worldApi.objectScene(go, nullptr));
             if (IsSecondarySession(byScene)) return byScene;
         }
-        return IsSecondarySession(visualSession) ? visualSession : byLayer;
+        return byLayer;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return UNKNOWN_SESSION;
     }

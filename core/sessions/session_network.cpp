@@ -94,6 +94,15 @@ void WriteBusPauseCount(void* bus, std::int32_t pauseCount) {
     }
 }
 
+void ClearDeferredQueueState(DeferredNetworkQueue& dif) {
+    dif.pausedByUs = false;
+    dif.startFrame = -1;
+    if (dif.busHandle) {
+        viewApi.release(dif.busHandle);
+        dif.busHandle = nullptr;
+    }
+}
+
 // Drain a paused background bus one FIFO packet at a time until the frame budget is reached.
 // Keeping pauseCount == 1 while slicing preserves strict FIFO order for concurrent enqueues
 // and lets Dofus's own Pause() calls take effect immediately (pauseCount > 1).
@@ -101,23 +110,20 @@ bool DrainOneBackgroundBusSlice(int s, void* bus, int currFrame, bool overdueAll
     auto& dif = deferredNetworkQueues[s];
     const std::int32_t initialPause = ReadBusPauseCount(bus);
     if (initialPause <= 0) {
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
         return false;
     }
     if (initialPause > 1) {
         // Dofus itself also paused this bus; release only our own hold and let Dofus resume it later.
         WriteBusPauseCount(bus, initialPause - 1);
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
         return false;
     }
 
     void* queue = nullptr;
     std::int32_t queueSize = ReadBusQueueSize(bus, queue);
     if (queueSize <= 0) {
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
         const auto prevVal = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
         __try {
             InvokeSafeBusResume(bus);
@@ -153,6 +159,11 @@ bool DrainOneBackgroundBusSlice(int s, void* bus, int currFrame, bool overdueAll
             __try {
                 fnNetworkEventOriginal(bus, type, message, gyj, gyi, nullptr);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
+                static bool loggedException = false;
+                if (!loggedException) {
+                    loggedException = true;
+                    Log("network=slice_packet_exception");
+                }
             }
             const std::uint64_t pktEnd = PerfClock();
             AddPerfSection(PerfSection::NetGzk, pktStart);
@@ -173,8 +184,7 @@ bool DrainOneBackgroundBusSlice(int s, void* bus, int currFrame, bool overdueAll
     const std::int32_t finalPause = ReadBusPauseCount(bus);
     queueSize = ReadBusQueueSize(bus, queue);
     if (finalPause == 1 && queueSize <= 0) {
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
         const auto prevValResume = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
         __try {
             InvokeSafeBusResume(bus);
@@ -183,11 +193,9 @@ bool DrainOneBackgroundBusSlice(int s, void* bus, int currFrame, bool overdueAll
         }
     } else if (finalPause > 1) {
         WriteBusPauseCount(bus, finalPause - 1);
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
     } else if (finalPause <= 0) {
-        dif.pausedByUs = false;
-        dif.startFrame = -1;
+        ClearDeferredQueueState(dif);
     } else if (dispatched > 0) {
         dif.startFrame = currFrame;
         static bool loggedSliced = false;
@@ -375,26 +383,34 @@ void HandleGzkNetworkStateMachine(void* destTarget, SessionCall call, const void
             const std::int32_t pauseCount = ReadBusPauseCount(bus);
             if (pauseCount <= 0 && queueSize > 1) {
                 auto& dif = deferredNetworkQueues[session];
-                std::uint8_t zeroFlag = 0;
-                bootstrapApi.writeField(bus, uiApi.busIsProcessingField, &zeroFlag);
-                if (!dif.pausedByUs) {
-                    WriteBusPauseCount(bus, 1);
-                    if (!dif.busHandle || viewApi.target(dif.busHandle) != bus) {
+                if (dif.pausedByUs && dif.busHandle && viewApi.target(dif.busHandle) != bus) {
+                    ReleaseDeferredNetworkQueue(session);
+                }
+                if (!dif.busHandle || viewApi.target(dif.busHandle) != bus) {
+                    void* newHandle = viewApi.keepWeak(bus, false);
+                    if (newHandle) {
                         if (dif.busHandle) viewApi.release(dif.busHandle);
-                        dif.busHandle = viewApi.keepWeak(bus, false);
+                        dif.busHandle = newHandle;
                     }
+                }
+                if (dif.busHandle && viewApi.target(dif.busHandle) == bus) {
+                    // Always re-acquire our pause hold when pauseCount <= 0 (even if pausedByUs
+                    // was stale from an external reset) so we never skip the original drain.
+                    std::uint8_t zeroFlag = 0;
+                    bootstrapApi.writeField(bus, uiApi.busIsProcessingField, &zeroFlag);
+                    WriteBusPauseCount(bus, 1);
                     dif.pausedByUs = true;
                     dif.startFrame = currFrame;
-                }
-                if (frameNetGzkTicks < netBudgetThresholdTicks) {
-                    ++netMachineDepth;
-                    __try {
-                        DrainOneBackgroundBusSlice(session, bus, currFrame, false);
-                    } __finally {
-                        if (netMachineDepth > 0) --netMachineDepth;
+                    if (frameNetGzkTicks < netBudgetThresholdTicks) {
+                        ++netMachineDepth;
+                        __try {
+                            DrainOneBackgroundBusSlice(session, bus, currFrame, false);
+                        } __finally {
+                            if (netMachineDepth > 0) --netMachineDepth;
+                        }
                     }
+                    return;
                 }
-                return;
             }
         }
 

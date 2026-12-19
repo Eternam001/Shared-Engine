@@ -372,7 +372,7 @@ std::uintptr_t ScopedCallFn(void* argument, std::uintptr_t next, void* owner, Se
         HandleBuffSpellsClear(argument, original, methodInfo);
         return 0;
     case SessionCall::PartyDisplayUpdateGrid:
-        HandlePartyDisplayUpdateGrid(argument, original, methodInfo);
+        HandlePartyDisplayUpdateGrid(argument, reinterpret_cast<void*>(next), original, methodInfo);
         return 0;
     case SessionCall::PrepareTooltipManipulator:
         HandlePrepareTooltipManipulator(argument, original, methodInfo);

@@ -260,7 +260,7 @@ void DrainUiMapMinimapDisplays();
 void HandleDofusCursorRemoveHandler(void* element, const void* original, const void* methodInfo);
 void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo);
 void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo);
-void HandlePartyDisplayUpdateGrid(void* partyUi, const void* original, const void* methodInfo);
+void HandlePartyDisplayUpdateGrid(void* partyUi, void* members, const void* original, const void* methodInfo);
 void DrainPartyDisplayUpdates();
 void HandlePrepareTooltipManipulator(void* manipulator, const void* original, const void* methodInfo);
 

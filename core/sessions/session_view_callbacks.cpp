@@ -1394,29 +1394,31 @@ static thread_local bool drainingPartyDisplay = false;
 static constexpr std::uint64_t kPartyDisplayFrameGap = 2;
 
 static void ExecuteOnePartyDisplayUpdate(const PendingVoidUiCall& entryItem) {
-    if (!entryItem.weakHandle) return;
-    void* partyUi = viewApi.target(entryItem.weakHandle);
-    viewApi.release(entryItem.weakHandle);
+    void* partyUi = entryItem.weakHandle ? viewApi.target(entryItem.weakHandle) : nullptr;
+    void* members = entryItem.argHandle ? viewApi.target(entryItem.argHandle) : nullptr;
+    if (entryItem.argHandle) viewApi.release(entryItem.argHandle);
+    if (entryItem.weakHandle) viewApi.release(entryItem.weakHandle);
     if (!partyUi || !entryItem.original) return;
     const int s = IsValidSession(entryItem.session) ? entryItem.session : SessionFromViewParent(partyUi);
     if (IsSecondarySession(s) && !views[s].window) return;
-    const auto fn = reinterpret_cast<void (*)(void*, const void*)>(entryItem.original);
+    const auto fn = reinterpret_cast<void (*)(void*, void*, const void*)>(entryItem.original);
     if (IsSecondaryWorldActive() && IsValidSession(s)) {
         const auto prevVal = EnterVisualContext(s);
         __try {
-            fn(partyUi, entryItem.method);
+            fn(partyUi, members, entryItem.method);
         } __finally {
             LeaveVisualContext(prevVal);
         }
     } else {
-        fn(partyUi, entryItem.method);
+        fn(partyUi, members, entryItem.method);
     }
 }
 
-void HandlePartyDisplayUpdateGrid(void* partyUi, const void* original, const void* methodInfo) {
-    if (GetCurrentThreadId() != mainThread || !viewApiReady || !partyUi || !IsSecondaryWorldActive()
-        || drainingPartyDisplay) {
-        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+void HandlePartyDisplayUpdateGrid(void* partyUi, void* members, const void* original, const void* methodInfo) {
+    const auto fn = reinterpret_cast<void (*)(void*, void*, const void*)>(original);
+    if (GetCurrentThreadId() != mainThread || !viewApiReady || !viewApi.keep || !partyUi
+        || !IsSecondaryWorldActive() || drainingPartyDisplay) {
+        fn(partyUi, members, methodInfo);
         return;
     }
     int s = SessionFromViewParent(partyUi);
@@ -1427,16 +1429,18 @@ void HandlePartyDisplayUpdateGrid(void* partyUi, const void* original, const voi
     const bool isForegroundFlag = !IsSecondarySession(s) || (focus >= 0 && s == focus);
     if (!partyDisplayQueue.ShouldDefer(isForegroundFlag, renderedFrameCount, kPartyDisplayFrameGap)) {
         partyDisplayQueue.RecordImmediateDispatch(renderedFrameCount);
-        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+        fn(partyUi, members, methodInfo);
         return;
     }
     const auto status = partyDisplayQueue.Enqueue(
-        partyUi, original, methodInfo, s,
+        partyUi, members, original, methodInfo, s,
         [](void* h) { return h ? viewApi.target(h) : nullptr; },
-        [](void* obj) { return viewApi.keepWeak(obj, false); });
+        [](void* obj) { return viewApi.keepWeak(obj, false); },
+        [](void* obj) { return viewApi.keep(obj, false); },
+        [](void* h) { viewApi.release(h); });
     if (status == MapRefreshEnqueueStatus::Full) {
         partyDisplayQueue.RecordImmediateDispatch(renderedFrameCount);
-        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+        fn(partyUi, members, methodInfo);
         return;
     }
     static bool logged = false;
