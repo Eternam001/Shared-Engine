@@ -90,7 +90,9 @@ enum class SessionCall : unsigned {
     SpellListUpdateStateMachine,
     CombatCarryStepStateMachine, CreatureModeStateMachineExt18,
     CreatureZoomStateMachineExq, CombatMoveZoneStateMachine,
-    ApplyAnimatedSkins, ApplySkinListStateMachine, AddAnimator2DSkin
+    ApplyAnimatedSkins, ApplySkinListStateMachine, AddAnimator2DSkin,
+    CleanupDofusCursorHandler, CleanupTimelineFighterReset,
+    CleanupBuffSpellsClear, PartyDisplayUpdateGrid
 };
 
 std::uintptr_t OriginalCall(SessionCall call, void* argument, std::uintptr_t next,

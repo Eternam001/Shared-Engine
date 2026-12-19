@@ -487,6 +487,8 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
     stateObj.vals.clear();
     stateObj.observedGlobals.clear();
     stateObj.pvVisualElementDicts.clear();
+    stateObj.dofusCursorMaps = {};
+    stateObj.dofusCursorMapCount = 0;
     stateObj.pvSpriteCache = {};
     stateObj.pvInFlightSpriteDicts.clear();
     stateObj.spriteInspector = {};
@@ -578,9 +580,17 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
                     const size_t offK = fieldOffset(chKey);
                     const std::int32_t stride = arrayElemSize(clsEnt);
                     if (offH >= 16 && offK >= 16 && stride > 0) {
-                        stateObj.pvVisualElementDicts.push_back({
+                        const VisualElementDictInfo dictInfo{
                             fieldPtr, chEntries, chCount, stride, offH - 16, offK - 16, removeMethod
-                        });
+                        };
+                        stateObj.pvVisualElementDicts.push_back(dictInfo);
+                        const char* fName = getFieldName ? getFieldName(fieldPtr) : nullptr;
+                        if (clsLabel && std::strcmp(clsLabel, "DofusCursor") == 0 && fName
+                            && (std::strcmp(fName, "s_mouseEnterCursorMap") == 0
+                                || std::strcmp(fName, "s_mouseLeaveCursorMap") == 0)
+                            && stateObj.dofusCursorMapCount < stateObj.dofusCursorMaps.size()) {
+                            stateObj.dofusCursorMaps[stateObj.dofusCursorMapCount++] = dictInfo;
+                        }
                     }
                 }
             }
@@ -889,6 +899,83 @@ std::uint32_t PurgePanelVisualElementDicts(void* closedPanel) {
         });
         for (void* key : toRemove) {
             void* args[1] = {key};
+            void* exception = nullptr;
+            pointerApi.invoke(d.removeMethod, dict, args, &exception);
+            if (!exception) ++totalRemoved;
+        }
+    }
+    return totalRemoved;
+}
+
+std::uint32_t PurgeDofusCursorHandlerMaps(void* element) {
+    if (!element || !genericStaticsApiReady || !pointerApiReady
+        || genericStaticsApi.dofusCursorMapCount == 0) {
+        return 0;
+    }
+    std::uint32_t totalRemoved = 0;
+    for (std::size_t i = 0; i < genericStaticsApi.dofusCursorMapCount; ++i) {
+        const auto& d = genericStaticsApi.dofusCursorMaps[i];
+        void* dict = nullptr;
+        pointerApi.readStatic(d.fieldPtr, &dict);
+        if (!dict) continue;
+        int count = 0;
+        api.fieldGetValue(dict, d.countField, &count);
+        if (count <= 0) continue;
+        void* args[1] = {element};
+        void* exception = nullptr;
+        pointerApi.invoke(d.removeMethod, dict, args, &exception);
+        if (!exception) ++totalRemoved;
+    }
+    return totalRemoved;
+}
+
+std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoot) {
+    constexpr std::size_t kMaxSubtreeNodes = 4096;
+    if (!rootNode || !genericStaticsApiReady || !pointerApiReady || !worldApiReady
+        || genericStaticsApi.pvVisualElementDicts.empty()) {
+        return 0;
+    }
+    const auto& insp = genericStaticsApi.spriteInspector;
+    std::vector<void*> nodes;
+    nodes.reserve(64);
+    std::vector<void*> stackVec;
+    stackVec.reserve(64);
+    stackVec.push_back(rootNode);
+    while (!stackVec.empty() && nodes.size() < kMaxSubtreeNodes) {
+        void* ve = stackVec.back();
+        stackVec.pop_back();
+        if (!ve) continue;
+        if (includeRoot || ve != rootNode) {
+            nodes.push_back(ve);
+        }
+        if (!insp.veChildrenField || !insp.childrenItemsField || !insp.childrenSizeField) continue;
+        void* childrenList = nullptr;
+        api.fieldGetValue(ve, insp.veChildrenField, &childrenList);
+        if (!childrenList) continue;
+        void* items = nullptr;
+        int size = 0;
+        api.fieldGetValue(childrenList, insp.childrenItemsField, &items);
+        api.fieldGetValue(childrenList, insp.childrenSizeField, &size);
+        if (!items || size <= 0) continue;
+        const auto cap = worldApi.arrayLength(items);
+        const auto n = static_cast<std::uint32_t>(size) <= cap ? static_cast<std::uint32_t>(size) : cap;
+        auto** elems = reinterpret_cast<void**>(static_cast<char*>(items) + worldApi.arrayHeaderBytes());
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (elems[i]) stackVec.push_back(elems[i]);
+        }
+    }
+    if (nodes.empty()) return 0;
+
+    std::uint32_t totalRemoved = 0;
+    for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
+        void* dict = nullptr;
+        pointerApi.readStatic(d.fieldPtr, &dict);
+        if (!dict) continue;
+        int count = 0;
+        api.fieldGetValue(dict, d.countField, &count);
+        if (count <= 0) continue;
+        for (void* ve : nodes) {
+            void* args[1] = {ve};
             void* exception = nullptr;
             pointerApi.invoke(d.removeMethod, dict, args, &exception);
             if (!exception) ++totalRemoved;

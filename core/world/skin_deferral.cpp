@@ -184,7 +184,13 @@ int SessionFromAnimated(void* animated) noexcept {
         if (!anim || !UnityNativePointer(anim)) return UNKNOWN_SESSION;
         void* go = worldApi.componentGameObject(anim, nullptr);
         if (!go || !UnityNativePointer(go)) return UNKNOWN_SESSION;
-        return SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
+        const int byLayer = SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
+        if (IsSecondarySession(byLayer)) return byLayer;
+        if (worldApi.objectScene) {
+            const int byScene = SessionFromScene(worldApi.objectScene(go, nullptr));
+            if (IsSecondarySession(byScene)) return byScene;
+        }
+        return IsSecondarySession(visualSession) ? visualSession : byLayer;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return UNKNOWN_SESSION;
     }
@@ -248,7 +254,11 @@ void ExecuteDeferredSkin(int slot, void* animated) noexcept {
         if (!worldApiReady || !worldApi.componentGameObject || !worldApi.getObjectLayer) return;
         void* go = worldApi.componentGameObject(anim, nullptr);
         if (!go || !UnityNativePointer(go)) return;
-        if (SessionFromLayer(worldApi.getObjectLayer(go, nullptr)) != slot) return;
+        const int byLayer = SessionFromLayer(worldApi.getObjectLayer(go, nullptr));
+        const bool sameSession = (byLayer == slot)
+            || (!IsSecondarySession(byLayer) && worldApi.objectScene
+                && SessionFromScene(worldApi.objectScene(go, nullptr)) == slot);
+        if (!sameSession) return;
         const auto context = EnterVisualContext(slot);
         __try {
             fnAnimatedBipz(animated, animatedBipzMethod);

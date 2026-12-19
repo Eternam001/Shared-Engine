@@ -220,6 +220,19 @@ constexpr bool ShouldDrainDeferredNetworkSession(const NetworkDrainDecision& d) 
     return d.backgroundResumedThisFrame == 0 && d.deferAgeFrames >= d.maxDeferFrames;
 }
 
+// Per-packet slicing guard for background network queues: drain packets one by one
+// until the frame budget is exceeded, while allowing at least one packet for an
+// overdue background session so no account starves during prolonged combat bursts.
+constexpr bool ShouldContinueNetworkPacketSlice(
+    bool isForeground,
+    bool budgetExceeded,
+    int packetsDispatchedThisSession,
+    bool overdueAllowed) noexcept {
+    if (isForeground) return true;
+    if (!budgetExceeded) return true;
+    return packetsDispatchedThisSession == 0 && overdueAllowed;
+}
+
 struct AuthScreenFlags {
     bool autoConnect = false;
     bool showLoginUi = false;
@@ -479,6 +492,96 @@ public:
 
 private:
     std::array<PendingMinimapDisplay, Capacity> entries_{};
+    std::size_t count_ = 0;
+    std::uint64_t lastDispatchedFrame_ = 0;
+    bool hasDispatched_ = false;
+    std::uint64_t coalescedCount_ = 0;
+};
+
+// Coalesce and stagger void(this) UI rebuilds (such as PartyDisplayUi.UpdateGrid)
+// across frames for background sessions while running foreground views immediately.
+struct PendingVoidUiCall {
+    void* weakHandle = nullptr;
+    const void* original = nullptr;
+    const void* method = nullptr;
+    int session = -1;
+};
+
+template <std::size_t Capacity>
+class StaggeredVoidUiQueue {
+public:
+    bool ShouldDefer(bool isForegroundSession, std::uint64_t currentFrame, std::uint64_t minFrameGap) const noexcept {
+        if (isForegroundSession) return false;
+        if (count_ > 0) return true;
+        return hasDispatched_ && currentFrame < lastDispatchedFrame_ + minFrameGap;
+    }
+
+    void RecordImmediateDispatch(std::uint64_t currentFrame) noexcept {
+        hasDispatched_ = true;
+        lastDispatchedFrame_ = currentFrame;
+    }
+
+    template <class TargetLookup, class MakeWeak>
+    MapRefreshEnqueueStatus Enqueue(
+        void* target,
+        const void* original,
+        const void* method,
+        int session,
+        TargetLookup targetOf,
+        MakeWeak makeWeak) noexcept {
+        if (!target || !original) return MapRefreshEnqueueStatus::Full;
+        for (std::size_t i = 0; i < count_; ++i) {
+            if (targetOf(entries_[i].weakHandle) == target) {
+                if (session >= 0) entries_[i].session = session;
+                ++coalescedCount_;
+                return MapRefreshEnqueueStatus::Coalesced;
+            }
+        }
+        if (count_ >= Capacity) return MapRefreshEnqueueStatus::Full;
+        void* handle = makeWeak(target);
+        if (!handle) return MapRefreshEnqueueStatus::Full;
+        entries_[count_++] = {handle, original, method, session};
+        return MapRefreshEnqueueStatus::Enqueued;
+    }
+
+    template <class DrainFn>
+    bool DrainFocusedOrNextIfReady(
+        int focusedSession,
+        std::uint64_t currentFrame,
+        std::uint64_t minFrameGap,
+        DrainFn fn) {
+        if (count_ == 0) return false;
+        std::size_t pick = count_;
+        if (focusedSession >= 0) {
+            for (std::size_t i = 0; i < count_; ++i) {
+                if (entries_[i].session == focusedSession) {
+                    pick = i;
+                    break;
+                }
+            }
+        }
+        if (pick == count_) {
+            if (hasDispatched_ && currentFrame < lastDispatchedFrame_ + minFrameGap) {
+                return false;
+            }
+            pick = 0;
+        }
+        const PendingVoidUiCall item = entries_[pick];
+        for (std::size_t i = pick + 1; i < count_; ++i) {
+            entries_[i - 1] = entries_[i];
+        }
+        --count_;
+        hasDispatched_ = true;
+        lastDispatchedFrame_ = currentFrame;
+        fn(item);
+        return true;
+    }
+
+    std::size_t PendingCount() const noexcept { return count_; }
+    std::uint64_t CoalescedCount() const noexcept { return coalescedCount_; }
+
+private:
+    std::array<PendingVoidUiCall, Capacity> entries_{};
     std::size_t count_ = 0;
     std::uint64_t lastDispatchedFrame_ = 0;
     bool hasDispatched_ = false;

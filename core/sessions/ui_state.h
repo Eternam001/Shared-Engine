@@ -36,6 +36,10 @@ struct UiApi {
     void* widgetsManagerField;
     void* busClass;
     void* busPauseCountField;
+    void* busQueueField;
+    void* busIsProcessingField;
+    void* busQueueSizeField;
+    const void* busQueueDequeueMethod;
     void (*writeStatic)(void*, void*);
     void* (*visualElementPanel)(void*, const void*);
     void (*resumingNetworkBus)(void*, const void*);
@@ -197,6 +201,8 @@ struct GenericStaticsApi {
     std::vector<StaticValueField> vals;
     std::vector<ObservedStaticField> observedGlobals;
     std::vector<VisualElementDictInfo> pvVisualElementDicts;
+    std::array<VisualElementDictInfo, 2> dofusCursorMaps{};
+    std::size_t dofusCursorMapCount = 0;
     PvSpriteCacheInfo pvSpriteCache;
     std::vector<PvInFlightKeysDictInfo> pvInFlightSpriteDicts;
     UiSpriteInspector spriteInspector;
@@ -225,6 +231,8 @@ bool PrepareGenericStatics(int s);
 void SwitchGenericStatics(int accountSlot);
 void ReleaseGenericStatics(int s = -1);
 std::uint32_t PurgePanelVisualElementDicts(void* closedPanel);
+std::uint32_t PurgeDofusCursorHandlerMaps(void* element);
+std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoot);
 std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs = 0, bool immediate = false);
 
 void HandleQuantityPopupStateMachine(void* stateMachine, bool positioning, const void* original, const void* methodInfo);
@@ -249,6 +257,11 @@ void DrainUiMapRefreshes();
 void HandleShowUiMapMinimap(void* uiMap, bool flag, const void* original, const void* methodInfo);
 void HandleShowMinimapBanner(void* uiMap, void* callback, const void* original, const void* methodInfo);
 void DrainUiMapMinimapDisplays();
+void HandleDofusCursorRemoveHandler(void* element, const void* original, const void* methodInfo);
+void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo);
+void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo);
+void HandlePartyDisplayUpdateGrid(void* partyUi, const void* original, const void* methodInfo);
+void DrainPartyDisplayUpdates();
 void HandlePrepareTooltipManipulator(void* manipulator, const void* original, const void* methodInfo);
 
 void HandlePanelBlur(void* panelObj, const void* original, const void* methodInfo);

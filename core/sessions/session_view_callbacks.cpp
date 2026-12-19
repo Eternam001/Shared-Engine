@@ -1203,6 +1203,267 @@ void DrainUiMapMinimapDisplays() {
     }
 }
 
+
+void HandleDofusCursorRemoveHandler(void* element, const void* original, const void* methodInfo) {
+    reinterpret_cast<void (*)(void*, const void*)>(original)(element, methodInfo);
+    if (!element || GetCurrentThreadId() != mainThread) return;
+    // DofusCursor.RemoveCursorHandler unregisters both callbacks on the element but omits
+    // removing the key from s_mouseEnterCursorMap and s_mouseLeaveCursorMap, permanently
+    // rooting every disabled or destroyed button/slot in static dictionaries.
+    __try {
+        if (PurgeDofusCursorHandlerMaps(element) > 0) {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                LogVerbose("ui_cache=dofus_cursor_map_cleanup_active");
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+
+void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo) {
+    void* rootVe = nullptr;
+    if (fighterUi && GetCurrentThreadId() == mainThread && genericStaticsApiReady) {
+        __try {
+            static bool resolved = false;
+            static size_t offUiBinding = 0;
+            if (!resolved) {
+                resolved = true;
+                void* cls = api.objectGetClass(fighterUi);
+                void* field = cls ? api.classGetFieldFromName(cls, "m_uiBinding") : nullptr;
+                size_t (*fieldOffset)(void*) = nullptr;
+                HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
+                if (field && ga && Resolve(ga, "il2cpp_field_get_offset", fieldOffset)) {
+                    offUiBinding = fieldOffset(field);
+                }
+            }
+            if (offUiBinding >= 16) {
+                void* candidate = nullptr;
+                std::memcpy(&candidate, static_cast<const char*>(fighterUi) + offUiBinding, sizeof(candidate));
+                if (candidate && IsVisualElement(candidate)) {
+                    rootVe = candidate;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            rootVe = nullptr;
+        }
+    }
+    reinterpret_cast<void (*)(void*, const void*)>(original)(fighterUi, methodInfo);
+    if (!rootVe || GetCurrentThreadId() != mainThread) return;
+    // TimelineFighterUI.Reset detaches its root VisualElement and UITimeline.OnDisable
+    // immediately discards m_fightersUi without cleaning UIUtils/DofusCursor static maps.
+    __try {
+        if (PurgeVisualElementSubtreeFromDicts(rootVe, true) > 0) {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                LogVerbose("ui_cache=timeline_fighter_cleanup_active");
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+
+namespace {
+
+struct BuffSlotsDictLayout {
+    bool resolved = false;
+    bool valid = false;
+    void* slotsField = nullptr;
+    void* entriesField = nullptr;
+    void* countField = nullptr;
+    std::int32_t entryStride = 0;
+    std::size_t hashOffset = 0;
+    std::size_t valueOffset = 0;
+};
+
+BuffSlotsDictLayout ResolveBuffSlotsLayout(void* cls) {
+    BuffSlotsDictLayout out{};
+    out.resolved = true;
+    if (!cls || !optionsStateApiReady || !viewApiReady || !worldApiReady) return out;
+    void* slotsField = api.classGetFieldFromName(cls, "m_slots");
+    if (!slotsField) return out;
+    void* dictCls = viewApi.classFromType(optionsStateApi.getFieldType(slotsField));
+    if (!dictCls) return out;
+    void* entriesField = api.classGetFieldFromName(dictCls, "_entries");
+    void* countField = api.classGetFieldFromName(dictCls, "_count");
+    if (!entriesField || !countField) return out;
+    HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
+    void* (*getElemClass)(void*) = nullptr;
+    std::int32_t (*arrayElemSize)(const void*) = nullptr;
+    size_t (*fieldOffset)(void*) = nullptr;
+    if (!ga
+        || !Resolve(ga, "il2cpp_class_get_element_class", getElemClass)
+        || !Resolve(ga, "il2cpp_class_array_element_size", arrayElemSize)
+        || !Resolve(ga, "il2cpp_field_get_offset", fieldOffset)) {
+        return out;
+    }
+    void* tabCls = viewApi.classFromType(optionsStateApi.getFieldType(entriesField));
+    void* entCls = tabCls ? getElemClass(tabCls) : nullptr;
+    void* hashField = entCls ? api.classGetFieldFromName(entCls, "hashCode") : nullptr;
+    void* valField = entCls ? api.classGetFieldFromName(entCls, "value") : nullptr;
+    if (!entCls || !hashField || !valField) return out;
+    const size_t offH = fieldOffset(hashField);
+    const size_t offV = fieldOffset(valField);
+    const std::int32_t stride = arrayElemSize(entCls);
+    if (offH < 16 || offV < 16 || stride <= 0
+        || static_cast<std::int32_t>((offV - 16) + sizeof(void*)) > stride) {
+        return out;
+    }
+    out.valid = true;
+    out.slotsField = slotsField;
+    out.entriesField = entriesField;
+    out.countField = countField;
+    out.entryStride = stride;
+    out.hashOffset = offH - 16;
+    out.valueOffset = offV - 16;
+    return out;
+}
+
+} // namespace
+
+
+void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo) {
+    // UiBuffSpellsBySource.Clear and UiBuffSpellsByTeam.Clear call VisualElement.Clear() on
+    // every slot container without unregistering the discarded children from UIUtils/DofusCursor.
+    if (buffUi && GetCurrentThreadId() == mainThread && genericStaticsApiReady && worldApiReady) {
+        __try {
+            static std::array<std::pair<void*, BuffSlotsDictLayout>, 4> layoutCache{};
+            static std::size_t layoutCacheCount = 0;
+            void* cls = api.objectGetClass(buffUi);
+            const BuffSlotsDictLayout* layout = nullptr;
+            for (std::size_t i = 0; i < layoutCacheCount; ++i) {
+                if (layoutCache[i].first == cls) {
+                    layout = &layoutCache[i].second;
+                    break;
+                }
+            }
+            if (!layout && cls && layoutCacheCount < layoutCache.size()) {
+                layoutCache[layoutCacheCount] = {cls, ResolveBuffSlotsLayout(cls)};
+                layout = &layoutCache[layoutCacheCount].second;
+                ++layoutCacheCount;
+            }
+            if (layout && layout->valid) {
+                void* dict = nullptr;
+                api.fieldGetValue(buffUi, layout->slotsField, &dict);
+                if (dict) {
+                    void* entries = nullptr;
+                    int count = 0;
+                    api.fieldGetValue(dict, layout->entriesField, &entries);
+                    api.fieldGetValue(dict, layout->countField, &count);
+                    if (entries && count > 0) {
+                        const auto cap = worldApi.arrayLength(entries);
+                        const auto n = static_cast<std::uint32_t>(count) <= cap
+                            ? static_cast<std::uint32_t>(count) : cap;
+                        const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                        const auto stride = static_cast<std::size_t>(layout->entryStride);
+                        std::uint32_t removed = 0;
+                        for (std::uint32_t i = 0; i < n; ++i) {
+                            const char* elem = base + static_cast<std::size_t>(i) * stride;
+                            std::int32_t hashCode = -1;
+                            std::memcpy(&hashCode, elem + layout->hashOffset, sizeof(hashCode));
+                            if (hashCode < 0) continue;
+                            void* slotContainer = nullptr;
+                            std::memcpy(&slotContainer, elem + layout->valueOffset, sizeof(slotContainer));
+                            if (slotContainer && IsVisualElement(slotContainer)) {
+                                removed += PurgeVisualElementSubtreeFromDicts(slotContainer, false);
+                            }
+                        }
+                        if (removed > 0) {
+                            static bool logged = false;
+                            if (!logged) {
+                                logged = true;
+                                LogVerbose("ui_cache=buff_spells_cleanup_active");
+                            }
+                        }
+                    }
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    reinterpret_cast<void (*)(void*, const void*)>(original)(buffUi, methodInfo);
+}
+
+
+static StaggeredVoidUiQueue<16> partyDisplayQueue{};
+static thread_local bool drainingPartyDisplay = false;
+static constexpr std::uint64_t kPartyDisplayFrameGap = 2;
+
+static void ExecuteOnePartyDisplayUpdate(const PendingVoidUiCall& entryItem) {
+    if (!entryItem.weakHandle) return;
+    void* partyUi = viewApi.target(entryItem.weakHandle);
+    viewApi.release(entryItem.weakHandle);
+    if (!partyUi || !entryItem.original) return;
+    const int s = IsValidSession(entryItem.session) ? entryItem.session : SessionFromViewParent(partyUi);
+    if (IsSecondarySession(s) && !views[s].window) return;
+    const auto fn = reinterpret_cast<void (*)(void*, const void*)>(entryItem.original);
+    if (IsSecondaryWorldActive() && IsValidSession(s)) {
+        const auto prevVal = EnterVisualContext(s);
+        __try {
+            fn(partyUi, entryItem.method);
+        } __finally {
+            LeaveVisualContext(prevVal);
+        }
+    } else {
+        fn(partyUi, entryItem.method);
+    }
+}
+
+void HandlePartyDisplayUpdateGrid(void* partyUi, const void* original, const void* methodInfo) {
+    if (GetCurrentThreadId() != mainThread || !viewApiReady || !partyUi || !IsSecondaryWorldActive()
+        || drainingPartyDisplay) {
+        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+        return;
+    }
+    int s = SessionFromViewParent(partyUi);
+    if (!IsValidSession(s) && IsValidSession(visualSession)) {
+        s = visualSession;
+    }
+    const int focus = ForegroundWindowSession();
+    const bool isForegroundFlag = !IsSecondarySession(s) || (focus >= 0 && s == focus);
+    if (!partyDisplayQueue.ShouldDefer(isForegroundFlag, renderedFrameCount, kPartyDisplayFrameGap)) {
+        partyDisplayQueue.RecordImmediateDispatch(renderedFrameCount);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+        return;
+    }
+    const auto status = partyDisplayQueue.Enqueue(
+        partyUi, original, methodInfo, s,
+        [](void* h) { return h ? viewApi.target(h) : nullptr; },
+        [](void* obj) { return viewApi.keepWeak(obj, false); });
+    if (status == MapRefreshEnqueueStatus::Full) {
+        partyDisplayQueue.RecordImmediateDispatch(renderedFrameCount);
+        reinterpret_cast<void (*)(void*, const void*)>(original)(partyUi, methodInfo);
+        return;
+    }
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LogVerbose("party_ui=grid_updates_staggered");
+    }
+}
+
+void DrainPartyDisplayUpdates() {
+    if (GetCurrentThreadId() != mainThread || !viewApiReady || drainingPartyDisplay
+        || partyDisplayQueue.PendingCount() == 0) {
+        return;
+    }
+    drainingPartyDisplay = true;
+    __try {
+        const int focus = ForegroundWindowSession();
+        partyDisplayQueue.DrainFocusedOrNextIfReady(
+            focus, renderedFrameCount, kPartyDisplayFrameGap,
+            [](const PendingVoidUiCall& entryItem) {
+                ExecuteOnePartyDisplayUpdate(entryItem);
+            });
+    } __finally {
+        drainingPartyDisplay = false;
+    }
+}
+
 #endif // DOFUS_SHARED_ENGINE
 
 } // namespace shared_engine

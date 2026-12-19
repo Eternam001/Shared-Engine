@@ -16,8 +16,11 @@ using shared_engine::NormalizeAuthScreenFlags;
 using shared_engine::ReloginTokenGraceTimeoutMs;
 using shared_engine::ReloginTokenNativeTimeoutSec;
 using shared_engine::ReloginTokenWaitGuard;
+using shared_engine::ShouldContinueNetworkPacketSlice;
 using shared_engine::ShouldDrainDeferredNetworkSession;
 using shared_engine::ShouldThrottleSecondaryNetworkBurst;
+using shared_engine::StaggeredVoidUiQueue;
+using shared_engine::PendingVoidUiCall;
 using shared_engine::UnusedAssetRetentionTracker;
 
 namespace {
@@ -557,6 +560,66 @@ void MinimapDisplayStaggerQueuePacesBackgroundAndPrioritizesFocus() {
     CHECK(queue.PendingCount() == 0);
 }
 
+void NetworkPacketSliceEnforcesBudgetAndAllowsOverdueFirstPacket() {
+    // Foreground never stops mid-drain.
+    CHECK(ShouldContinueNetworkPacketSlice(true, true, 0, false));
+    CHECK(ShouldContinueNetworkPacketSlice(true, true, 5, false));
+
+    // Background drains while under budget.
+    CHECK(ShouldContinueNetworkPacketSlice(false, false, 0, false));
+    CHECK(ShouldContinueNetworkPacketSlice(false, false, 3, false));
+
+    // Once over budget, background stops unless this is the first packet of an overdue session.
+    CHECK(!ShouldContinueNetworkPacketSlice(false, true, 0, false));
+    CHECK(ShouldContinueNetworkPacketSlice(false, true, 0, true));
+    CHECK(!ShouldContinueNetworkPacketSlice(false, true, 1, true));
+}
+
+void StaggeredVoidUiQueueCoalescesAndPromotesFocus() {
+    StaggeredVoidUiQueue<4> queue;
+    int uiA = 1, uiB = 2, uiC = 3, fn = 4, meth = 5;
+    auto targetOf = [](void* h) { return h; };
+    auto makeWeak = [](void* p) { return p; };
+
+    CHECK(!queue.ShouldDefer(true, 10, 2));
+    queue.RecordImmediateDispatch(10);
+    CHECK(queue.ShouldDefer(false, 10, 2));
+    CHECK(queue.ShouldDefer(false, 11, 2));
+    CHECK(!queue.ShouldDefer(false, 12, 2));
+
+    CHECK(queue.Enqueue(&uiA, &fn, &meth, 1, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(queue.Enqueue(&uiA, &fn, &meth, 1, targetOf, makeWeak) == MapRefreshEnqueueStatus::Coalesced);
+    CHECK(queue.Enqueue(&uiB, &fn, &meth, 2, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(queue.Enqueue(&uiC, &fn, &meth, 3, targetOf, makeWeak) == MapRefreshEnqueueStatus::Enqueued);
+    CHECK(queue.PendingCount() == 3 && queue.CoalescedCount() == 1);
+
+    std::vector<int> drained;
+    CHECK(!queue.DrainFocusedOrNextIfReady(0, 11, 2, [&](const PendingVoidUiCall& item) {
+        drained.push_back(item.session);
+    }));
+    CHECK(drained.empty());
+
+    // Focusing session 2 immediately promotes it.
+    CHECK(queue.DrainFocusedOrNextIfReady(2, 11, 2, [&](const PendingVoidUiCall& item) {
+        drained.push_back(item.session);
+        CHECK(item.weakHandle == &uiB);
+    }));
+    CHECK(drained.size() == 1 && drained[0] == 2 && queue.PendingCount() == 2);
+
+    // Remaining background entries drain FIFO every 2 frames.
+    CHECK(!queue.DrainFocusedOrNextIfReady(0, 12, 2, [&](const PendingVoidUiCall&) { CHECK(false); }));
+    CHECK(queue.DrainFocusedOrNextIfReady(0, 13, 2, [&](const PendingVoidUiCall& item) {
+        drained.push_back(item.session);
+        CHECK(item.weakHandle == &uiA);
+    }));
+    CHECK(queue.DrainFocusedOrNextIfReady(0, 15, 2, [&](const PendingVoidUiCall& item) {
+        drained.push_back(item.session);
+        CHECK(item.weakHandle == &uiC);
+    }));
+    CHECK(drained.size() == 3 && drained[1] == 1 && drained[2] == 3);
+    CHECK(queue.PendingCount() == 0);
+}
+
 } // namespace
 
 int main() {
@@ -577,4 +640,6 @@ int main() {
     PrivateDeviceChangeSkipsOnlyMainThreadPrivateAdded();
     AsyncUiAssetRefPreloadRequiresValidKeyAndIdleHandle();
     MinimapDisplayStaggerQueuePacesBackgroundAndPrioritizesFocus();
+    NetworkPacketSliceEnforcesBudgetAndAllowsOverdueFirstPacket();
+    StaggeredVoidUiQueueCoalescesAndPromotesFocus();
 }

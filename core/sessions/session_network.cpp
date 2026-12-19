@@ -10,37 +10,10 @@ namespace shared_engine {
 
 #ifdef DOFUS_SHARED_ENGINE
 
-void HandleNetworkEvent(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original) {
-    int session = SessionFromVisualBus(bus);
-    if (session != UNKNOWN_SESSION && api.objectGetClass(bus) != uiApi.busClass) {
-        session = UNKNOWN_SESSION;
-    }
-    static thread_local int netGzkDepth = 0;
-    const bool netSlot = GetCurrentThreadId() == mainThread && netGzkDepth == 0;
-    const std::uint64_t tNet = netSlot ? PerfClock() : 0;
-    if (GetCurrentThreadId() == mainThread) ++netGzkDepth;
-    const auto prevVal = EnterVisualContext(session, SwitchOrigin::NetworkEvent);
-    __try {
-        static bool loggedSecondary = false;
-        if (IsSecondarySession(session) && !loggedSecondary) {
-            loggedSecondary = true;
-            LogVerbose("network=event_isolated");
-        }
-        reinterpret_cast<void (*)(void*, void*, void*, void*, void*, const void*)>(original)(
-            bus, type, message, gyg, gyh, nullptr);
-    } __finally {
-        LeaveVisualContext(prevVal);
-        if (GetCurrentThreadId() == mainThread && netGzkDepth > 0) --netGzkDepth;
-        if (netSlot) AddPerfSection(PerfSection::NetGzk, tNet);
-        if (tNet && IsPerfEnabled()) {
-            const char* msgName = message ? api.classGetName(api.objectGetClass(message)) : "?";
-            RecordSlowPerfOperation("net_evt", session, msgName, tNet, 15);
-        }
-    }
-}
-
-
 namespace {
+
+using FnNetworkEventOriginal = void (*)(void*, void*, void*, void*, void*, const void*);
+FnNetworkEventOriginal fnNetworkEventOriginal = nullptr;
 
 struct DeferredNetworkQueue {
     void* busHandle;
@@ -59,8 +32,8 @@ void UpdateGzkNetBudget(int frameCount) {
     if (netBudgetThresholdTicks == 0) {
         LARGE_INTEGER freq{};
         QueryPerformanceFrequency(&freq);
-        // Keep secondary network bursts under 2 ms/frame so group movements spread across frames
-        // instead of stacking multi-session skin/entity updates in a single frame.
+        // Keep secondary network bursts under 2 ms/frame so group movements and combat turns
+        // spread across frames instead of stacking multi-session updates in a single frame.
         netBudgetThresholdTicks = (freq.QuadPart > 0)
             ? (static_cast<std::uint64_t>(freq.QuadPart) * 2ULL / 1000ULL)
             : 20000ULL;
@@ -68,6 +41,12 @@ void UpdateGzkNetBudget(int frameCount) {
     if (frameCount >= 0 && frameCount != netGzkBudgetFrame) {
         netGzkBudgetFrame = frameCount;
         frameNetGzkTicks = 0;
+    }
+}
+
+void RecordNetBudgetTicks(int frameCount, std::uint64_t startTicks, std::uint64_t endTicks) {
+    if (frameCount >= 0 && frameCount == netGzkBudgetFrame && endTicks > startTicks) {
+        frameNetGzkTicks += (endTicks - startTicks);
     }
 }
 
@@ -81,7 +60,184 @@ void InvokeSafeBusResume(void* bus) {
     forcedNetDrainActive = prevForced;
 }
 
+bool CanSliceNetworkQueue(void* bus) {
+    return bus != nullptr
+        && fnNetworkEventOriginal != nullptr
+        && uiApiReady && pointerApiReady && bootstrapApiReady
+        && uiApi.busPauseCountField != nullptr
+        && uiApi.busQueueField != nullptr
+        && uiApi.busQueueSizeField != nullptr
+        && uiApi.busQueueDequeueMethod != nullptr;
+}
+
+std::int32_t ReadBusQueueSize(void* bus, void*& outQueue) {
+    outQueue = nullptr;
+    if (!bus || !uiApi.busQueueField || !uiApi.busQueueSizeField) return 0;
+    api.fieldGetValue(bus, uiApi.busQueueField, &outQueue);
+    if (!outQueue) return 0;
+    std::int32_t size = 0;
+    api.fieldGetValue(outQueue, uiApi.busQueueSizeField, &size);
+    return size;
+}
+
+std::int32_t ReadBusPauseCount(void* bus) {
+    std::int32_t pauseCount = 0;
+    if (bus && uiApi.busPauseCountField) {
+        api.fieldGetValue(bus, uiApi.busPauseCountField, &pauseCount);
+    }
+    return pauseCount;
+}
+
+void WriteBusPauseCount(void* bus, std::int32_t pauseCount) {
+    if (bus && uiApi.busPauseCountField && bootstrapApiReady) {
+        bootstrapApi.writeField(bus, uiApi.busPauseCountField, &pauseCount);
+    }
+}
+
+// Drain a paused background bus one FIFO packet at a time until the frame budget is reached.
+// Keeping pauseCount == 1 while slicing preserves strict FIFO order for concurrent enqueues
+// and lets Dofus's own Pause() calls take effect immediately (pauseCount > 1).
+bool DrainOneBackgroundBusSlice(int s, void* bus, int currFrame, bool overdueAllowed) {
+    auto& dif = deferredNetworkQueues[s];
+    const std::int32_t initialPause = ReadBusPauseCount(bus);
+    if (initialPause <= 0) {
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+        return false;
+    }
+    if (initialPause > 1) {
+        // Dofus itself also paused this bus; release only our own hold and let Dofus resume it later.
+        WriteBusPauseCount(bus, initialPause - 1);
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+        return false;
+    }
+
+    void* queue = nullptr;
+    std::int32_t queueSize = ReadBusQueueSize(bus, queue);
+    if (queueSize <= 0) {
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+        const auto prevVal = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
+        __try {
+            InvokeSafeBusResume(bus);
+        } __finally {
+            LeaveVisualContext(prevVal);
+        }
+        return false;
+    }
+
+    int dispatched = 0;
+    const auto prevVal = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
+    __try {
+        while (queueSize > 0
+               && ShouldContinueNetworkPacketSlice(false, frameNetGzkTicks >= netBudgetThresholdTicks,
+                                                   dispatched, overdueAllowed)) {
+            if (ReadBusPauseCount(bus) != 1) break;
+            void* exc = nullptr;
+            void* item = pointerApi.invoke(uiApi.busQueueDequeueMethod, queue, nullptr, &exc);
+            if (exc || !item) break;
+
+            // gzm.gzl layout verified in GameAssembly (SendNetworkMessageToClient / PrepareProcessEnqueued):
+            // +0x10 = Type, +0x18 = IMessage, +0x20 = gyi (5th arg), +0x28 = gyj (4th arg).
+            void* type = nullptr;
+            void* message = nullptr;
+            void* gyi = nullptr;
+            void* gyj = nullptr;
+            std::memcpy(&type, static_cast<const char*>(item) + 0x10, sizeof(type));
+            std::memcpy(&message, static_cast<const char*>(item) + 0x18, sizeof(message));
+            std::memcpy(&gyi, static_cast<const char*>(item) + 0x20, sizeof(gyi));
+            std::memcpy(&gyj, static_cast<const char*>(item) + 0x28, sizeof(gyj));
+
+            const std::uint64_t pktStart = PerfClock();
+            __try {
+                fnNetworkEventOriginal(bus, type, message, gyj, gyi, nullptr);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+            const std::uint64_t pktEnd = PerfClock();
+            AddPerfSection(PerfSection::NetGzk, pktStart);
+            RecordNetBudgetTicks(currFrame, pktStart, pktEnd);
+            if (IsPerfEnabled()) {
+                const char* msgName = message ? api.classGetName(api.objectGetClass(message)) : "?";
+                RecordSlowPerfOperation("net_evt", s, msgName, pktStart, 15);
+            }
+
+            ++dispatched;
+            if (ReadBusPauseCount(bus) != 1) break;
+            queueSize = ReadBusQueueSize(bus, queue);
+        }
+    } __finally {
+        LeaveVisualContext(prevVal);
+    }
+
+    const std::int32_t finalPause = ReadBusPauseCount(bus);
+    queueSize = ReadBusQueueSize(bus, queue);
+    if (finalPause == 1 && queueSize <= 0) {
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+        const auto prevValResume = EnterVisualContext(s, SwitchOrigin::NetworkStateMachine);
+        __try {
+            InvokeSafeBusResume(bus);
+        } __finally {
+            LeaveVisualContext(prevValResume);
+        }
+    } else if (finalPause > 1) {
+        WriteBusPauseCount(bus, finalPause - 1);
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+    } else if (finalPause <= 0) {
+        dif.pausedByUs = false;
+        dif.startFrame = -1;
+    } else if (dispatched > 0) {
+        dif.startFrame = currFrame;
+        static bool loggedSliced = false;
+        if (!loggedSliced) {
+            loggedSliced = true;
+            LogVerbose("network=packet_slicing_active");
+        }
+    }
+    return dispatched > 0;
+}
+
 } // namespace
+
+
+void HandleNetworkEvent(void* bus, void* type, void* message, void* gyg, void* gyh, const void* original) {
+    if (!fnNetworkEventOriginal && original) {
+        fnNetworkEventOriginal = reinterpret_cast<FnNetworkEventOriginal>(original);
+    }
+    int session = SessionFromVisualBus(bus);
+    if (session != UNKNOWN_SESSION && api.objectGetClass(bus) != uiApi.busClass) {
+        session = UNKNOWN_SESSION;
+    }
+    static thread_local int netGzkDepth = 0;
+    const bool netSlot = GetCurrentThreadId() == mainThread && netGzkDepth == 0;
+    const int currFrame = (netSlot && worldApiReady && worldApi.frameCount) ? worldApi.frameCount() : -1;
+    if (netSlot) UpdateGzkNetBudget(currFrame);
+    const std::uint64_t tNet = netSlot ? PerfClock() : 0;
+    if (GetCurrentThreadId() == mainThread) ++netGzkDepth;
+    const auto prevVal = EnterVisualContext(session, SwitchOrigin::NetworkEvent);
+    __try {
+        static bool loggedSecondary = false;
+        if (IsSecondarySession(session) && !loggedSecondary) {
+            loggedSecondary = true;
+            LogVerbose("network=event_isolated");
+        }
+        reinterpret_cast<FnNetworkEventOriginal>(original)(bus, type, message, gyg, gyh, nullptr);
+    } __finally {
+        LeaveVisualContext(prevVal);
+        if (GetCurrentThreadId() == mainThread && netGzkDepth > 0) --netGzkDepth;
+        if (netSlot) {
+            const std::uint64_t endPos = PerfClock();
+            AddPerfSection(PerfSection::NetGzk, tNet);
+            RecordNetBudgetTicks(currFrame, tNet, endPos);
+        }
+        if (tNet && IsPerfEnabled()) {
+            const char* msgName = message ? api.classGetName(api.objectGetClass(message)) : "?";
+            RecordSlowPerfOperation("net_evt", session, msgName, tNet, 15);
+        }
+    }
+}
 
 
 void ReleaseDeferredNetworkQueue(int s) {
@@ -138,6 +294,12 @@ void DrainDeferredNetworkQueues() {
         if (!ShouldDrainDeferredNetworkSession(drainDecision)) {
             return false;
         }
+        if (!force && CanSliceNetworkQueue(bus)) {
+            const bool overdueAllowed = bgResumes == 0 && age >= drainDecision.maxDeferFrames;
+            const bool didWork = DrainOneBackgroundBusSlice(s, bus, currFrame, overdueAllowed);
+            if (didWork) ++bgResumes;
+            return didWork;
+        }
         dif.pausedByUs = false;
         dif.startFrame = -1;
         const std::uint64_t ticksBefore = frameNetGzkTicks;
@@ -193,6 +355,49 @@ void HandleGzkNetworkStateMachine(void* destTarget, SessionCall call, const void
         // The native pause counter preserves FIFO order until a later frame drains the bus.
         // Only active background maps are eligible. Login messages are order-sensitive.
         const bool isSecondaryFlag = IsSecondarySession(session);
+        const bool eligibleBackground = IsSecondaryWorldActive()
+            && !forcedNetDrainActive
+            && isSecondaryFlag
+            && worlds[session].show
+            && sessionRenders[session].mapOwner
+            && viewApi.target(sessionRenders[session].mapOwner) != nullptr
+            && bootstraps[session].stateObj == BootstrapState::Running
+            && session != ForegroundWindowSession();
+
+        // Intercept synchronous multi-packet queue drains on background sessions (e.g. after Dofus
+        // ends its own Pause/Resume during combat or map transitions) and slice them across frames.
+        if (call == SessionCall::ProcessGzkNetworkQueue
+            && eligibleBackground
+            && CanSliceNetworkQueue(bus)
+            && uiApi.busIsProcessingField) {
+            void* queue = nullptr;
+            const std::int32_t queueSize = ReadBusQueueSize(bus, queue);
+            const std::int32_t pauseCount = ReadBusPauseCount(bus);
+            if (pauseCount <= 0 && queueSize > 1) {
+                auto& dif = deferredNetworkQueues[session];
+                std::uint8_t zeroFlag = 0;
+                bootstrapApi.writeField(bus, uiApi.busIsProcessingField, &zeroFlag);
+                if (!dif.pausedByUs) {
+                    WriteBusPauseCount(bus, 1);
+                    if (!dif.busHandle || viewApi.target(dif.busHandle) != bus) {
+                        if (dif.busHandle) viewApi.release(dif.busHandle);
+                        dif.busHandle = viewApi.keepWeak(bus, false);
+                    }
+                    dif.pausedByUs = true;
+                    dif.startFrame = currFrame;
+                }
+                if (frameNetGzkTicks < netBudgetThresholdTicks) {
+                    ++netMachineDepth;
+                    __try {
+                        DrainOneBackgroundBusSlice(session, bus, currFrame, false);
+                    } __finally {
+                        if (netMachineDepth > 0) --netMachineDepth;
+                    }
+                }
+                return;
+            }
+        }
+
         const NetworkThrottleDecision decision{
             IsSecondaryWorldActive(),
             forcedNetDrainActive,
@@ -245,9 +450,7 @@ void HandleGzkNetworkStateMachine(void* destTarget, SessionCall call, const void
         if (netSlot) {
             const std::uint64_t endPos = PerfClock();
             AddPerfSection(PerfSection::NetGzk, tNet);
-            if (currFrame >= 0 && currFrame == netGzkBudgetFrame && endPos > tNet) {
-                frameNetGzkTicks += (endPos - tNet);
-            }
+            RecordNetBudgetTicks(currFrame, tNet, endPos);
         }
     }
 }
