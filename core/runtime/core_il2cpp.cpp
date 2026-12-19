@@ -291,14 +291,9 @@ bool BindUiApi(HMODULE gameModule) {
     }
     BindMethod(FindClass("UnityEngine.UIElements", "VisualElement"), "get_panel", 0, uiApi.visualElementPanel);
     BindMethod(uiApi.busClass, symbols::Bus_ResumeMethod, 0, uiApi.resumingNetworkBus);
-    // Resolve the network bus pauseCount (+0x18), pending Queue (+0x40), and isProcessing (+0x48) fields from metadata.
+    // Resolve the network bus pauseCount field from metadata (Int32 at +0x18 in the observed layout).
     uiApi.busPauseCountField = nullptr;
-    uiApi.busQueueField = nullptr;
-    uiApi.busIsProcessingField = nullptr;
-    uiApi.busQueueSizeField = nullptr;
-    uiApi.busQueueDequeueMethod = nullptr;
     void* int32Class = FindClass("System", "Int32");
-    void* boolClass = FindClass("System", "Boolean");
     if (int32Class
         && Resolve(gameModule, "il2cpp_class_get_fields", nextField)
         && Resolve(gameModule, "il2cpp_field_get_flags", fieldFlags)
@@ -306,23 +301,9 @@ bool BindUiApi(HMODULE gameModule) {
         void* iter = nullptr;
         while (void* f = nextField(uiApi.busClass, &iter)) {
             if ((fieldFlags(f) & 0x10) != 0) continue;
-            void* fieldCls = viewApi.classFromType(getFieldType(f));
-            const size_t off = fieldOffset(f);
-            if (!uiApi.busPauseCountField && fieldCls == int32Class && off == 0x18) {
+            if (viewApi.classFromType(getFieldType(f)) == int32Class && fieldOffset(f) == 0x18) {
                 uiApi.busPauseCountField = f;
-            } else if (!uiApi.busIsProcessingField && boolClass && fieldCls == boolClass && off == 0x48) {
-                uiApi.busIsProcessingField = f;
-            } else if (!uiApi.busQueueField && fieldCls && off == 0x40) {
-                const char* clsName = api.classGetName(fieldCls);
-                if (clsName && std::strncmp(clsName, "Queue`1", 7) == 0) {
-                    void* sizeField = api.classGetFieldFromName(fieldCls, "_size");
-                    const void* dequeueMethod = viewApi.method(fieldCls, "Dequeue", 0);
-                    if (sizeField && dequeueMethod) {
-                        uiApi.busQueueField = f;
-                        uiApi.busQueueSizeField = sizeField;
-                        uiApi.busQueueDequeueMethod = dequeueMethod;
-                    }
-                }
+                break;
             }
         }
     }

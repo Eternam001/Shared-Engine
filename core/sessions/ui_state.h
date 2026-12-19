@@ -36,10 +36,6 @@ struct UiApi {
     void* widgetsManagerField;
     void* busClass;
     void* busPauseCountField;
-    void* busQueueField;
-    void* busIsProcessingField;
-    void* busQueueSizeField;
-    const void* busQueueDequeueMethod;
     void (*writeStatic)(void*, void*);
     void* (*visualElementPanel)(void*, const void*);
     void (*resumingNetworkBus)(void*, const void*);
@@ -260,8 +256,6 @@ void DrainUiMapMinimapDisplays();
 void HandleDofusCursorRemoveHandler(void* element, const void* original, const void* methodInfo);
 void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo);
 void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo);
-void HandlePartyDisplayUpdateGrid(void* partyUi, void* members, const void* original, const void* methodInfo);
-void DrainPartyDisplayUpdates();
 void HandlePrepareTooltipManipulator(void* manipulator, const void* original, const void* methodInfo);
 
 void HandlePanelBlur(void* panelObj, const void* original, const void* methodInfo);

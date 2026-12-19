@@ -16,11 +16,8 @@ using shared_engine::NormalizeAuthScreenFlags;
 using shared_engine::ReloginTokenGraceTimeoutMs;
 using shared_engine::ReloginTokenNativeTimeoutSec;
 using shared_engine::ReloginTokenWaitGuard;
-using shared_engine::ShouldContinueNetworkPacketSlice;
 using shared_engine::ShouldDrainDeferredNetworkSession;
 using shared_engine::ShouldThrottleSecondaryNetworkBurst;
-using shared_engine::StaggeredVoidUiQueue;
-using shared_engine::PendingVoidUiCall;
 using shared_engine::UnusedAssetRetentionTracker;
 
 namespace {
@@ -560,88 +557,6 @@ void MinimapDisplayStaggerQueuePacesBackgroundAndPrioritizesFocus() {
     CHECK(queue.PendingCount() == 0);
 }
 
-void NetworkPacketSliceEnforcesBudgetAndAllowsOverdueFirstPacket() {
-    // Foreground never stops mid-drain.
-    CHECK(ShouldContinueNetworkPacketSlice(true, true, 0, false));
-    CHECK(ShouldContinueNetworkPacketSlice(true, true, 5, false));
-
-    // Background drains while under budget.
-    CHECK(ShouldContinueNetworkPacketSlice(false, false, 0, false));
-    CHECK(ShouldContinueNetworkPacketSlice(false, false, 3, false));
-
-    // Once over budget, background stops unless this is the first packet of an overdue session.
-    CHECK(!ShouldContinueNetworkPacketSlice(false, true, 0, false));
-    CHECK(ShouldContinueNetworkPacketSlice(false, true, 0, true));
-    CHECK(!ShouldContinueNetworkPacketSlice(false, true, 1, true));
-}
-
-void StaggeredVoidUiQueueCoalescesAndPromotesFocus() {
-    StaggeredVoidUiQueue<4> queue;
-    int uiA = 1, uiB = 2, uiC = 3, fn = 4, meth = 5, arg1 = 6, arg2 = 7, arg3 = 8;
-    int strongLive = 0;
-    int failStrongOn = 0;
-    auto targetOf = [](void* h) { return h; };
-    auto makeWeak = [](void* p) { return p; };
-    auto makeStrong = [&](void* p) -> void* {
-        if (failStrongOn && p == &arg3) return nullptr;
-        ++strongLive;
-        return p;
-    };
-    auto releaseHandle = [&](void* h) {
-        if (h == &arg1 || h == &arg2 || h == &arg3) --strongLive;
-    };
-
-    CHECK(!queue.ShouldDefer(true, 10, 2));
-    queue.RecordImmediateDispatch(10);
-    CHECK(queue.ShouldDefer(false, 10, 2));
-    CHECK(queue.ShouldDefer(false, 11, 2));
-    CHECK(!queue.ShouldDefer(false, 12, 2));
-
-    CHECK(queue.Enqueue(&uiA, &arg1, &fn, &meth, 1, targetOf, makeWeak, makeStrong, releaseHandle)
-          == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(strongLive == 1);
-    // Coalescing replaces the retained arg handle and method info, releasing the old handle.
-    CHECK(queue.Enqueue(&uiA, &arg2, &fn, &meth, 1, targetOf, makeWeak, makeStrong, releaseHandle)
-          == MapRefreshEnqueueStatus::Coalesced);
-    CHECK(strongLive == 1);
-    CHECK(queue.Enqueue(&uiB, nullptr, &fn, &meth, 2, targetOf, makeWeak, makeStrong, releaseHandle)
-          == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(queue.Enqueue(&uiC, &arg2, &fn, &meth, 3, targetOf, makeWeak, makeStrong, releaseHandle)
-          == MapRefreshEnqueueStatus::Enqueued);
-    CHECK(queue.PendingCount() == 3 && queue.CoalescedCount() == 1 && strongLive == 2);
-
-    // If strong-handle retention fails during coalescing, drop the stale queued entry
-    // before returning Full so the caller's immediate fallback stays authoritative.
-    failStrongOn = 1;
-    CHECK(queue.Enqueue(&uiC, &arg3, &fn, &meth, 3, targetOf, makeWeak, makeStrong, releaseHandle)
-          == MapRefreshEnqueueStatus::Full);
-    failStrongOn = 0;
-    CHECK(queue.PendingCount() == 2 && strongLive == 1);
-
-    std::vector<int> drained;
-    CHECK(!queue.DrainFocusedOrNextIfReady(0, 11, 2, [&](const PendingVoidUiCall& item) {
-        drained.push_back(item.session);
-    }));
-    CHECK(drained.empty());
-
-    // Focusing session 2 immediately promotes it.
-    CHECK(queue.DrainFocusedOrNextIfReady(2, 11, 2, [&](const PendingVoidUiCall& item) {
-        drained.push_back(item.session);
-        CHECK(item.weakHandle == &uiB && item.argHandle == nullptr);
-    }));
-    CHECK(drained.size() == 1 && drained[0] == 2 && queue.PendingCount() == 1);
-
-    // Remaining background entry carries the updated arg2 handle and drains after the gap.
-    CHECK(!queue.DrainFocusedOrNextIfReady(0, 12, 2, [&](const PendingVoidUiCall&) { CHECK(false); }));
-    CHECK(queue.DrainFocusedOrNextIfReady(0, 13, 2, [&](const PendingVoidUiCall& item) {
-        drained.push_back(item.session);
-        CHECK(item.weakHandle == &uiA && item.argHandle == &arg2);
-        releaseHandle(item.argHandle);
-    }));
-    CHECK(drained.size() == 2 && drained[1] == 1);
-    CHECK(queue.PendingCount() == 0 && strongLive == 0);
-}
-
 } // namespace
 
 int main() {
@@ -662,6 +577,4 @@ int main() {
     PrivateDeviceChangeSkipsOnlyMainThreadPrivateAdded();
     AsyncUiAssetRefPreloadRequiresValidKeyAndIdleHandle();
     MinimapDisplayStaggerQueuePacesBackgroundAndPrioritizesFocus();
-    NetworkPacketSliceEnforcesBudgetAndAllowsOverdueFirstPacket();
-    StaggeredVoidUiQueueCoalescesAndPromotesFocus();
 }

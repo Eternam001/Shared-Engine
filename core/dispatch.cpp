@@ -371,9 +371,6 @@ std::uintptr_t ScopedCallFn(void* argument, std::uintptr_t next, void* owner, Se
     case SessionCall::CleanupBuffSpellsClear:
         HandleBuffSpellsClear(argument, original, methodInfo);
         return 0;
-    case SessionCall::PartyDisplayUpdateGrid:
-        HandlePartyDisplayUpdateGrid(argument, reinterpret_cast<void*>(next), original, methodInfo);
-        return 0;
     case SessionCall::PrepareTooltipManipulator:
         HandlePrepareTooltipManipulator(argument, original, methodInfo);
         return 0;
@@ -1374,7 +1371,6 @@ void Tick(void* compositor) {
             PreloadUiSettingsPopupQueueIfReady();
             DrainUiMapMinimapDisplays();
             DrainUiMapRefreshes();
-            DrainPartyDisplayUpdates();
             ReleaseCompletedD3D11Presenters();
             const auto viewFrame = PrepareViewFrame(renderedFrameCount);
             if (viewFrame.hasViews) {
