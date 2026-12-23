@@ -33,6 +33,7 @@ struct ViewBindings {
     void* fxwBusField;
     void* fyuBusField;
     void* spellListBusField;
+    void* entityStateBusField;
     void* moveZoneBusField;
     void* authPzBusField;
     void* (*manipulatorTarget)(void*, const void*);

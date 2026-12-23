@@ -632,7 +632,8 @@ std::uintptr_t HandleCreateEntityIconContainer(void* parent, const void* origina
 
 void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const void* original, const void* methodInfo) {
     int session = UNKNOWN_SESSION;
-    const bool allowWithoutWorld = call == SessionCall::SpellListUpdateStateMachine;
+    const bool allowWithoutWorld = call == SessionCall::SpellListUpdateStateMachine
+        || call == SessionCall::EntityStateUpdateStateMachine;
     if (GetCurrentThreadId() == mainThread && (IsSecondaryWorldActive() || allowWithoutWorld)
         && viewBindings.initialized && stateMachine) {
         size_t offset = 0x10;
@@ -667,6 +668,11 @@ void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const vo
             offset = 0x10;
             busField = viewBindings.spellListBusField;
             cachedBusField = &viewBindings.spellListBusField;
+            break;
+        case SessionCall::EntityStateUpdateStateMachine:
+            offset = 0x18;
+            busField = viewBindings.entityStateBusField;
+            cachedBusField = &viewBindings.entityStateBusField;
             break;
         case SessionCall::CombatMoveZoneStateMachine:
             offset = 0x10;
@@ -710,6 +716,13 @@ void HandleServiceBusStateMachine(void* stateMachine, SessionCall call, const vo
                 if (!spellListBObserve) {
                     spellListBObserve = true;
                     LogVerbose("spells=update_next_frame_isolated");
+                }
+            }
+            if (call == SessionCall::EntityStateUpdateStateMachine && IsSecondarySession(s)) {
+                static bool secondaryEntityStateObserved = false;
+                if (!secondaryEntityStateObserved) {
+                    secondaryEntityStateObserved = true;
+                    LogVerbose("combat=entity_state_refresh_isolated");
                 }
             }
             if (call == SessionCall::CombatMoveZoneStateMachine && IsSecondarySession(s)) {

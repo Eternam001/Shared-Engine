@@ -348,6 +348,7 @@ std::uintptr_t ScopedCallFn(void* argument, std::uintptr_t next, void* owner, Se
     case SessionCall::CombatCacheStateMachineFxw18:
     case SessionCall::CombatTooltipStateMachineFyu:
     case SessionCall::SpellListUpdateStateMachine:
+    case SessionCall::EntityStateUpdateStateMachine:
     case SessionCall::CombatMoveZoneStateMachine:
         HandleServiceBusStateMachine(argument, call, original, methodInfo);
         return 0;
