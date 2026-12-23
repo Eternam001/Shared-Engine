@@ -649,6 +649,23 @@ bool BindMapApi(HMODULE gameModule) {
                                 && static_cast<std::int32_t>((offV - 16) + static_cast<size_t>(szVal)) <= mapApi.res2HandleEntryStride) {
                                 mapApi.res2HandleValueOffset = offV - 16;
                                 mapApi.res2HandleValueSize = szVal;
+                                // AsyncOperationHandle is embedded in the entry. Both sets
+                                // of metadata offsets include their respective boxed header.
+                                void* op = api.classGetFieldFromName(clsVal, "m_InternalOp");
+                                void* version = api.classGetFieldFromName(clsVal, "m_Version");
+                                void* opType = op ? viewApi.classFromType(getFieldType(op)) : nullptr;
+                                void* versionType = version ? viewApi.classFromType(getFieldType(version)) : nullptr;
+                                if (opType && versionType && std::strcmp(api.classGetName(opType), "IAsyncOperation") == 0
+                                    && std::strcmp(api.classGetName(versionType), "Int32") == 0) {
+                                    const auto opOffset = uuFieldOffset(op);
+                                    const auto versionOffset = uuFieldOffset(version);
+                                    const auto end = 16 + static_cast<size_t>(szVal);
+                                    if (opOffset >= 16 && opOffset + sizeof(void*) <= end
+                                        && versionOffset >= 16 && versionOffset + sizeof(int) <= end) {
+                                        mapApi.spriteOperationOffset = offV - 16 + (opOffset - 16);
+                                        mapApi.spriteVersionOffset = offV - 16 + (versionOffset - 16);
+                                    }
+                                }
                             }
                         }
                     }

@@ -415,8 +415,10 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
             [](const DeferredAnimatedAsset& item) { return (std::max)(0, item.accountSlot); }, emit);
         perf.retention.Report("map", deferredUuMaps, one, emit);
         perf.retention.Report("texture", deferredMapTextures, one, emit);
-        FormatManagedHeapDiagnostic(lineBuf, sizeof(lineBuf));
+        char sprites[320]{};
+        FormatManagedHeapDiagnostic(lineBuf, sizeof(lineBuf), sprites, sizeof(sprites));
         if (lineBuf[0] != '\0') sample.Append(lineBuf);
+        if (sprites[0] != '\0') sample.Append(sprites);
         FormatUiMemoryDiagnostic(lineBuf, sizeof(lineBuf));
         if (lineBuf[0] != '\0') sample.Append(lineBuf);
     }

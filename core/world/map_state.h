@@ -148,6 +148,8 @@ struct MapApi {
     std::size_t res2HandleKeyOffset;
     std::size_t res2HandleValueOffset;
     std::int32_t res2HandleValueSize;
+    std::size_t spriteOperationOffset;
+    std::size_t spriteVersionOffset;
     const void* addrReleaseHandleMethod;
     void* addrSceneInstField;
     void* addrSceneInstCountField;
@@ -298,7 +300,8 @@ void HandleMhyReleaseLiveAsset(void* asset, const void* original, const void* me
 void ReleaseDeferredAssetCaches(bool fullShutdown = false);
 bool ParseIl2CppMapId(void* str, std::int64_t& outMapId);
 void FormatAssetMemoryDiagnostic(char* buffer, std::size_t byteSize);
-void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize);
+void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize,
+                                 char* spriteBuffer = nullptr, std::size_t spriteBytes = 0);
 void FormatUiMemoryDiagnostic(char* buffer, std::size_t byteSize);
 
 void HandleDestroyUeMapTexture(void* objPtr, bool allowAssets, const void* original, const void* methodInfo);
