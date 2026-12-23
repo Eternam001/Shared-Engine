@@ -388,7 +388,7 @@ void HandleMapStateMachine(void* stateMachine, SessionCall call, const void* ori
                 worlds[session].nextCheckMs = 0;
             }
         }
-        if (call == SessionCall::MapStateMachineUe18 && !deferredUuMaps.empty()) {
+        if (call == SessionCall::MapStateMachineUe18 && (!deferredUuMaps.empty() || !deferredMapTextures.empty())) {
             PurgePendingDeferredUuMaps();
         }
     } __finally {

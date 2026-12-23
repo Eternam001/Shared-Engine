@@ -415,22 +415,27 @@ void CollectSceneSprites(UnityScene scene, const UiSpriteInspector& insp, std::v
     }
 }
 
-bool ReleaseAddressablesHandle(void* resourceObj) {
-    if (!resourceObj || !mapApiReady || !worldApiReady || !pointerApiReady
+void* AddressablesReleaseOwner(void*& dict) {
+    if (!mapApiReady || !worldApiReady || !pointerApiReady
         || !mapApi.addrInstanceField || !mapApi.addrRes2HandleField
         || !mapApi.addrRes2HandleEntriesField || !mapApi.addrRes2HandleCountField
         || !mapApi.addrReleaseHandleMethod
         || mapApi.res2HandleEntryStride <= 0
         || mapApi.res2HandleValueSize <= 0
         || mapApi.res2HandleValueSize > 64) {
-        return false;
+        return nullptr;
     }
     void* addrImpl = nullptr;
     pointerApi.readStatic(mapApi.addrInstanceField, &addrImpl);
-    if (!addrImpl) return false;
-    void* dict = nullptr;
+    if (!addrImpl) return nullptr;
     api.fieldGetValue(addrImpl, mapApi.addrRes2HandleField, &dict);
-    if (!dict) return false;
+    return dict ? addrImpl : nullptr;
+}
+
+bool ReleaseAddressablesHandle(void* resourceObj) {
+    void* dict = nullptr;
+    void* addrImpl = AddressablesReleaseOwner(dict);
+    if (!resourceObj || !addrImpl) return false;
     void* entries = nullptr;
     int count = 0;
     api.fieldGetValue(dict, mapApi.addrRes2HandleEntriesField, &entries);
@@ -484,6 +489,7 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
     auto& stateObj = genericStaticsApi;
     stateObj.classes.clear();
     stateObj.refs.clear();
+    stateObj.activeElementField = nullptr;
     stateObj.vals.clear();
     stateObj.observedGlobals.clear();
     stateObj.pvVisualElementDicts.clear();
@@ -660,6 +666,7 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
         if (void* activeVeField = api.classGetFieldFromName(pqClass, symbols::Ui_VisualElementTrackerActiveField)) {
             stateObj.classes.push_back(pqClass);
             stateObj.refs.push_back({activeVeField, nullptr, false});
+            stateObj.activeElementField = activeVeField;
         }
         scanObservedStaticClass(pqClass, symbols::Ui_VisualElementTrackerClass, true);
 
@@ -953,9 +960,13 @@ static void VisitVisualChildren(void* ve, Visit visit) {
         if (elems[i]) visit(elems[i]);
 }
 
-void CaptureFighterElements(void* fighter, FighterResetSnapshot& snapshot) {
-    void* cls = api.objectGetClass(fighter);
-    void* binding = cls ? api.classGetFieldFromName(cls, "m_uiBinding") : nullptr;
+void CaptureBuffChildren(void* container, CombatUiSnapshot& snapshot) {
+    VisitVisualChildren(container, [&](void* child) { snapshot.Add(child); });
+}
+
+static void CaptureBindingRoots(void* owner, CombatUiSnapshot& snapshot, bool buffs) {
+    void* cls = api.objectGetClass(owner);
+    void* binding = cls ? api.classGetFieldFromName(cls, buffs ? "m_binding" : "m_uiBinding") : nullptr;
     if (!binding) return;
     void* type = viewApi.classFromType(optionsStateApi.getFieldType(binding));
     if (!type || !genericStaticsApi.isValueType(type)) return;
@@ -967,17 +978,32 @@ void CaptureFighterElements(void* fighter, FighterResetSnapshot& snapshot) {
     constexpr std::size_t header = 2 * sizeof(void*);
     const auto start = optionsStateApi.fieldOffset(binding);
     if (start < header) return;
-    void* cursor = nullptr;
-    while (void* field = optionsStateApi.nextField(type, &cursor)) {
-        if (optionsStateApi.fieldFlags(field) & 0x0010) continue;
+    auto capture = [&](void* field) {
+        if (!field || (optionsStateApi.fieldFlags(field) & 0x0010)) return;
         void* member = viewApi.classFromType(optionsStateApi.getFieldType(field));
-        if (!IsSubclassOf(member, worldApi.visualClass)) continue;
+        if (!IsSubclassOf(member, worldApi.visualClass)) return;
         const auto offset = optionsStateApi.fieldOffset(field);
-        if (offset < header || offset - header + sizeof(void*) > static_cast<std::size_t>(bytes)) continue;
+        if (offset < header || offset - header + sizeof(void*) > static_cast<std::size_t>(bytes)) return;
         void* element = nullptr;
-        std::memcpy(&element, static_cast<const char*>(fighter) + start + (offset - header), sizeof(element));
-        if (element && IsVisualElement(element)) snapshot.Add(element);
+        std::memcpy(&element, static_cast<const char*>(owner) + start + (offset - header), sizeof(element));
+        if (!element || !IsVisualElement(element)) return;
+        if (buffs) CaptureBuffChildren(element, snapshot);
+        else snapshot.Add(element);
+    };
+    if (buffs) {
+        // The binding outlives m_slots. Only the children of these reusable
+        // containers belong to Clear, never the section labels or the root.
+        for (const char* name : {"_ctr_myBuffSpellSlots", "_ctr_allyBuffSpellSlots", "_ctr_enemiesBuffSpellSlots",
+                                 "_ctr_redTeamBuffSpellSlots", "_ctr_blueTeamBuffSpellSlots", "_ctr_otherBuffSpellSlots"})
+            capture(api.classGetFieldFromName(type, name));
+    } else {
+        void* cursor = nullptr;
+        while (void* field = optionsStateApi.nextField(type, &cursor)) capture(field);
     }
+}
+
+void CaptureCombatBinding(void* owner, CombatUiSnapshot& snapshot, bool buffs) {
+    CaptureBindingRoots(owner, snapshot, buffs);
     snapshot.Expand([](void* node, auto add) { VisitVisualChildren(node, add); });
 }
 
@@ -997,7 +1023,7 @@ static std::uint32_t PurgeVisualKeys(void* const* nodes, std::size_t size) {
     return removed;
 }
 
-std::uint32_t PurgeDiscardedFighterElements(const FighterResetSnapshot& snapshot) {
+std::uint32_t PurgeDiscardedCombatElements(const CombatUiSnapshot& snapshot) {
     void* parentField = api.classGetFieldFromName(worldApi.visualClass, "m_PhysicalParent");
     if (!parentField) return 0;
     auto parent = [parentField](void* node) {
@@ -1006,10 +1032,34 @@ std::uint32_t PurgeDiscardedFighterElements(const FighterResetSnapshot& snapshot
         return value;
     };
     auto panel = [](void* node) { return uiApi.visualElementPanel(node, nullptr); };
-    std::array<void*, 512> discarded;
+    decltype(snapshot.nodes) discarded;
     std::size_t count = 0;
     for (std::size_t i = 0; i < snapshot.count; ++i)
         if (snapshot.Discarded(snapshot.nodes[i], panel, parent)) discarded[count++] = snapshot.nodes[i];
+    if (!count) return 0;
+    // The tracker holds a separate strong reference outside its dictionaries.
+    // Inactive sessions keep their copy in a managed array. Match identity only.
+    const auto& state = genericStaticsApi;
+    if (state.activeElementField && uiApi.writeStatic) {
+        auto matches = [&](void* value) {
+            return value && std::find(discarded.data(), discarded.data() + count, value) != discarded.data() + count;
+        };
+        void* current = nullptr;
+        pointerApi.readStatic(state.activeElementField, &current);
+        if (matches(current)) uiApi.writeStatic(state.activeElementField, nullptr);
+        if (viewCompositionApiReady && viewCompositionApi.writeArrayElement) {
+            for (std::size_t i = 0; i < state.refs.size(); ++i) {
+                if (state.refs[i].fieldPtr != state.activeElementField) continue;
+                for (void* handle : genericStaticsRefs) {
+                    void* array = handle ? viewApi.target(handle) : nullptr;
+                    if (!array || i >= worldApi.arrayLength(array)) continue;
+                    void** slots = FactoryReferenceSlots(array);
+                    if (matches(slots[i])) viewCompositionApi.writeArrayElement(array, &slots[i], nullptr);
+                }
+                break;
+            }
+        }
+    }
     return PurgeVisualKeys(discarded.data(), count);
 }
 
@@ -1058,7 +1108,14 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
         }
         if (nowTick < nextPvSpriteSweepMs) return 0;
     }
+    // Eviction drops the last cache key used to find the native resource.
+    // Wait for a usable release path before consuming any eviction candidates.
     nextPvSpriteSweepMs = nowTick + kSweepIntervalMs;
+    void* handleTable = nullptr;
+    if (!AddressablesReleaseOwner(handleTable)) {
+        ++uiCleanupTotals.spriteBlocked;
+        return 0;
+    }
 
     // Shrink the warm cache as account windows close.
     std::size_t activeSessions = 0;
@@ -1264,6 +1321,8 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
     }
 
     if (removedCount > 0) {
+        uiCleanupTotals.spriteKeys += removedCount;
+        uiCleanupTotals.spriteReleases += releasedCount;
         char msg[160]{};
         _snprintf_s(msg, sizeof(msg), _TRUNCATE,
                     "ui_cache=sprites_purged removed=%u released=%u remaining=%d tracked=%zu active=%zu",

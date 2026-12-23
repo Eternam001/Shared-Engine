@@ -204,7 +204,7 @@ void FighterResetFindsSplitTreesAndPreservesReusedElements() {
     Node panelChild{&tile, true}, pool{nullptr, false}, reused{&tile, true};
     auto panel = [](void* p) { return static_cast<Node*>(p)->attached; };
     auto parent = [](void* p) { return static_cast<Node*>(p)->parent; };
-    shared_engine::FighterResetSnapshot snapshot;
+    shared_engine::CombatUiSnapshot snapshot;
     snapshot.Add(&root);
     snapshot.Add(&tile);
     snapshot.Add(nullptr);

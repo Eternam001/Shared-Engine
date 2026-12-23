@@ -17,6 +17,13 @@ namespace {
 // Reuse the staging allocation between sweeps. No retained handles between calls.
 std::vector<DeferredAnimatedAsset> animationBatch;
 
+// The cache drops its key even when the last release must wait for another
+// view. Keep the release request actionable if weak handle creation fails.
+void* KeepDeferredResource(void* resource) {
+    if (void* handle = viewApi.keepWeak(resource, false)) return handle;
+    return viewApi.keep(resource, false);
+}
+
 bool ReadMapIdFromUe(void* ue, std::int64_t& currMap, std::int64_t& displayedMap) {
     currMap = 0;
     displayedMap = 0;
@@ -257,7 +264,9 @@ void PurgeDeferredMapTextures(const std::vector<std::int64_t>& protectedMaps) {
             for (int i = 0; i < MAX_SESSIONS; ++i) {
                 void* ue = sessionRenders[i].mapOwner
                     ? viewApi.target(sessionRenders[i].mapOwner) : nullptr;
-                if (IsTextureUsedByUe(ue, tex)) {
+                std::int64_t staging = 0;
+                if ((item.mapId && ReadPreloadMapIdFromUe(ue, staging) && item.mapId == staging)
+                    || IsTextureUsedByUe(ue, tex)) {
                     isUsed = true;
                     break;
                 }
@@ -499,7 +508,7 @@ void PurgeAssetsAfterSessionClose() {
 
 void PurgePendingDeferredUuMaps() {
     if (GetCurrentThreadId() != mainThread || !IsSecondaryWorldActive()
-        || !mapApiReady || !worldApiReady || deferredUuMaps.empty()) {
+        || !mapApiReady || !worldApiReady || (deferredUuMaps.empty() && deferredMapTextures.empty())) {
         return;
     }
     const bool cleanCount = assetCleanDepth == 0;
@@ -509,6 +518,7 @@ void PurgePendingDeferredUuMaps() {
         std::vector<std::int64_t> protectedMaps;
         CollectProtectedMaps(protectedMaps);
         PurgeDeferredUuMaps(protectedMaps);
+        PurgeDeferredMapTextures(protectedMaps);
     }
     if (tClean) AddPerfSection(PerfSection::AssetCleanup, tClean);
 }
@@ -743,7 +753,7 @@ void HandleMhyReleaseLiveAsset(void* asset, const void* original, const void* me
             ++totalExcessMhyReleased;
             return;
         }
-        if (void* h = viewApi.keepWeak(asset, false)) {
+        if (void* h = KeepDeferredResource(asset)) {
             deferredAnimatedAssets.push_back({h, original, methodInfo, 1});
         }
         if (!protectedAnimatedAssetObserved) {
@@ -878,7 +888,7 @@ void HandleDestroyUeMapTexture(void* objPtr, bool allowAssets,
                 }
             }
             if (!alreadyPresent) {
-                if (void* h = viewApi.keepWeak(objPtr, false)) {
+                if (void* h = KeepDeferredResource(objPtr)) {
                     deferredMapTextures.push_back({h, original, methodInfo, allowAssets, deferredMap});
                 }
             }

@@ -190,11 +190,14 @@ void VerifyAnimationReferenceBalance() {
     const bool savedWorldReady = worldApiReady;
     const bool savedWorld1 = worlds[1].created;
 
-    viewApi.keepWeak = [](void* obj, bool) -> void* {
+    viewApi.keep = [](void* obj, bool) -> void* {
         auto* h = new FakeHandle{static_cast<FakeAsset*>(obj), false};
         sim->handles.push_back(h);
         ++sim->liveHandles;
         return h;
+    };
+    viewApi.keepWeak = [](void* obj, bool pinned) -> void* {
+        return sim->frame == 101 ? nullptr : viewApi.keep(obj, pinned);
     };
     viewApi.target = [](void* handle) -> void* {
         if (!handle) return nullptr;
@@ -604,6 +607,28 @@ void VerifyPreloadMapCacheRelease() {
     CHECK(deferredUuMaps.empty());
     CHECK(totalDeferredUuReleased == 1 && uuDeferredLogs == 1);
 
+    // The texture can outlive the raw map entry. No subsequent bundle
+    // eviction is guaranteed after the last view changes maps.
+    static int destroyed = 0;
+    const auto destroy = +[](void* texture, bool allowAssets, const void*) {
+        CHECK(texture == &destroyed && allowAssets);
+        ++destroyed;
+    };
+    viewApi.isAlive = [](void* obj, const void*) { return obj != nullptr; };
+    deferredMapTextures.push_back({makeHandle(&destroyed), reinterpret_cast<const void*>(destroy), nullptr, true, 1005});
+    PurgePendingDeferredUuMaps();
+    CHECK(!destroyed && deferredMapTextures.size() == 1);
+    state.ues[1].tt.mapId = 2000;
+    state.ues[2].tu.staging.mapId = 1005;
+    PurgePendingDeferredUuMaps();
+    CHECK(!destroyed && deferredMapTextures.size() == 1);
+    state.ues[2].tu.staging.mapId = 0;
+    PurgePendingDeferredUuMaps();
+    PurgePendingDeferredUuMaps();
+    CHECK(destroyed == 1 && deferredMapTextures.empty());
+    totalDeferredTexReleased = 0;
+    deferredTexPurgeObserved = false;
+
     // The d1 cache still protects displayed maps.
     state.releasedCalls.clear();
     state.ues[0] = {{2000, {0}}, {2000}};
@@ -836,6 +861,7 @@ void Log(const char* line) {
         ++uuDeferredLogs;
         return;
     }
+    if (acceptUuLogs && text == "world=deferred_map_texture_purge_active") return;
     if (acceptUuLogs && text == "world=selective_map_purge_active") {
         ++uuSelectiveLogs;
         return;

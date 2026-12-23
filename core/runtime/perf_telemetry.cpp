@@ -417,6 +417,8 @@ void EmitWindowReport(std::uint64_t nowTick, int targetFrameRate, int vsync) {
         perf.retention.Report("texture", deferredMapTextures, one, emit);
         FormatManagedHeapDiagnostic(lineBuf, sizeof(lineBuf));
         if (lineBuf[0] != '\0') sample.Append(lineBuf);
+        FormatUiMemoryDiagnostic(lineBuf, sizeof(lineBuf));
+        if (lineBuf[0] != '\0') sample.Append(lineBuf);
     }
     sample.Flush();
 

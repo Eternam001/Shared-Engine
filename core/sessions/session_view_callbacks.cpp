@@ -1223,55 +1223,9 @@ void HandleDofusCursorRemoveHandler(void* element, const void* original, const v
 }
 
 
-void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo) {
-    auto reset = reinterpret_cast<void (*)(void*, const void*)>(original);
-    if (!fighterUi || GetCurrentThreadId() != mainThread || !genericStaticsApiReady
-        || !worldApiReady || !viewApiReady || !optionsStateApiReady || !pointerApiReady
-        || !uiApiReady || !uiApi.visualElementPanel) {
-        reset(fighterUi, methodInfo);
-        return;
-    }
-
-    FighterResetSnapshot snapshot;
-    decltype(snapshot.nodes) handles;
-    std::size_t kept = 0;
-    __try {
-        __try {
-            CaptureFighterElements(fighterUi, snapshot);
-            for (std::size_t i = 0; i < snapshot.count; ++i) {
-                void* handle = viewApi.keepWeak(snapshot.nodes[i], false);
-                if (handle) handles[kept++] = handle;
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            Log("ui_cache=timeline_capture_failed");
-        }
-
-        // Reset can split the tree or run a collection. Only revisit surviving
-        // identities and never retain the binding across frames.
-        reset(fighterUi, methodInfo);
-        __try {
-            snapshot.count = 0;
-            for (std::size_t i = 0; i < kept; ++i) {
-                if (void* node = viewApi.target(handles[i])) snapshot.nodes[snapshot.count++] = node;
-            }
-            const auto removed = PurgeDiscardedFighterElements(snapshot);
-            char line[128];
-            std::snprintf(line, sizeof(line), "ui_cache=timeline_reset kept=%zu live=%zu removed=%u",
-                kept, snapshot.count, removed);
-            Log(line);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            Log("ui_cache=timeline_cleanup_failed");
-        }
-    } __finally {
-        for (std::size_t i = 0; i < kept; ++i) viewApi.release(handles[i]);
-    }
-}
-
-
 namespace {
 
 struct BuffSlotsDictLayout {
-    bool resolved = false;
     bool valid = false;
     void* slotsField = nullptr;
     void* entriesField = nullptr;
@@ -1283,7 +1237,6 @@ struct BuffSlotsDictLayout {
 
 BuffSlotsDictLayout ResolveBuffSlotsLayout(void* cls) {
     BuffSlotsDictLayout out{};
-    out.resolved = true;
     if (!cls || !optionsStateApiReady || !viewApiReady || !worldApiReady) return out;
     void* slotsField = api.classGetFieldFromName(cls, "m_slots");
     if (!slotsField) return out;
@@ -1311,7 +1264,8 @@ BuffSlotsDictLayout ResolveBuffSlotsLayout(void* cls) {
     const size_t offV = fieldOffset(valField);
     const std::int32_t stride = arrayElemSize(entCls);
     if (offH < 16 || offV < 16 || stride <= 0
-        || static_cast<std::int32_t>((offV - 16) + sizeof(void*)) > stride) {
+        || offH - 16 + sizeof(std::int32_t) > static_cast<std::size_t>(stride)
+        || offV - 16 + sizeof(void*) > static_cast<std::size_t>(stride)) {
         return out;
     }
     out.valid = true;
@@ -1324,69 +1278,103 @@ BuffSlotsDictLayout ResolveBuffSlotsLayout(void* cls) {
     return out;
 }
 
-} // namespace
-
-
-void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo) {
-    // UiBuffSpellsBySource.Clear and UiBuffSpellsByTeam.Clear call VisualElement.Clear() on
-    // every slot container without unregistering the discarded children from UIUtils/DofusCursor.
-    if (buffUi && GetCurrentThreadId() == mainThread && genericStaticsApiReady && worldApiReady) {
-        __try {
-            static std::array<std::pair<void*, BuffSlotsDictLayout>, 4> layoutCache{};
-            static std::size_t layoutCacheCount = 0;
-            void* cls = api.objectGetClass(buffUi);
-            const BuffSlotsDictLayout* layout = nullptr;
-            for (std::size_t i = 0; i < layoutCacheCount; ++i) {
-                if (layoutCache[i].first == cls) {
-                    layout = &layoutCache[i].second;
-                    break;
-                }
-            }
-            if (!layout && cls && layoutCacheCount < layoutCache.size()) {
-                layoutCache[layoutCacheCount] = {cls, ResolveBuffSlotsLayout(cls)};
-                layout = &layoutCache[layoutCacheCount].second;
-                ++layoutCacheCount;
-            }
-            if (layout && layout->valid) {
-                void* dict = nullptr;
-                api.fieldGetValue(buffUi, layout->slotsField, &dict);
-                if (dict) {
-                    void* entries = nullptr;
-                    int count = 0;
-                    api.fieldGetValue(dict, layout->entriesField, &entries);
-                    api.fieldGetValue(dict, layout->countField, &count);
-                    if (entries && count > 0) {
-                        const auto cap = worldApi.arrayLength(entries);
-                        const auto n = static_cast<std::uint32_t>(count) <= cap
-                            ? static_cast<std::uint32_t>(count) : cap;
-                        const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
-                        const auto stride = static_cast<std::size_t>(layout->entryStride);
-                        std::uint32_t removed = 0;
-                        for (std::uint32_t i = 0; i < n; ++i) {
-                            const char* elem = base + static_cast<std::size_t>(i) * stride;
-                            std::int32_t hashCode = -1;
-                            std::memcpy(&hashCode, elem + layout->hashOffset, sizeof(hashCode));
-                            if (hashCode < 0) continue;
-                            void* slotContainer = nullptr;
-                            std::memcpy(&slotContainer, elem + layout->valueOffset, sizeof(slotContainer));
-                            if (slotContainer && IsVisualElement(slotContainer)) {
-                                removed += PurgeVisualElementSubtreeFromDicts(slotContainer, false);
-                            }
-                        }
-                        if (removed > 0) {
-                            static bool logged = false;
-                            if (!logged) {
-                                logged = true;
-                                LogVerbose("ui_cache=buff_spells_cleanup_active");
-                            }
-                        }
-                    }
-                }
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
+void CaptureBuffSlots(void* owner, CombatUiSnapshot& snapshot) {
+    static std::array<std::pair<void*, BuffSlotsDictLayout>, 4> layouts{};
+    void* cls = api.objectGetClass(owner);
+    if (!cls) return;
+    BuffSlotsDictLayout layout{};
+    for (auto& cached : layouts) {
+        if (cached.first == cls) {
+            layout = cached.second;
+            break;
+        }
+        if (!cached.first) {
+            layout = ResolveBuffSlotsLayout(cls);
+            // Metadata can be incomplete on first use. Never cache a failed lookup.
+            if (layout.valid) cached = {cls, layout};
+            break;
         }
     }
-    reinterpret_cast<void (*)(void*, const void*)>(original)(buffUi, methodInfo);
+    if (!layout.valid) return;
+    void* dict = nullptr;
+    api.fieldGetValue(owner, layout.slotsField, &dict);
+    if (!dict) return;
+    void* entries = nullptr;
+    int count = 0;
+    api.fieldGetValue(dict, layout.entriesField, &entries);
+    api.fieldGetValue(dict, layout.countField, &count);
+    if (!entries || count <= 0) return;
+    const auto n = (std::min)(static_cast<std::uint32_t>(count), worldApi.arrayLength(entries));
+    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const auto* entry = base + static_cast<std::size_t>(i) * layout.entryStride;
+        std::int32_t hash = -1;
+        std::memcpy(&hash, entry + layout.hashOffset, sizeof(hash));
+        if (hash < 0) continue;
+        void* container = nullptr;
+        std::memcpy(&container, entry + layout.valueOffset, sizeof(container));
+        if (container && IsVisualElement(container)) CaptureBuffChildren(container, snapshot);
+    }
+}
+
+void ResetCombatUi(void* owner, const void* original, const void* methodInfo, bool buffs) {
+    auto reset = reinterpret_cast<void (*)(void*, const void*)>(original);
+    if (!owner || GetCurrentThreadId() != mainThread || !genericStaticsApiReady
+        || !worldApiReady || !viewApiReady || !optionsStateApiReady || !pointerApiReady
+        || !uiApiReady || !uiApi.visualElementPanel) {
+        reset(owner, methodInfo);
+        return;
+    }
+
+    CombatUiSnapshot snapshot;
+    decltype(snapshot.nodes) handles;
+    std::size_t kept = 0;
+    __try {
+        __try {
+            if (buffs) CaptureBuffSlots(owner, snapshot);
+            CaptureCombatBinding(owner, snapshot, buffs);
+            if (snapshot.truncated) ++uiCleanupTotals.truncatedSnapshots;
+            for (std::size_t i = 0; i < snapshot.count; ++i) {
+                void* handle = viewApi.keepWeak(snapshot.nodes[i], false);
+                if (handle) handles[kept++] = handle;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Log(buffs ? "ui_cache=buff_capture_failed" : "ui_cache=timeline_capture_failed");
+        }
+
+        // Reset can split the tree or run a collection. Only revisit surviving
+        // identities and never retain the binding across frames.
+        reset(owner, methodInfo);
+        __try {
+            snapshot.count = 0;
+            for (std::size_t i = 0; i < kept; ++i) {
+                if (void* node = viewApi.target(handles[i])) snapshot.nodes[snapshot.count++] = node;
+            }
+            if (kept || !buffs) {
+                const auto removed = PurgeDiscardedCombatElements(snapshot);
+                (buffs ? uiCleanupTotals.buffKeys : uiCleanupTotals.fighterKeys) += removed;
+                char line[128];
+                std::snprintf(line, sizeof(line), "ui_cache=%s kept=%zu live=%zu removed=%u",
+                    buffs ? "buff_clear" : "timeline_reset", kept, snapshot.count, removed);
+                if (buffs) LogVerbose(line);
+                else Log(line);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Log(buffs ? "ui_cache=buff_cleanup_failed" : "ui_cache=timeline_cleanup_failed");
+        }
+    } __finally {
+        for (std::size_t i = 0; i < kept; ++i) viewApi.release(handles[i]);
+    }
+}
+
+} // namespace
+
+void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo) {
+    ResetCombatUi(fighterUi, original, methodInfo, false);
+}
+
+void HandleBuffSpellsClear(void* buffUi, const void* original, const void* methodInfo) {
+    ResetCombatUi(buffUi, original, methodInfo, true);
 }
 
 #endif // DOFUS_SHARED_ENGINE

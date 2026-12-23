@@ -110,6 +110,56 @@ void FormatAssetMemoryDiagnostic(char* buffer, std::size_t byteSize) {
         deferredMapTextures.size(), totalDeferredTexReleased, totalRoots);
 }
 
+void FormatUiMemoryDiagnostic(char* buffer, std::size_t byteSize) {
+    if (!buffer || !byteSize) return;
+    buffer[0] = '\0';
+    if (!genericStaticsApiReady || !worldApiReady || !pointerApiReady || !uiApiReady
+        || !uiApi.visualElementPanel || !genericStaticsApi.dofusCursorMapCount) return;
+
+    // Sample one cursor dictionary, not both sides of each enter/leave pair.
+    // Detached entries include valid pools. Observe them without evicting them.
+    const auto& d = genericStaticsApi.dofusCursorMaps[0];
+    if (d.entryStride <= 0 || d.hashOffset + sizeof(int) > static_cast<std::size_t>(d.entryStride)
+        || d.keyOffset + sizeof(void*) > static_cast<std::size_t>(d.entryStride)) return;
+    void* dict = nullptr;
+    pointerApi.readStatic(d.fieldPtr, &dict);
+    if (!dict) return;
+    void* entries = nullptr;
+    int count = 0;
+    api.fieldGetValue(dict, d.entriesField, &entries);
+    api.fieldGetValue(dict, d.countField, &count);
+    if (!entries || count < 0) return;
+    const auto extent = (std::min)(worldApi.arrayLength(entries), static_cast<std::uint32_t>(count));
+    const auto limit = (std::min)(extent, 8192u);
+    const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+    ManagedTypeHistogram<32, 6> types{};
+    unsigned detached = 0, attached = 0;
+    for (unsigned i = 0; i < limit; ++i) {
+        const char* entry = base + static_cast<std::size_t>(i) * d.entryStride;
+        int hash = -1;
+        std::memcpy(&hash, entry + d.hashOffset, sizeof(hash));
+        if (hash < 0) continue;
+        void* key = nullptr;
+        std::memcpy(&key, entry + d.keyOffset, sizeof(key));
+        if (!key) continue;
+        if (uiApi.visualElementPanel(key, nullptr)) {
+            ++attached;
+        } else {
+            ++detached;
+            void* cls = api.objectGetClass(key);
+            types.Add(cls ? api.classGetName(cls) : "?");
+        }
+    }
+    char names[256]{};
+    types.FormatTop(names, sizeof(names));
+    const auto& totals = uiCleanupTotals;
+    _snprintf_s(buffer, byteSize, _TRUNCATE,
+        "  MEM_UI attached=%u detached=%u skipped_slots=%u cursor_removed=%llu fighter_removed=%llu "
+        "buff_removed=%llu truncated=%llu sprite_keys=%llu sprite_releases=%llu sprite_blocked=%llu detached_types=%s",
+        attached, detached, extent - limit, totals.cursorKeys, totals.fighterKeys, totals.buffKeys,
+        totals.truncatedSnapshots, totals.spriteKeys, totals.spriteReleases, totals.spriteBlocked, names);
+}
+
 void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize) {
     if (!buffer || byteSize == 0) return;
     buffer[0] = '\0';

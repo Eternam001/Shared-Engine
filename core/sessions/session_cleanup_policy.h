@@ -45,15 +45,16 @@ void CollectDictKeysMatching(
 }
 
 // A binding can reference siblings already detached from the template root.
-// Only retain identities for the duration of one synchronous fighter reset.
-struct FighterResetSnapshot {
+// Only retain identities for the duration of one synchronous combat UI reset.
+struct CombatUiSnapshot {
     std::array<void*, 512> nodes;
     std::size_t count = 0;
+    bool truncated = false;
 
     void Add(void* node) {
-        if (!node || count == nodes.size()) return;
-        if (std::find(nodes.data(), nodes.data() + count, node) == nodes.data() + count)
-            nodes[count++] = node;
+        if (!node || std::find(nodes.data(), nodes.data() + count, node) != nodes.data() + count) return;
+        if (count < nodes.size()) nodes[count++] = node;
+        else truncated = true;
     }
 
     template<class Children>

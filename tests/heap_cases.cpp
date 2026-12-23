@@ -42,6 +42,21 @@ void EmitHeapSamples() {
     api.objectGetClass = [](void* type) { return type; };
     api.classGetName = [](void* type) { return static_cast<const char*>(type); };
 
+    char ui[1024]{};
+    FormatUiMemoryDiagnostic(ui, sizeof(ui));
+    CHECK(!ui[0]);
+    uiApiReady = true;
+    uiApi.visualElementPanel = [](void* key, const void*) -> void* {
+        return key == resources[2].type ? &manager : nullptr;
+    };
+    genericStaticsApi.dofusCursorMaps[0] = {
+        &live, &entries, &count, sizeof(Resource), offsetof(Resource, hash), offsetof(Resource, type)};
+    genericStaticsApi.dofusCursorMapCount = 1;
+    FormatUiMemoryDiagnostic(ui, sizeof(ui));
+    CHECK(std::strstr(ui, "MEM_UI attached=1 detached=2 skipped_slots=0"));
+    CHECK(std::strstr(ui, "detached_types=Sprite:2"));
+    CHECK(!std::strstr(ui, "Discarded"));
+
     mapApi.addrInstanceField = &manager;
     mapApi.addrRes2HandleField = &live;
     mapApi.addrRes2HandleEntriesField = &entries;

@@ -20,8 +20,11 @@ struct Fighter {
 
 int visual, binding, rootField, tileField, parentField, children, items, sizeField, countField;
 int panel, handles, resets;
+int clears;
+void* activeElement;
 Node root{}, tile{}, icon{}, other{};
 Fighter fighter{};
+Fighter buffs{};
 std::array<void*, 4> keys{};
 std::uint8_t result;
 
@@ -32,6 +35,15 @@ void Reset(void* object, const void*) {
     // the icon's only path from the binding before clearing the binding.
     root = tile = icon = {};
     fighter = {};
+}
+
+void ClearBuffs(void* object, const void*) {
+    CHECK(object == &buffs);
+    ++clears;
+    root.child = tile.child = nullptr;
+    icon = {};
+    // The second icon is rebound to a different panel while clearing.
+    other = {&panel, nullptr, nullptr};
 }
 
 void ReadField(void* obj, void* field, void* out) {
@@ -54,7 +66,9 @@ void CheckFighterReset() {
     worldApi.arrayLength = [](void*) { return 1u; };
     worldApi.arrayHeaderBytes = [] { return 0u; };
     api.classGetFieldFromName = [](void*, const char* name) -> void* {
-        if (std::strcmp(name, "m_uiBinding") == 0) return &binding;
+        if (std::strcmp(name, "m_uiBinding") == 0 || std::strcmp(name, "m_binding") == 0) return &binding;
+        if (std::strcmp(name, "_ctr_myBuffSpellSlots") == 0) return &rootField;
+        if (std::strcmp(name, "_ctr_allyBuffSpellSlots") == 0) return &tileField;
         if (std::strcmp(name, "m_PhysicalParent") == 0) return &parentField;
         return nullptr;
     };
@@ -108,6 +122,41 @@ void CheckFighterReset() {
         CHECK(resets == pass && handles == 0);
         CHECK(!keys[0] && !keys[1] && !keys[2] && keys[3] == &other);
     }
+
+    // The slots dictionary can already be empty, while the binding still
+    // owns both containers. Never remove the containers or a reused icon.
+    buffs = {{}, &root, &tile};
+    genericStaticsApi.activeElementField = &activeElement;
+    genericStaticsApi.refs = {{&activeElement, nullptr, false}};
+    void* saved[2]{};
+    genericStaticsRefs[1] = &saved[0];
+    genericStaticsRefs[2] = &saved[1];
+    viewCompositionApiReady = true;
+    viewCompositionApi.writeArrayElement = [](void*, void** slot, void* value) { *slot = value; };
+    pointerApi.readStatic = [](void* field, void* out) {
+        *static_cast<void**>(out) = field == &activeElement ? activeElement : field;
+    };
+    uiApi.writeStatic = [](void* field, void* value) {
+        CHECK(field == &activeElement);
+        activeElement = value;
+    };
+    for (int pass = 1; pass <= 1000; ++pass) {
+        saved[0] = &icon;
+        saved[1] = &other;
+        activeElement = pass % 2 ? &icon : &other;
+        root = {&panel, nullptr, &icon};
+        tile = {&panel, nullptr, &other};
+        icon = {&panel, &root, nullptr};
+        other = {&panel, &tile, nullptr};
+        keys = {&root, &tile, &icon, &other};
+        HandleBuffSpellsClear(&buffs, reinterpret_cast<const void*>(&ClearBuffs), nullptr);
+        CHECK(clears == pass && handles == 0);
+        CHECK(!saved[0] && saved[1] == &other);
+        CHECK(activeElement == (pass % 2 ? nullptr : &other));
+        CHECK(keys[0] == &root && keys[1] == &tile && !keys[2] && keys[3] == &other);
+    }
+    CHECK(uiCleanupTotals.fighterKeys == 3000 && uiCleanupTotals.buffKeys == 1000);
+    CHECK(uiCleanupTotals.truncatedSnapshots == 0);
 }
 
 } // namespace shared_engine

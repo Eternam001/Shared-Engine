@@ -161,19 +161,26 @@ void CheckSpriteCache() {
     publishedSessions[2].store(nullptr);
     CHECK(PurgePvSpriteCacheIfDue(60'002) == 0);
     CHECK(PurgePvSpriteCacheIfDue(300'002) == 0);
-    CHECK(PurgePvSpriteCacheIfDue(360'002) == 2);
+    // Losing the last key without a release path orphans the Addressables reference.
+    mapApi.addrReleaseHandleMethod = nullptr;
+    CHECK(PurgePvSpriteCacheIfDue(360'002) == 0);
+    CHECK(cache.freeCount == 0 && freed.empty());
+    mapApi.addrReleaseHandleMethod = &releaseMethod;
+    CHECK(PurgePvSpriteCacheIfDue(420'002) == 2);
     CHECK(freed.size() == 1 && freed.front() == &unused);
     CHECK(cache.freeCount == 2 && cache.entries[65].hash >= 0 && cache.entries[66].hash >= 0);
 
     // One failed removal still owns the shared sprite. A pending load has its own key object.
     rejectSecond = false;
-    CHECK(PurgePvSpriteCacheIfDue(360'003, true) == 1);
+    CHECK(PurgePvSpriteCacheIfDue(420'003, true) == 1);
     CHECK(freed.size() == 2 && freed.back() == &shared);
     pending.count = 0;
-    CHECK(PurgePvSpriteCacheIfDue(360'004, true) == 1);
+    CHECK(PurgePvSpriteCacheIfDue(420'004, true) == 1);
     CHECK(freed.size() == 3 && freed.back() == &loading);
-    CHECK(PurgePvSpriteCacheIfDue(360'005, true) == 0);
+    CHECK(PurgePvSpriteCacheIfDue(420'005, true) == 0);
     CHECK(cache.count - cache.freeCount == 64);
+    CHECK(uiCleanupTotals.spriteKeys == 4 && uiCleanupTotals.spriteReleases == 3);
+    CHECK(uiCleanupTotals.spriteBlocked == 1);
     publishedSessions[1].store(nullptr);
 }
 

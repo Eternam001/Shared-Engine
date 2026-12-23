@@ -194,6 +194,7 @@ struct GenericStaticsApi {
     std::int32_t (*valueSize)(void*, std::uint32_t*);
     std::vector<void*> classes;
     std::vector<StaticRefField> refs;
+    void* activeElementField = nullptr;
     std::vector<StaticValueField> vals;
     std::vector<ObservedStaticField> observedGlobals;
     std::vector<VisualElementDictInfo> pvVisualElementDicts;
@@ -205,6 +206,17 @@ struct GenericStaticsApi {
 };
 
 inline GenericStaticsApi genericStaticsApi{};
+// Main-thread totals only. Never keep a managed object for diagnostics.
+struct UiCleanupTotals {
+    std::uint64_t cursorKeys = 0;
+    std::uint64_t fighterKeys = 0;
+    std::uint64_t buffKeys = 0;
+    std::uint64_t truncatedSnapshots = 0;
+    std::uint64_t spriteKeys = 0;
+    std::uint64_t spriteReleases = 0;
+    std::uint64_t spriteBlocked = 0;
+};
+inline UiCleanupTotals uiCleanupTotals{};
 inline bool genericStaticsApiReady = false;
 inline std::array<void*, MAX_SESSIONS> genericStaticsRefs{};
 inline int activeGenericStaticsSession = 0;
@@ -228,9 +240,10 @@ void SwitchGenericStatics(int accountSlot);
 void ReleaseGenericStatics(int s = -1);
 std::uint32_t PurgePanelVisualElementDicts(void* closedPanel);
 std::uint32_t PurgeDofusCursorHandlerMaps(void* element);
-struct FighterResetSnapshot;
-void CaptureFighterElements(void* fighter, FighterResetSnapshot& snapshot);
-std::uint32_t PurgeDiscardedFighterElements(const FighterResetSnapshot& snapshot);
+struct CombatUiSnapshot;
+void CaptureCombatBinding(void* owner, CombatUiSnapshot& snapshot, bool buffs);
+void CaptureBuffChildren(void* container, CombatUiSnapshot& snapshot);
+std::uint32_t PurgeDiscardedCombatElements(const CombatUiSnapshot& snapshot);
 std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoot);
 std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs = 0, bool immediate = false);
 
