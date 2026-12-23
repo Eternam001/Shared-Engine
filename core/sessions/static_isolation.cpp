@@ -907,6 +907,15 @@ std::uint32_t PurgePanelVisualElementDicts(void* closedPanel) {
     return totalRemoved;
 }
 
+static bool RemoveVisualKey(const VisualElementDictInfo& info, void* dict, void* key) {
+    void* args[1] = {key};
+    void* exception = nullptr;
+    void* result = pointerApi.invoke(info.removeMethod, dict, args, &exception);
+    const void* value = !exception && result && entityFactoryApiReady && entityFactoryApi.unbox
+        ? entityFactoryApi.unbox(result) : nullptr;
+    return DictionaryRemovalSucceeded(exception, value);
+}
+
 std::uint32_t PurgeDofusCursorHandlerMaps(void* element) {
     if (!element || !genericStaticsApiReady || !pointerApiReady
         || genericStaticsApi.dofusCursorMapCount == 0) {
@@ -921,12 +930,87 @@ std::uint32_t PurgeDofusCursorHandlerMaps(void* element) {
         int count = 0;
         api.fieldGetValue(dict, d.countField, &count);
         if (count <= 0) continue;
-        void* args[1] = {element};
-        void* exception = nullptr;
-        pointerApi.invoke(d.removeMethod, dict, args, &exception);
-        if (!exception) ++totalRemoved;
+        if (RemoveVisualKey(d, dict, element)) ++totalRemoved;
     }
     return totalRemoved;
+}
+
+template<class Visit>
+static void VisitVisualChildren(void* ve, Visit visit) {
+    const auto& insp = genericStaticsApi.spriteInspector;
+    if (!insp.veChildrenField || !insp.childrenItemsField || !insp.childrenSizeField) return;
+    void* list = nullptr;
+    api.fieldGetValue(ve, insp.veChildrenField, &list);
+    if (!list) return;
+    void* items = nullptr;
+    int size = 0;
+    api.fieldGetValue(list, insp.childrenItemsField, &items);
+    api.fieldGetValue(list, insp.childrenSizeField, &size);
+    if (!items || size <= 0) return;
+    const auto cap = worldApi.arrayLength(items);
+    auto** elems = FactoryReferenceSlots(items);
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(size) && i < cap; ++i)
+        if (elems[i]) visit(elems[i]);
+}
+
+void CaptureFighterElements(void* fighter, FighterResetSnapshot& snapshot) {
+    void* cls = api.objectGetClass(fighter);
+    void* binding = cls ? api.classGetFieldFromName(cls, "m_uiBinding") : nullptr;
+    if (!binding) return;
+    void* type = viewApi.classFromType(optionsStateApi.getFieldType(binding));
+    if (!type || !genericStaticsApi.isValueType(type)) return;
+    std::uint32_t alignment = 0;
+    const auto bytes = genericStaticsApi.valueSize(type, &alignment);
+    if (bytes <= 0) return;
+    // IL2CPP reports boxed offsets for the inline binding's fields. Read only
+    // VisualElement references, including tiles moved out of the template root.
+    constexpr std::size_t header = 2 * sizeof(void*);
+    const auto start = optionsStateApi.fieldOffset(binding);
+    if (start < header) return;
+    void* cursor = nullptr;
+    while (void* field = optionsStateApi.nextField(type, &cursor)) {
+        if (optionsStateApi.fieldFlags(field) & 0x0010) continue;
+        void* member = viewApi.classFromType(optionsStateApi.getFieldType(field));
+        if (!IsSubclassOf(member, worldApi.visualClass)) continue;
+        const auto offset = optionsStateApi.fieldOffset(field);
+        if (offset < header || offset - header + sizeof(void*) > static_cast<std::size_t>(bytes)) continue;
+        void* element = nullptr;
+        std::memcpy(&element, static_cast<const char*>(fighter) + start + (offset - header), sizeof(element));
+        if (element && IsVisualElement(element)) snapshot.Add(element);
+    }
+    snapshot.Expand([](void* node, auto add) { VisitVisualChildren(node, add); });
+}
+
+static std::uint32_t PurgeVisualKeys(void* const* nodes, std::size_t size) {
+    if (!size) return 0;
+    std::uint32_t removed = 0;
+    for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
+        void* dict = nullptr;
+        pointerApi.readStatic(d.fieldPtr, &dict);
+        if (!dict) continue;
+        int count = 0;
+        api.fieldGetValue(dict, d.countField, &count);
+        if (count <= 0) continue;
+        for (std::size_t i = 0; i < size; ++i)
+            if (RemoveVisualKey(d, dict, nodes[i])) ++removed;
+    }
+    return removed;
+}
+
+std::uint32_t PurgeDiscardedFighterElements(const FighterResetSnapshot& snapshot) {
+    void* parentField = api.classGetFieldFromName(worldApi.visualClass, "m_PhysicalParent");
+    if (!parentField) return 0;
+    auto parent = [parentField](void* node) {
+        void* value = nullptr;
+        api.fieldGetValue(node, parentField, &value);
+        return value;
+    };
+    auto panel = [](void* node) { return uiApi.visualElementPanel(node, nullptr); };
+    std::array<void*, 512> discarded;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < snapshot.count; ++i)
+        if (snapshot.Discarded(snapshot.nodes[i], panel, parent)) discarded[count++] = snapshot.nodes[i];
+    return PurgeVisualKeys(discarded.data(), count);
 }
 
 std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoot) {
@@ -935,7 +1019,6 @@ std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoo
         || genericStaticsApi.pvVisualElementDicts.empty()) {
         return 0;
     }
-    const auto& insp = genericStaticsApi.spriteInspector;
     std::vector<void*> nodes;
     nodes.reserve(64);
     std::vector<void*> stackVec;
@@ -948,40 +1031,9 @@ std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoo
         if (includeRoot || ve != rootNode) {
             nodes.push_back(ve);
         }
-        if (!insp.veChildrenField || !insp.childrenItemsField || !insp.childrenSizeField) continue;
-        void* childrenList = nullptr;
-        api.fieldGetValue(ve, insp.veChildrenField, &childrenList);
-        if (!childrenList) continue;
-        void* items = nullptr;
-        int size = 0;
-        api.fieldGetValue(childrenList, insp.childrenItemsField, &items);
-        api.fieldGetValue(childrenList, insp.childrenSizeField, &size);
-        if (!items || size <= 0) continue;
-        const auto cap = worldApi.arrayLength(items);
-        const auto n = static_cast<std::uint32_t>(size) <= cap ? static_cast<std::uint32_t>(size) : cap;
-        auto** elems = reinterpret_cast<void**>(static_cast<char*>(items) + worldApi.arrayHeaderBytes());
-        for (std::uint32_t i = 0; i < n; ++i) {
-            if (elems[i]) stackVec.push_back(elems[i]);
-        }
+        VisitVisualChildren(ve, [&](void* child) { stackVec.push_back(child); });
     }
-    if (nodes.empty()) return 0;
-
-    std::uint32_t totalRemoved = 0;
-    for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
-        void* dict = nullptr;
-        pointerApi.readStatic(d.fieldPtr, &dict);
-        if (!dict) continue;
-        int count = 0;
-        api.fieldGetValue(dict, d.countField, &count);
-        if (count <= 0) continue;
-        for (void* ve : nodes) {
-            void* args[1] = {ve};
-            void* exception = nullptr;
-            pointerApi.invoke(d.removeMethod, dict, args, &exception);
-            if (!exception) ++totalRemoved;
-        }
-    }
-    return totalRemoved;
+    return PurgeVisualKeys(nodes.data(), nodes.size());
 }
 
 std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {

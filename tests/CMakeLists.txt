@@ -230,7 +230,8 @@ if(WIN32 AND MSVC)
         # Compile private helpers and their cases in the same translation unit without exporting test hooks.
         set_target_properties(view_lifetime PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
         target_sources(view_lifetime PRIVATE frame_delivery_cases.cpp isolation_cases.cpp sprite_cache_cases.cpp heap_cases.cpp
-            metadata_cases.cpp queue_cases.cpp presenter_cases.cpp warp_frame_cases.cpp release_cases.cpp skin_cases.cpp)
+            metadata_cases.cpp queue_cases.cpp presenter_cases.cpp warp_frame_cases.cpp release_cases.cpp skin_cases.cpp
+            fighter_reset_cases.cpp)
         set_source_files_properties(../core/input/ui_event_bindings.cpp ../core/presentation/view_api.cpp
             metadata_cases.cpp PROPERTIES UNITY_GROUP metadata)
         set_source_files_properties(../core/world/animator_pool.cpp queue_cases.cpp PROPERTIES UNITY_GROUP animator)
@@ -240,7 +241,7 @@ if(WIN32 AND MSVC)
             presenter_cases.cpp warp_frame_cases.cpp PROPERTIES UNITY_GROUP presenter)
         foreach(scenario IN ITEMS focus cleanup options map ownership camera shaders input pointer dispatch runtime
                                   creation delivery resize events displays dpi resize_burst viewport collections factories eviction sprites
-                                  metadata animator worker release presenter warp warp_resize skin)
+                                  metadata animator worker release presenter warp warp_resize skin fighter_reset)
             add_test(NAME view_${scenario} COMMAND view_lifetime ${scenario})
             set_tests_properties(view_${scenario} PROPERTIES TIMEOUT 20)
         endforeach()

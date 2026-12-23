@@ -228,6 +228,9 @@ void SwitchGenericStatics(int accountSlot);
 void ReleaseGenericStatics(int s = -1);
 std::uint32_t PurgePanelVisualElementDicts(void* closedPanel);
 std::uint32_t PurgeDofusCursorHandlerMaps(void* element);
+struct FighterResetSnapshot;
+void CaptureFighterElements(void* fighter, FighterResetSnapshot& snapshot);
+std::uint32_t PurgeDiscardedFighterElements(const FighterResetSnapshot& snapshot);
 std::uint32_t PurgeVisualElementSubtreeFromDicts(void* rootNode, bool includeRoot);
 std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs = 0, bool immediate = false);
 

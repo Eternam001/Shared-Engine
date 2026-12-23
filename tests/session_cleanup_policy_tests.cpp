@@ -198,6 +198,45 @@ void NetworkThrottleHonorsForegroundPrimaryAndDrainGuards() {
     CHECK(!ShouldThrottleSecondaryNetworkBurst(noSecondaryWorld));
 }
 
+void FighterResetFindsSplitTreesAndPreservesReusedElements() {
+    struct Node { Node* parent; bool attached; };
+    Node root{nullptr, true}, tile{nullptr, true}, icon{&tile, true};
+    Node panelChild{&tile, true}, pool{nullptr, false}, reused{&tile, true};
+    auto panel = [](void* p) { return static_cast<Node*>(p)->attached; };
+    auto parent = [](void* p) { return static_cast<Node*>(p)->parent; };
+    shared_engine::FighterResetSnapshot snapshot;
+    snapshot.Add(&root);
+    snapshot.Add(&tile);
+    snapshot.Add(nullptr);
+    snapshot.Expand([&](void* p, auto add) {
+        if (p == &tile) { add(&icon); add(&panelChild); add(&reused); }
+        if (p == &icon) add(&tile);
+    });
+    CHECK(snapshot.count == 5);
+    CHECK(!snapshot.Discarded(&tile, panel, parent));
+    root.attached = tile.attached = icon.attached = reused.attached = false;
+    icon.parent = nullptr;
+    reused.parent = &pool;
+    CHECK(snapshot.Discarded(&root, panel, parent));
+    CHECK(snapshot.Discarded(&tile, panel, parent));
+    CHECK(snapshot.Discarded(&icon, panel, parent));
+    CHECK(!snapshot.Discarded(&panelChild, panel, parent));
+    CHECK(!snapshot.Discarded(&reused, panel, parent));
+    CHECK(!snapshot.Discarded(&pool, panel, parent));
+    tile.parent = &icon;
+    icon.parent = &tile;
+    CHECK(!snapshot.Discarded(&tile, panel, parent));
+}
+
+void FighterCleanupCountsOnlyActualRemovals() {
+    using shared_engine::DictionaryRemovalSucceeded;
+    std::uint8_t yes = 1, no = 0;
+    CHECK(DictionaryRemovalSucceeded(nullptr, &yes));
+    CHECK(!DictionaryRemovalSucceeded(nullptr, &no));
+    CHECK(!DictionaryRemovalSucceeded(nullptr, nullptr));
+    CHECK(!DictionaryRemovalSucceeded(&yes, &yes));
+}
+
 void DetachedKeyTrackerRequiresContinuousGraceAndResetsOnReattach() {
     DetachedKeyRetentionTracker tracker;
     int a = 1, b = 2, c = 3, d = 4;
@@ -560,6 +599,8 @@ void MinimapDisplayStaggerQueuePacesBackgroundAndPrioritizesFocus() {
 } // namespace
 
 int main() {
+    FighterResetFindsSplitTreesAndPreservesReusedElements();
+    FighterCleanupCountsOnlyActualRemovals();
     CollectDictKeysTargetsOnlyClosedPanelAndIsIdempotent();
     CollectDictKeysHandlesInvalidInputsSafely();
     NetworkThrottleNeverDefersPreGameSessions();

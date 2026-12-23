@@ -1224,45 +1224,46 @@ void HandleDofusCursorRemoveHandler(void* element, const void* original, const v
 
 
 void HandleTimelineFighterReset(void* fighterUi, const void* original, const void* methodInfo) {
-    void* rootVe = nullptr;
-    if (fighterUi && GetCurrentThreadId() == mainThread && genericStaticsApiReady) {
+    auto reset = reinterpret_cast<void (*)(void*, const void*)>(original);
+    if (!fighterUi || GetCurrentThreadId() != mainThread || !genericStaticsApiReady
+        || !worldApiReady || !viewApiReady || !optionsStateApiReady || !pointerApiReady
+        || !uiApiReady || !uiApi.visualElementPanel) {
+        reset(fighterUi, methodInfo);
+        return;
+    }
+
+    FighterResetSnapshot snapshot;
+    decltype(snapshot.nodes) handles;
+    std::size_t kept = 0;
+    __try {
         __try {
-            static bool resolved = false;
-            static size_t offUiBinding = 0;
-            if (!resolved) {
-                resolved = true;
-                void* cls = api.objectGetClass(fighterUi);
-                void* field = cls ? api.classGetFieldFromName(cls, "m_uiBinding") : nullptr;
-                size_t (*fieldOffset)(void*) = nullptr;
-                HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
-                if (field && ga && Resolve(ga, "il2cpp_field_get_offset", fieldOffset)) {
-                    offUiBinding = fieldOffset(field);
-                }
-            }
-            if (offUiBinding >= 16) {
-                void* candidate = nullptr;
-                std::memcpy(&candidate, static_cast<const char*>(fighterUi) + offUiBinding, sizeof(candidate));
-                if (candidate && IsVisualElement(candidate)) {
-                    rootVe = candidate;
-                }
+            CaptureFighterElements(fighterUi, snapshot);
+            for (std::size_t i = 0; i < snapshot.count; ++i) {
+                void* handle = viewApi.keepWeak(snapshot.nodes[i], false);
+                if (handle) handles[kept++] = handle;
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            rootVe = nullptr;
+            Log("ui_cache=timeline_capture_failed");
         }
-    }
-    reinterpret_cast<void (*)(void*, const void*)>(original)(fighterUi, methodInfo);
-    if (!rootVe || GetCurrentThreadId() != mainThread) return;
-    // TimelineFighterUI.Reset detaches its root VisualElement and UITimeline.OnDisable
-    // immediately discards m_fightersUi without cleaning UIUtils/DofusCursor static maps.
-    __try {
-        if (PurgeVisualElementSubtreeFromDicts(rootVe, true) > 0) {
-            static bool logged = false;
-            if (!logged) {
-                logged = true;
-                LogVerbose("ui_cache=timeline_fighter_cleanup_active");
+
+        // Reset can split the tree or run a collection. Only revisit surviving
+        // identities and never retain the binding across frames.
+        reset(fighterUi, methodInfo);
+        __try {
+            snapshot.count = 0;
+            for (std::size_t i = 0; i < kept; ++i) {
+                if (void* node = viewApi.target(handles[i])) snapshot.nodes[snapshot.count++] = node;
             }
+            const auto removed = PurgeDiscardedFighterElements(snapshot);
+            char line[128];
+            std::snprintf(line, sizeof(line), "ui_cache=timeline_reset kept=%zu live=%zu removed=%u",
+                kept, snapshot.count, removed);
+            Log(line);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            Log("ui_cache=timeline_cleanup_failed");
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __finally {
+        for (std::size_t i = 0; i < kept; ++i) viewApi.release(handles[i]);
     }
 }
 

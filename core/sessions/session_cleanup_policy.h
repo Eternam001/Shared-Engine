@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +42,42 @@ void CollectDictKeysMatching(
             out.push_back(key);
         }
     }
+}
+
+// A binding can reference siblings already detached from the template root.
+// Only retain identities for the duration of one synchronous fighter reset.
+struct FighterResetSnapshot {
+    std::array<void*, 512> nodes;
+    std::size_t count = 0;
+
+    void Add(void* node) {
+        if (!node || count == nodes.size()) return;
+        if (std::find(nodes.data(), nodes.data() + count, node) == nodes.data() + count)
+            nodes[count++] = node;
+    }
+
+    template<class Children>
+    void Expand(Children children) {
+        for (std::size_t i = 0; i < count; ++i)
+            children(nodes[i], [this](void* child) { Add(child); });
+    }
+
+    template<class Panel, class Parent>
+    bool Discarded(void* node, Panel panel, Parent parent) const {
+        // A node reparented to an unrelated (even temporarily detached) pool
+        // is no longer owned by this reset. Reject cycles as well.
+        for (std::size_t i = 0; node && i < count; ++i) {
+            if (std::find(nodes.data(), nodes.data() + count, node) == nodes.data() + count
+                || panel(node)) return false;
+            node = parent(node);
+            if (!node) return true;
+        }
+        return false;
+    }
+};
+
+inline bool DictionaryRemovalSucceeded(const void* exception, const void* unboxed) {
+    return !exception && unboxed && *static_cast<const std::uint8_t*>(unboxed) != 0;
 }
 
 struct DetachedKeyRecord {
