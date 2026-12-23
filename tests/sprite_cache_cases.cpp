@@ -181,6 +181,14 @@ void CheckSpriteCache() {
     CHECK(cache.count - cache.freeCount == 64);
     CHECK(uiCleanupTotals.spriteKeys == 4 && uiCleanupTotals.spriteReleases == 3);
     CHECK(uiCleanupTotals.spriteBlocked == 1);
+    // The global table exists but this resource has no matching handle yet.
+    cache.Put(&disposable, &unused);
+    handles.entries[2].hash = -1;
+    CHECK(PurgePvSpriteCacheIfDue(420'006, true) == 0);
+    CHECK(cache.count - cache.freeCount == 65 && uiCleanupTotals.spriteBlocked == 2);
+    handles.entries[2].hash = 2;
+    CHECK(PurgePvSpriteCacheIfDue(420'007, true) == 1);
+    CHECK(cache.count - cache.freeCount == 64 && freed.size() == 4);
     publishedSessions[1].store(nullptr);
 }
 

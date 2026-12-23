@@ -15,7 +15,7 @@ struct DetachedUiTable {
     bool cursor;
 };
 
-enum class DetachedUiKind { None, Loot, Challenge, Objective, Marker };
+enum class DetachedUiKind { None, Loot, Challenge, Objective, Marker, BankTile };
 
 struct DetachedUiSweep {
     std::vector<DetachedUiTable> tables;
@@ -30,10 +30,13 @@ struct DetachedUiSweep {
 inline DetachedUiSweep detachedUi{};
 struct DetachedUiTotals {
     std::uint64_t loot{}, challenges{}, objectives{}, markers{}, passes{}, overflow{}, errors{};
+    std::uint64_t bankTiles{}, textReleases{}, textErrors{};
 };
 inline DetachedUiTotals detachedUiTotals{};
 
 bool RemoveVisualKey(const VisualElementDictInfo& info, void* dict, void* key);
+bool ReleaseFloatingItem(void* renderer, void* sprite);
+void SweepFloatingItems(std::uint64_t now, void* acquiringService = nullptr);
 void SweepDetachedUi(std::uint64_t now);
 #endif
 

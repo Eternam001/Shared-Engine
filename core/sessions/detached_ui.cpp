@@ -1,6 +1,8 @@
 #include "detached_ui.h"
 #include "options_state.h"
+#include "session_state.h"
 #include "presentation/view_state.h"
+#include "world/map_state.h"
 #include "world/world_state.h"
 #include <cstring>
 #include <cwchar>
@@ -92,6 +94,101 @@ void** List(void* list, const char* arrayName, int size) {
     return FactoryReferenceSlots(array);
 }
 
+bool ReadInt(void* object, const char* name, int& value) {
+    void* field = Field(object, name);
+    if (!Named(FieldType(field), "Int32")) return false;
+    api.fieldGetValue(object, field, &value);
+    return true;
+}
+
+// Only the live range belongs to the pool. The backing array can wrap and
+// may still contain references outside that range.
+struct Pool {
+    void** slots{};
+    int head{}, size{}, capacity{};
+
+    bool Open(void* queue, const char* arrayName) {
+        if (!Is(queue, "Queue`1") || !ReadInt(queue, "_size", size) || size <= 0
+            || !ReadInt(queue, "_head", head) || head < 0) return false;
+        void* array = Ref(queue, "_array");
+        if (!Is(array, arrayName)) return false;
+        const auto length = worldApi.arrayLength(array);
+        if (!length || length > 1024) return false;
+        capacity = static_cast<int>(length);
+        slots = FactoryReferenceSlots(array);
+        return head < capacity && size <= capacity;
+    }
+
+    void* At(int index) const { return slots[(head + index) % capacity]; }
+};
+
+void SweepTextPool(void* queue, bool headOnly) {
+    Pool pool;
+    const bool plain = pool.Open(queue, "TextElement[]");
+    if (!plain && !pool.Open(queue, "StyledTextElement[]")) return;
+    if (pool.size > 64) return;
+    auto getSprite = genericStaticsApi.spriteInspector.spriteRendererSprite;
+    for (int i = 0; i < (headOnly ? 1 : pool.size); ++i) {
+        void* element = pool.At(i);
+        if (!Is(element, plain ? "TextElement" : "StyledTextElement") || !viewApi.isAlive(element, nullptr)) continue;
+        void* owner = worldApi.componentGameObject(element, nullptr);
+        if (!viewApi.isAlive(owner, nullptr) || bootstrapApi.isObjectActive(owner, nullptr)) continue;
+        void* renderer = Ref(element, plain ? "m_spriteRenderer" : "m_iconRenderer");
+        if (!Is(renderer, "SpriteRenderer") || !viewApi.isAlive(renderer, nullptr)) continue;
+        void* sprite = getSprite(renderer, nullptr);
+        if (Is(sprite, "Sprite") && viewApi.isAlive(sprite, nullptr)) ReleaseFloatingItem(renderer, sprite);
+    }
+}
+
+void SweepTextService(void* service, bool headOnly) {
+    if (!service || api.objectGetClass(service) != mapApi.exuTextsClass) return;
+    void* iter = nullptr;
+    while (void* field = optionsStateApi.nextField(mapApi.exuTextsClass, &iter)) {
+        if (!Named(FieldType(field), "Queue`1")) continue;
+        void* queue = nullptr;
+        api.fieldGetValue(service, field, &queue);
+        SweepTextPool(queue, headOnly);
+    }
+}
+
+bool TileAddress(void* tile, const char* key, bool populated) {
+    void* field = Field(tile, key);
+    void* type = FieldType(field);
+    if (!Named(type, "AddressableEntry") || !genericStaticsApi.isValueType(type)
+        || !genericStaticsApi.valueSize || !optionsStateApi.fieldOffset) return false;
+    void* address = api.classGetFieldFromName(type, "address");
+    alignas(8) unsigned char entry[48]{};
+    std::uint32_t alignment = 0;
+    if (!Named(FieldType(address), "String") || optionsStateApi.fieldOffset(address) != 2 * sizeof(void*)
+        || genericStaticsApi.valueSize(type, &alignment) != sizeof(entry)) return false;
+    api.fieldGetValue(tile, field, entry);
+    void* text = nullptr;
+    std::memcpy(&text, entry, sizeof(text));
+    return populated ? Is(text, "String") && api.stringLength(text) > 0 : text == nullptr;
+}
+
+bool IdleBankTile(void* tile) {
+    if (!Is(tile, "Tile") || !UiName(tile, L"slot_itemTile")) return false;
+    void* slot = Ref(tile, "m_PhysicalParent");
+    int index = 0;
+    void* url = nullptr;
+    if (!Is(slot, "Slot") || !UiName(slot, L"slot_-1") || !AtParent(slot, nullptr)
+        || !AtParent(tile, slot) || Ref(slot, "m_tile") != tile
+        || !ReadInt(slot, "<index>k__BackingField", index) || index != -1
+        || !ReadRef(tile, "m_assetUrl", url) || url || !TileAddress(tile, "m_imgAddress", false)
+        || !TileAddress(tile, "m_currentAssetAddress", true)) return false;
+    void* asset = Ref(tile, "m_asset");
+    if (!Is(asset, "DofusVisualElement") || !AtParent(asset, tile) || !UiName(asset, L"tile_asset")) return false;
+    void* grid = Ref(slot, "<slotGridParent>k__BackingField");
+    if (!Is(grid, "StorageSlotGrid")) return false;
+    void* storage = Ref(grid, "m_storageUI");
+    if (!Is(storage, "BankStorageUI") || !Is(Ref(storage, "m_storageBehaviour"), "BankBehavior")) return false;
+    Pool pool;
+    if (!pool.Open(Ref(grid, "m_slotPool"), "Slot[]")) return false;
+    for (int i = 0; i < pool.size; ++i) if (pool.At(i) == slot) return true;
+    return false;
+}
+
 bool Objective(void* icon) {
     if (!Is(icon, "DofusIcon") || !UiName(icon, L"icon_loc")) return false;
     void* row = Ref(icon, "m_PhysicalParent");
@@ -106,7 +203,10 @@ bool Objective(void* icon) {
 
 Kind Classify(void* node, void* handlers, bool cursor) {
     if (uiApi.visualElementPanel(node, nullptr)) return Kind::None;
-    if (cursor) return Objective(node) ? Kind::Objective : Kind::None;
+    if (cursor) {
+        if (IdleBankTile(node)) return Kind::BankTile;
+        return Objective(node) ? Kind::Objective : Kind::None;
+    }
     if (!AtParent(node, nullptr)) return Kind::None;
     if (Is(node, "VisualElement")) {
         auto** callbacks = List(handlers, "EventCallback`1[]", 1);
@@ -156,6 +256,16 @@ bool Consider(const DetachedUiTable& table, void* dict, void* node, void* handle
     // Only the exact tables that rooted this shape. Never walk into child
     // controls or remove unrelated dictionaries (notably storage pools).
     sweep.previous.erase(old);
+    if (kind == Kind::BankTile) {
+        // Keep the pooled slot and its event handlers. The game's own reset
+        // invalidates both image addresses and clears the old background.
+        const void* reset = viewApi.method ? viewApi.method(api.objectGetClass(node), "ReleaseTileSprite", 0) : nullptr;
+        void* error = nullptr;
+        if (reset) pointerApi.invoke(reset, node, nullptr, &error);
+        if (reset && !error && TileAddress(node, "m_currentAssetAddress", false)) ++totals.bankTiles;
+        else ++totals.errors;
+        return true;
+    }
     if (kind == Kind::Objective || kind == Kind::Loot) {
         const auto removed = PurgeDofusCursorHandlerMaps(node);
         uiCleanupTotals.cursorKeys += removed;
@@ -228,6 +338,31 @@ void Step(std::uint64_t now) {
 }
 
 } // namespace
+
+void SweepFloatingItems(std::uint64_t now, void* acquiringService) {
+    // Cover immediate reuse before Dequeue as well as popups left idle after
+    // the last harvest. No element or sprite pointers survive this pass.
+    static std::uint64_t nextPass = 0;
+    static bool busy = false, failed = false;
+    if (GetCurrentThreadId() != mainThread || failed || busy || (!acquiringService && now < nextPass)
+        || !genericStaticsApiReady || !worldApiReady || !pointerApiReady || !mapApiReady
+        || !optionsStateApiReady || !viewApiReady || !bootstrapApiReady || !viewApi.method
+        || !genericStaticsApi.spriteInspector.spriteRendererSprite || !mapApi.exuTextsClass) return;
+    busy = true;
+    __try {
+        if (!acquiringService) nextPass = now + 1000;
+        for (int s = 1; s < MAX_SESSIONS; ++s) {
+            if (!secondaryExuServices[s]) continue;
+            void* service = viewApi.target(secondaryExuServices[s]);
+            if (!acquiringService || service == acquiringService) SweepTextService(service, acquiringService != nullptr);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        failed = true;
+        ++detachedUiTotals.textErrors;
+        Log("ui_cache=floating_sweep_disabled");
+    }
+    busy = false;
+}
 
 void SweepDetachedUi(std::uint64_t now) {
     if (GetCurrentThreadId() != mainThread || detachedUi.failed || now < detachedUi.nextPass

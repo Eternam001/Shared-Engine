@@ -1411,6 +1411,7 @@ void Tick(void* compositor) {
             PurgeUnusedAssetsIfDue();
             TrimMemoryAfterCloseIfDue();
             PurgeUnusedAssetsPeriodicallyIfDue();
+            SweepFloatingItems(GetTickCount64());
             SweepDetachedUi(GetTickCount64());
             PurgePvSpriteCacheIfDue();
         }

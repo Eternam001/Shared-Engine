@@ -1,4 +1,5 @@
 #include "ui_state.h"
+#include "detached_ui.h"
 #include "session_state.h"
 #include "session_cleanup_policy.h"
 #include "options_state.h"
@@ -469,6 +470,7 @@ void HandleGuardTuGlobalTextures(void* dict, void* tu, const void* original, con
 
 
 std::uintptr_t HandleAcquireExuFloatingText(void* service, const void* original, const void* methodInfo) {
+    if (service) SweepFloatingItems(0, service);
     // Both new and pooled text elements need the owning session's layer and parent scene.
     void* element = reinterpret_cast<void* (*)(void*, const void*)>(original)(service, methodInfo);
     if (GetCurrentThreadId() == mainThread && IsSecondaryWorldActive() && mapApiReady && worldApiReady && service) {
@@ -1211,7 +1213,9 @@ void HandleDofusCursorRemoveHandler(void* element, const void* original, const v
     // removing the key from s_mouseEnterCursorMap and s_mouseLeaveCursorMap, permanently
     // rooting every disabled or destroyed button/slot in static dictionaries.
     __try {
-        if (PurgeDofusCursorHandlerMaps(element) > 0) {
+        const auto removed = PurgeDofusCursorHandlerMaps(element);
+        uiCleanupTotals.cursorKeys += removed;
+        if (removed > 0) {
             static bool logged = false;
             if (!logged) {
                 logged = true;

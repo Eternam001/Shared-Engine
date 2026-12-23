@@ -1,4 +1,5 @@
 #include "world/map_state.h"
+#include "world/sprite_references.h"
 #include "options_state.h"
 #include "session_cleanup_policy.h"
 #include "session_state.h"
@@ -433,19 +434,37 @@ void* AddressablesReleaseOwner(void*& dict) {
     return dict ? addrImpl : nullptr;
 }
 
-bool ReleaseAddressablesHandle(void* resourceObj) {
+struct SpriteHandle {
+    void* owner{};
+    alignas(8) std::uint8_t value[64]{};
+
+    bool Release() {
+        void* args[] = {value};
+        void* exception = nullptr;
+        pointerApi.invoke(mapApi.addrReleaseHandleMethod, owner, args, &exception);
+        return !exception;
+    }
+};
+
+bool FindSpriteHandle(void* resourceObj, SpriteHandle& handle, bool itemOnly = false) {
     void* dict = nullptr;
-    void* addrImpl = AddressablesReleaseOwner(dict);
-    if (!resourceObj || !addrImpl) return false;
+    handle.owner = AddressablesReleaseOwner(dict);
+    if (!resourceObj || !handle.owner) return false;
     void* entries = nullptr;
     int count = 0;
     api.fieldGetValue(dict, mapApi.addrRes2HandleEntriesField, &entries);
     api.fieldGetValue(dict, mapApi.addrRes2HandleCountField, &count);
     if (!entries || count <= 0) return false;
     const auto cap = worldApi.arrayLength(entries);
-    const auto n = static_cast<std::uint32_t>(count) <= cap ? static_cast<std::uint32_t>(count) : cap;
+    const auto n = static_cast<std::uint32_t>(count);
+    if (n > cap) return false;
     const char* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
     const auto stride = static_cast<std::size_t>(mapApi.res2HandleEntryStride);
+    const auto bytes = static_cast<std::size_t>(mapApi.res2HandleValueSize);
+    if (stride < sizeof(void*) || bytes > stride
+        || mapApi.res2HandleHashOffset > stride - sizeof(int)
+        || mapApi.res2HandleKeyOffset > stride - sizeof(void*)
+        || mapApi.res2HandleValueOffset > stride - bytes) return false;
     for (std::uint32_t i = 0; i < n; ++i) {
         const char* elem = base + static_cast<std::size_t>(i) * stride;
         std::int32_t hashCode = -1;
@@ -454,18 +473,37 @@ bool ReleaseAddressablesHandle(void* resourceObj) {
         void* key = nullptr;
         std::memcpy(&key, elem + mapApi.res2HandleKeyOffset, sizeof(key));
         if (key != resourceObj) continue;
-        alignas(8) std::uint8_t handleBuf[64]{};
-        std::memcpy(handleBuf, elem + mapApi.res2HandleValueOffset,
-                    static_cast<std::size_t>(mapApi.res2HandleValueSize));
-        void* args[1] = {handleBuf};
-        void* exception = nullptr;
-        pointerApi.invoke(mapApi.addrReleaseHandleMethod, addrImpl, args, &exception);
-        return exception == nullptr;
+        if (itemOnly) {
+            SpriteReferences check{};
+            check.Observe(elem, stride);
+            if (check.items != 1) return false;
+        }
+        std::memcpy(handle.value, elem + mapApi.res2HandleValueOffset, bytes);
+        return true;
     }
     return false;
 }
 
 } // namespace
+
+bool ReleaseFloatingItem(void* renderer, void* sprite) {
+    SpriteHandle handle;
+    if (!FindSpriteHandle(sprite, handle, true)) return false;
+    const void* setter = viewApi.method(api.objectGetClass(renderer), "set_sprite", 1);
+    auto getSprite = genericStaticsApi.spriteInspector.spriteRendererSprite;
+    if (!setter || getSprite(renderer, nullptr) != sprite) return false;
+    // Each AssignSprite load owns one reference, even if several popups show
+    // the same item. Clearing this renderer first also makes retries idempotent.
+    void* args[] = {nullptr};
+    void* error = nullptr;
+    pointerApi.invoke(setter, renderer, args, &error);
+    if (error || getSprite(renderer, nullptr) != nullptr || !handle.Release()) {
+        ++detachedUiTotals.textErrors;
+        return false;
+    }
+    ++detachedUiTotals.textReleases;
+    return true;
+}
 
 void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList, void* (*getElementClass)(void*)) {
     if (!clsTradeHub || !clsAuctionItemsList || !getElementClass) return nullptr;
@@ -1320,6 +1358,14 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
     std::uint32_t releasedCount = 0;
     for (auto& cand : candidates) {
         if (!std::binary_search(toEvict.begin(), toEvict.end(), cand.sprite)) continue;
+        auto it = std::lower_bound(countBySprite.begin(), countBySprite.end(), cand.sprite,
+            [](const auto& pair, void* target) { return pair.first < target; });
+        if (it == countBySprite.end() || it->first != cand.sprite || !it->second) continue;
+        SpriteHandle handle;
+        if (it->second == 1 && !FindSpriteHandle(cand.sprite, handle)) {
+            ++uiCleanupTotals.spriteBlocked;
+            continue;
+        }
         void* args[1] = {cand.keyVal};
         void* exception = nullptr;
         void* resObj = pointerApi.invoke(cache.removeMethod, dict, args, &exception);
@@ -1331,13 +1377,9 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
         }
         if (!deletedFlag) continue;
         ++removedCount;
-        auto it = std::lower_bound(countBySprite.begin(), countBySprite.end(), cand.sprite,
-            [](const auto& pair, void* target) { return pair.first < target; });
-        if (it != countBySprite.end() && it->first == cand.sprite && it->second > 0) {
-            --it->second;
-            if (it->second == 0 && ReleaseAddressablesHandle(cand.sprite)) {
-                ++releasedCount;
-            }
+        if (--it->second == 0) {
+            if (handle.Release()) ++releasedCount;
+            else ++uiCleanupTotals.spriteBlocked;
         }
     }
 

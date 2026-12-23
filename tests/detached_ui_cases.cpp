@@ -1,5 +1,7 @@
 #include "sessions/detached_ui.h"
 #include "sessions/options_state.h"
+#include "sessions/session_state.h"
+#include "world/map_state.h"
 #include "presentation/view_state.h"
 #include "world/world_state.h"
 #include "test_check.h"
@@ -29,10 +31,29 @@ struct Object {
     }
 };
 Object integer("Int32"), idType("UInt32"), visual("VisualElement"), base("MapView");
+Object addressType("AddressableEntry"), stringType("String"), locationType("IResourceLocation");
+Object* bankArray{};
+Object* textArray{};
+int resetMethod, setterMethod, releaseMethod, resets, releases;
+bool failClear{};
 std::deque<Object> pool;
 
 Object* Make(const char* name) {
     return &pool.emplace_back(name);
+}
+
+Object* Number(int value) {
+    auto* number = Make("Int32");
+    number->number = static_cast<unsigned>(value);
+    return number;
+}
+
+Object* Queue(Object* array, int head, int size) {
+    auto* queue = Make("Queue`1");
+    queue->Set("_array", array);
+    queue->Set("_head", Number(head), &integer);
+    queue->Set("_size", Number(size), &integer);
+    return queue;
 }
 
 Object* Sequence(const char* arrayName, std::initializer_list<Object*> values) {
@@ -63,7 +84,7 @@ Object* Delegate(const char* name, Object* target) {
     return cb;
 }
 
-struct Entry { int hash = -1; Object* key{}; Object* value{}; };
+struct Entry { int hash = -1; Object* key{}; Object* value{}; int version{}; };
 struct Table {
     std::array<Entry, 96> slots{};
     int count = 0;
@@ -95,7 +116,7 @@ void Bind() {
         else {
             auto* f = static_cast<Member*>(field);
             if (f->type == &integer || f->type == &idType)
-                std::memcpy(out, &static_cast<Object*>(o)->number, sizeof(unsigned));
+                std::memcpy(out, &(f->value ? f->value : static_cast<Object*>(o))->number, sizeof(unsigned));
             else *static_cast<void**>(out) = f->value;
         }
     };
@@ -110,18 +131,173 @@ void Bind() {
     optionsStateApi.getFieldType = [](const void* f) -> const void* { return static_cast<const Member*>(f)->type; };
     optionsStateApi.fieldFlags = [](const void*) { return 0; };
     viewApi.classFromType = [](const void* type) { return const_cast<void*>(type); };
-    genericStaticsApi.isValueType = [](void* t) { return t == &integer || t == &idType; };
+    genericStaticsApi.isValueType = [](void* t) { return t == &integer || t == &idType || t == &addressType; };
+    genericStaticsApi.valueSize = [](void* t, std::uint32_t*) { return t == &addressType ? 48 : 4; };
+    optionsStateApi.fieldOffset = [](void*) { return 2 * sizeof(void*); };
     uiApi.visualElementPanel = [](void* p, const void*) -> void* { return static_cast<Object*>(p)->attached ? p : nullptr; };
-    worldApi.arrayLength = [](void*) { return 96u; };
+    worldApi.arrayLength = [](void* a) { return a == bankArray || a == textArray ? 4u : 96u; };
     worldApi.arrayHeaderBytes = [] { return 0u; };
     pointerApi.readStatic = [](void* f, void* out) { *static_cast<void**>(out) = f; };
-    pointerApi.invoke = [](const void*, void* o, void** args, void**) -> void* {
+    viewApi.method = [](void*, const char* name, int count) -> const void* {
+        if (count == 0 && std::strcmp(name, "ReleaseTileSprite") == 0) return &resetMethod;
+        if (count == 1 && std::strcmp(name, "set_sprite") == 0) return &setterMethod;
+        return nullptr;
+    };
+    pointerApi.invoke = [](const void* method, void* o, void** args, void** error) -> void* {
+        if (method == &resetMethod) {
+            ++resets;
+            static_cast<Member*>(api.classGetFieldFromName(o, "m_currentAssetAddress"))->value = nullptr;
+            return nullptr;
+        }
+        if (method == &setterMethod) {
+            CHECK(!args[0]);
+            if (failClear) *error = o;
+            else static_cast<Object*>(o)->slots[0] = nullptr;
+            return nullptr;
+        }
+        if (method == &releaseMethod) {
+            CHECK(*static_cast<void**>(args[0]));
+            ++releases;
+            return nullptr;
+        }
         removed = 0;
         for (auto& e : static_cast<Table*>(o)->slots)
             if (e.hash >= 0 && e.key == args[0]) { e = {}; removed = 1; }
         return &removed;
     };
     entityFactoryApi.unbox = [](void* value) { return value; };
+}
+
+void CheckBankPool() {
+    Table enter, leave;
+    auto* slot = Node("Slot", 21, nullptr, L"slot_-1");
+    auto* tile = Node("Tile", 22, slot, L"slot_itemTile");
+    auto* asset = Node("DofusVisualElement", 23, tile, L"tile_asset");
+    auto* old = Make("String");
+    old->text = L"previous";
+    addressType.Set("address", nullptr, &stringType);
+    tile->Set("m_asset", asset);
+    tile->Set("m_assetUrl", nullptr, &stringType);
+    tile->Set("m_currentAssetAddress", old, &addressType);
+    tile->Set("m_imgAddress", nullptr, &addressType);
+    slot->Set("m_tile", tile);
+    slot->Set("<index>k__BackingField", Number(-1), &integer);
+    auto* grid = Make("StorageSlotGrid");
+    slot->Set("<slotGridParent>k__BackingField", grid);
+    auto* storage = Make("BankStorageUI");
+    auto* bank = Make("BankBehavior");
+    storage->Set("m_storageBehaviour", bank);
+    grid->Set("m_storageUI", storage);
+    bankArray = Make("Slot[]");
+    bankArray->slots[0] = slot;
+    auto* queue = Queue(bankArray, 3, 1);
+    grid->Set("m_slotPool", queue);
+    enter.Add(tile);
+    leave = enter;
+    genericStaticsApi.dofusCursorMaps = {Layout(enter), Layout(leave)};
+    detachedUi = {};
+    detachedUi.tables = {{Layout(enter), 0, true}};
+    auto pass = [] { SweepDetachedUi(detachedUi.nextPass); };
+    pass();
+    CHECK(detachedUi.previous.empty()); // Stale entry outside the live range.
+    queue->fields.back().value = Number(2);
+    pass();
+    CHECK(detachedUi.previous.count(22));
+    tile->fields.back().value = old;
+    pass();
+    CHECK(detachedUi.previous.empty() && !resets);
+    tile->fields.back().value = nullptr;
+    pass();
+    asset->attached = true;
+    pass();
+    asset->attached = false;
+    pass();
+    storage->fields.back().value = Make("BankPlayerInventoryBehavior");
+    pass();
+    CHECK(!resets && detachedUi.previous.empty());
+    storage->fields.back().value = bank;
+    pass();
+    pass();
+    pass();
+    pass();
+    CHECK(resets == 1 && detachedUiTotals.bankTiles == 1 && !detachedUiTotals.errors);
+    CHECK(enter.slots[0].key == tile && leave.slots[0].key == tile && bankArray->slots[0] == slot);
+}
+
+void CheckFloatingPool() {
+    Table handles;
+    auto* sprite = Make("Sprite");
+    auto* path = Make("String");
+    path->text = L"Assets/BuiltAssets/Items/1x/fixture.png";
+    auto* location = Make("Location");
+    location->Set("<InternalId>k__BackingField", path);
+    auto* operation = Make("Operation");
+    operation->Set("m_Version", Number(3), &integer);
+    operation->Set("m_referenceCount", Number(860), &integer);
+    operation->Set("m_Location", location, &locationType);
+    handles.Add(sprite, operation);
+    Member table{"handles", &visual, reinterpret_cast<Object*>(&handles)};
+    mapApi.addrInstanceField = Make("Addressables");
+    mapApi.addrRes2HandleField = &table;
+    mapApi.addrRes2HandleEntriesField = &entries;
+    mapApi.addrRes2HandleCountField = &sizeField;
+    mapApi.addrReleaseHandleMethod = &releaseMethod;
+    mapApi.res2HandleEntryStride = sizeof(Entry);
+    mapApi.res2HandleHashOffset = offsetof(Entry, hash);
+    mapApi.res2HandleKeyOffset = offsetof(Entry, key);
+    mapApi.res2HandleValueOffset = mapApi.spriteOperationOffset = offsetof(Entry, value);
+    mapApi.res2HandleValueSize = sizeof(Entry) - offsetof(Entry, value);
+    mapApi.spriteVersionOffset = offsetof(Entry, version);
+    bootstrapApiReady = mapApiReady = true;
+    viewApi.target = [](void* handle) { return handle; };
+    viewApi.isAlive = [](void* obj, const void*) { return obj != nullptr; };
+    worldApi.componentGameObject = [](void* obj, const void*) { return obj; };
+    bootstrapApi.isObjectActive = [](void* obj, const void*) { return static_cast<Object*>(obj)->attached; };
+    genericStaticsApi.spriteInspector.spriteRendererSprite = [](void* obj, const void*) -> void* {
+        return static_cast<Object*>(obj)->slots[0];
+    };
+    auto* service = Make("Service");
+    secondaryExuServices[1] = mapApi.exuTextsClass = service;
+    textArray = Make("TextElement[]");
+    auto* queue = Queue(textArray, 3, 2);
+    service->Set("pool", queue);
+    auto* first = Make("SpriteRenderer");
+    auto* second = Make("SpriteRenderer");
+    first->slots[0] = second->slots[0] = sprite;
+    auto* text = Make("TextElement");
+    auto* other = Make("TextElement");
+    text->Set("m_spriteRenderer", first);
+    other->Set("m_spriteRenderer", second);
+    textArray->slots[3] = text;
+    textArray->slots[0] = other;
+    SweepFloatingItems(1); // Stale operation version.
+    handles.slots[0].version = 3;
+    path->text = L"assets/builtassets/textures/gfx/fixture.png";
+    SweepFloatingItems(1001);
+    path->text = L"assets/builtassets/items/1x/fixture.png";
+    text->attached = true;
+    SweepFloatingItems(0, service);
+    text->attached = false;
+    SweepFloatingItems(0, Make("OtherService"));
+    CHECK(!releases && first->slots[0] && second->slots[0]);
+    failClear = true;
+    SweepFloatingItems(0, service);
+    CHECK(!releases && first->slots[0] && detachedUiTotals.textErrors == 1);
+    failClear = false;
+    SweepFloatingItems(0, service);
+    CHECK(releases == 1 && !first->slots[0] && second->slots[0]);
+    SweepFloatingItems(2001);
+    SweepFloatingItems(3001);
+    CHECK(releases == 2 && !second->slots[0]);
+    textArray->name = "StyledTextElement[]";
+    text->name = "StyledTextElement";
+    text->fields.front().name = "m_iconRenderer";
+    for (int i = 0; i < 1000; ++i) {
+        first->slots[0] = sprite;
+        SweepFloatingItems(0, service);
+        SweepFloatingItems(0, service);
+    }
+    CHECK(releases == 1002 && detachedUiTotals.textReleases == 1002);
 }
 
 } // namespace
@@ -238,6 +414,8 @@ void CheckDetachedUi() {
     CHECK(detachedUi.slot == 64 && detachedUi.previous.empty());
     SweepDetachedUi(now + 1);
     CHECK(detachedUi.previous.size() == 3 && !detachedUi.previous.count(icon->number));
+    CheckBankPool();
+    CheckFloatingPool();
 }
 
 } // namespace shared_engine
