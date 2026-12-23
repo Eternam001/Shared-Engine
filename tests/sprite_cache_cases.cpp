@@ -31,19 +31,29 @@ struct Element {
     List* children;
     List* inlineValues;
     void* image;
+    Element* parent{};
+    void* panel{};
 };
-Table cache, pending, handles;
+Table cache, pending, handles, trackerDict;
 int entriesField{}, countField{}, freeField{}, childrenField{}, itemsField{}, sizeField{}, inlineField{}, valuesField{};
-int imageField{}, removeMethod{}, releaseMethod{}, documentType{}, imageType{}, addressables{}, dictionaryField{};
-int sceneSprite{}, background{}, thumbnail{}, badge{}, unused{}, shared{}, loading{};
+int imageField{}, parentField{}, removeMethod{}, releaseMethod{}, documentType{}, visualType{}, imageType{}, addressables{}, dictionaryField{};
+int sceneSprite{}, background{}, thumbnail{}, badge{}, unused{}, shared{}, loading{}, detachedTileSprite{}, detachedSiblingSprite{};
 void* backgroundRef = &background;
 void* thumbnailRef = &thumbnail;
+void* detachedTileRef = &detachedTileSprite;
+void* detachedSiblingRef = &detachedSiblingSprite;
 List styles{{&badge, nullptr}};
 Element child{&thumbnailRef, nullptr, &styles, &sceneSprite};
 List children{{&child, nullptr}};
-Element root{&backgroundRef, &children, nullptr, nullptr};
+Element root{&backgroundRef, &children, nullptr, nullptr, nullptr, &root};
+Element detachedTileAsset{&detachedTileRef, nullptr, nullptr, nullptr};
+List detachedTileChildren{{&detachedTileAsset, nullptr}};
+Element detachedTile{nullptr, &detachedTileChildren, nullptr, nullptr};
+Element detachedSibling{&detachedSiblingRef, nullptr, nullptr, nullptr};
+List detachedWindowChildren{{&detachedTile, &detachedSibling}};
+Element detachedWindow{nullptr, &detachedWindowChildren, nullptr, nullptr};
 std::wstring aliasA = L"first", aliasB = L"second", loadingKey = L"pending", pendingCopy = loadingKey;
-std::wstring disposable = L"unused";
+std::wstring disposable = L"unused", detachedTileKey = L"detached_tile", detachedSiblingKey = L"detached_sibling";
 bool rejectSecond = true;
 std::vector<void*> freed;
 
@@ -60,6 +70,7 @@ void ReadField(void* instance, void* field, void* out) {
         if (field == &entriesField) value = static_cast<Table*>(instance)->entries.data();
         else if (field == &dictionaryField) value = &handles;
         else if (field == &childrenField) value = static_cast<Element*>(instance)->children;
+        else if (field == &parentField) value = static_cast<Element*>(instance)->parent;
         else if (field == &inlineField) value = static_cast<Element*>(instance)->inlineValues;
         else if (field == &valuesField) value = instance;
         else if (field == &itemsField) value = static_cast<List*>(instance)->data.data();
@@ -76,7 +87,8 @@ void* Invoke(const void* method, void* instance, void** args, void** exception) 
         return nullptr;
     }
     CHECK(instance == &cache && method == &removeMethod);
-    CHECK(key == &aliasA || key == &aliasB || key == &disposable || key == &loadingKey);
+    CHECK(key == &aliasA || key == &aliasB || key == &disposable || key == &loadingKey
+        || key == &detachedTileKey || key == &detachedSiblingKey);
     if (key == &aliasB && rejectSecond) {
         *exception = &removeMethod;
         return nullptr;
@@ -94,12 +106,19 @@ void* Invoke(const void* method, void* instance, void** args, void** exception) 
 }
 
 void InstallCache() {
-    genericStaticsApiReady = worldApiReady = pointerApiReady = entityFactoryApiReady = mapApiReady = true;
+    genericStaticsApiReady = worldApiReady = pointerApiReady = entityFactoryApiReady = mapApiReady = uiApiReady = true;
     genericStaticsApi.pvSpriteCache = {
         &cache, &entriesField, &countField, &freeField, nullptr, sizeof(Entry), sizeof(void*),
         offsetof(Entry, hash), offsetof(Entry, key), offsetof(Entry, value), 0, true, &removeMethod};
     genericStaticsApi.pvInFlightSpriteDicts.push_back(
         {&pending, &entriesField, &countField, sizeof(Entry), offsetof(Entry, hash), offsetof(Entry, key)});
+    genericStaticsApi.pvVisualElementDicts.push_back(
+        {&trackerDict, &entriesField, &countField, sizeof(Entry), offsetof(Entry, hash), offsetof(Entry, key), nullptr});
+    child.parent = &root;
+    child.panel = &root;
+    detachedTile.parent = &detachedWindow;
+    detachedTileAsset.parent = &detachedTile;
+    detachedSibling.parent = &detachedWindow;
     auto& style = genericStaticsApi.spriteInspector;
     style.veChildrenField = &childrenField;
     style.childrenItemsField = &itemsField;
@@ -115,11 +134,16 @@ void InstallCache() {
     style.uiImageClass = &imageType;
     style.uiImageSpriteField = &imageField;
     sessionApi.documentClass = &documentType;
+    worldApi.visualClass = &visualType;
+    uiApi.visualElementPanel = [](void* ve, const void*) { return static_cast<Element*>(ve)->panel; };
     api.objectGetClass = [](void* obj) -> void* { return obj == &root ? &documentType : &imageType; };
     api.classGetParent = [](void*) -> void* { return nullptr; };
     worldApi.documentRootElement = [](void* doc, const void*) { return doc; };
     worldApi.arrayHeaderBytes = [] { return 0u; };
-    worldApi.arrayLength = [](void* arr) { return arr == styles.data.data() || arr == children.data.data() ? 2u : 72u; };
+    worldApi.arrayLength = [](void* arr) {
+        return arr == styles.data.data() || arr == children.data.data()
+            || arr == detachedTileChildren.data.data() || arr == detachedWindowChildren.data.data() ? 2u : 72u;
+    };
     worldApi.getStringLength = [](void* key) { return static_cast<int>(static_cast<std::wstring*>(key)->size()); };
     il2cppStringChars = [](void* key) { return static_cast<std::wstring*>(key)->c_str(); };
     api.fieldGetValue = ReadField;
@@ -139,6 +163,7 @@ void InstallCache() {
     api.classGetFieldFromName = [](void*, const char* name) -> void* {
         if (std::strcmp(name, "m_Version") == 0) return &versionField;
         if (std::strcmp(name, "m_referenceCount") == 0) return &refsField;
+        if (std::strcmp(name, "m_PhysicalParent") == 0) return &parentField;
         return nullptr;
     };
     api.classGetName = [](void* type) { return static_cast<const char*>(type); };
@@ -215,6 +240,31 @@ void CheckSpriteCache() {
     operationRefs = 1;
     CHECK(PurgePvSpriteCacheIfDue(420'009, true) == 1);
     CHECK(cache.count - cache.freeCount == 64 && freed.size() == 4);
+
+    // Cached closed windows are detached via RemoveFromHierarchy(). A Tile key in a
+    // tracker dictionary must protect both its child tile_asset sprite and sibling
+    // sprites under the same detached window root until detached or cleared.
+    cache.Put(&detachedTileKey, &detachedTileSprite);
+    cache.Put(&detachedSiblingKey, &detachedSiblingSprite);
+    handles.Put(&detachedTileSprite, &detachedTileSprite);
+    handles.entries[handles.count - 1].version = operationVersion;
+    handles.Put(&detachedSiblingSprite, &detachedSiblingSprite);
+    handles.entries[handles.count - 1].version = operationVersion;
+    trackerDict.Put(&detachedTile, nullptr);
+    CHECK(PurgePvSpriteCacheIfDue(420'010, true) == 0);
+    CHECK(cache.count - cache.freeCount == 66 && freed.size() == 4 && uiCleanupTotals.spriteBlocked == 4);
+    // Clearing a pooled tile's sprite (as ReleaseTileSprite does) lets it evict
+    // while keeping other sprites in the detached window protected.
+    detachedTileAsset.style = nullptr;
+    CHECK(PurgePvSpriteCacheIfDue(420'011, true) == 1);
+    CHECK(cache.count - cache.freeCount == 65 && freed.size() == 5 && freed.back() == &detachedTileSprite
+        && uiCleanupTotals.spriteBlocked == 4);
+    // Once the detached window is no longer referenced by any tracker dictionary,
+    // its remaining sprites can be evicted and released.
+    trackerDict.entries[0].hash = -1;
+    CHECK(PurgePvSpriteCacheIfDue(420'012, true) == 1);
+    CHECK(cache.count - cache.freeCount == 64 && freed.size() == 6 && freed.back() == &detachedSiblingSprite
+        && uiCleanupTotals.spriteBlocked == 4);
     publishedSessions[1].store(nullptr);
 }
 

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <cwchar>
 #include <string>
+#include <unordered_set>
 
 namespace shared_engine {
 
@@ -1150,7 +1151,7 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
     constexpr std::uint64_t kSpriteGraceMs = 300'000;
     constexpr std::size_t kMaxEvictionsPerPass = 64;
     constexpr std::size_t kMaxImmediateEvictions = 512;
-    constexpr std::size_t MAX_UI_NODES = 65'536;
+    constexpr std::size_t MAX_UI_NODES = 131'072;
 
     const auto& cache = genericStaticsApi.pvSpriteCache;
     const auto& insp = genericStaticsApi.spriteInspector;
@@ -1224,16 +1225,37 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
     }
     if (documents.empty()) return 0;
 
-    // Hidden UI elements and keys retained in shared dictionaries can still reference sprites.
+    // Hidden UI elements and cached windows detached via RemoveFromHierarchy()
+    // can still reference sprites on child elements (e.g. Tile.m_asset or
+    // tx_breedSymbol) that are not direct keys in tracker dictionaries.
     std::vector<void*> usedSprites;
     usedSprites.reserve(512);
     std::size_t visitedNodes = 0;
+    std::unordered_set<void*> visitedRoots;
+    visitedRoots.reserve(documents.size() + 32);
     for (void* doc : documents) {
         void* rootNode = worldApi.documentRootElement(doc, nullptr);
+        if (!rootNode || !visitedRoots.insert(rootNode).second) continue;
         if (!CollectUiTreeSprites(rootNode, insp, usedSprites, visitedNodes, MAX_UI_NODES)) {
             return 0;
         }
     }
+    void* parentField = (worldApi.visualClass && api.classGetFieldFromName)
+        ? api.classGetFieldFromName(worldApi.visualClass, "m_PhysicalParent") : nullptr;
+    auto detachedRootOf = [&](void* node) -> void* {
+        void* cur = node;
+        if (!parentField) return cur;
+        for (int depth = 0; depth < 64; ++depth) {
+            void* parent = nullptr;
+            api.fieldGetValue(cur, parentField, &parent);
+            if (!parent || parent == cur) break;
+            if (uiApiReady && uiApi.visualElementPanel && uiApi.visualElementPanel(parent, nullptr) != nullptr) {
+                break;
+            }
+            cur = parent;
+        }
+        return cur;
+    };
     for (const auto& d : genericStaticsApi.pvVisualElementDicts) {
         void* veDict = nullptr;
         pointerApi.readStatic(d.fieldPtr, &veDict);
@@ -1254,7 +1276,17 @@ std::uint32_t PurgePvSpriteCacheIfDue(std::uint64_t nowMs, bool immediate) {
             if (hashCode < 0) continue;
             void* ve = nullptr;
             std::memcpy(&ve, elem + d.keyOffset, sizeof(ve));
-            if (ve) CollectVisualElementSprites(ve, insp, usedSprites);
+            if (!ve) continue;
+            if (uiApiReady && uiApi.visualElementPanel && uiApi.visualElementPanel(ve, nullptr) != nullptr) {
+                CollectVisualElementSprites(ve, insp, usedSprites);
+                continue;
+            }
+            void* detachedRoot = detachedRootOf(ve);
+            if (visitedRoots.insert(detachedRoot).second) {
+                if (!CollectUiTreeSprites(detachedRoot, insp, usedSprites, visitedNodes, MAX_UI_NODES)) {
+                    return 0;
+                }
+            }
         }
     }
     for (int s = 0; s < MAX_SESSIONS; ++s) {
