@@ -12,6 +12,7 @@
 #include "sessions/session_cleanup_policy.h"
 #include "sessions/ui_state.h"
 #include "sessions/detached_ui.h"
+#include "sessions/sequence_cleanup.h"
 #include "sessions/options_state.h"
 #include "world/map_state.h"
 #include "world/world_state.h"
@@ -184,6 +185,7 @@ std::uintptr_t ScopedCallFn(void* argument, std::uintptr_t next, void* owner, Se
             const int s = IsSecondarySession(visualSession) ? visualSession
                 : (owner ? AccountFromServiceRegistry(owner) : 0);
             if (IsSecondarySession(s)) {
+                ResetSequenceSweep(s);
                 if (secondaryGphServices[s]) viewApi.release(secondaryGphServices[s]);
                 secondaryGphServices[s] = viewApi.keepWeak(argument, false);
                 LogVerbose("combat=sequencer_registered");
@@ -1412,6 +1414,7 @@ void Tick(void* compositor) {
             PurgeUnusedAssetsIfDue();
             TrimMemoryAfterCloseIfDue();
             PurgeUnusedAssetsPeriodicallyIfDue();
+            SweepAbandonedSequences(GetTickCount64());
             SweepFloatingItems(GetTickCount64());
             SweepDetachedUi(GetTickCount64());
             PurgePvSpriteCacheIfDue();

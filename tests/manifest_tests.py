@@ -125,6 +125,34 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             self.catalog.read_symbol_catalog("1.2")
 
+    def test_sequence_bindings_require_a_complete_catalog(self):
+        path = self.directory / "symbols-1.2.json"
+        keys = self.catalog.SEQUENCE_SYMBOLS
+        data = {"symbols": {"OtherClass": "Other"}, "arrays": {}, "zoneRenderers": [], "staticIsolation": []}
+
+        def write(symbols):
+            path.write_text(json.dumps({**data, "symbols": symbols}), encoding="utf-8")
+
+        write(data["symbols"])
+        self.assertEqual(self.catalog.extract_required_metadata_symbols("1.2"), ["Other"])
+        self.assertFalse(self.catalog.read_symbol_catalog("1.2")["symbols"]["Sequence_ServiceClass"])
+        for prefix in ("First", "Renamed"):
+            bindings = {key: f"{prefix}{i}" for i, key in enumerate(keys)}
+            write(bindings)
+            self.assertEqual(self.catalog.read_symbol_catalog("1.2")["symbols"], bindings)
+            self.assertEqual(self.catalog.extract_required_metadata_symbols("1.2"), sorted(bindings.values()))
+        for key in keys:
+            with self.subTest(key=key):
+                write({k: v for k, v in bindings.items() if k != key})
+                with self.assertRaisesRegex(ValueError, key):
+                    self.catalog.read_symbol_catalog("1.2")
+        write({**bindings, "Sequence_ActorClass": ""})
+        with self.assertRaisesRegex(ValueError, "Sequence_ActorClass"):
+            self.catalog.read_symbol_catalog("1.2")
+        write({**bindings, "Sequence_QueueField": bindings["Sequence_SnapshotField"]})
+        with self.assertRaisesRegex(ValueError, "distinctes"):
+            self.catalog.read_symbol_catalog("1.2")
+
 
 class ArtifactMetadataTests(unittest.TestCase):
     def setUp(self):

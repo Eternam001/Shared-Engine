@@ -1,5 +1,5 @@
 #include "detached_ui.h"
-#include "options_state.h"
+#include "managed_fields.h"
 #include "session_state.h"
 #include "presentation/view_state.h"
 #include "world/map_state.h"
@@ -14,38 +14,7 @@ namespace {
 
 using Kind = DetachedUiKind;
 
-bool Named(void* type, const char* expected) {
-    const char* name = type ? api.classGetName(type) : nullptr;
-    return name && std::strcmp(name, expected) == 0;
-}
-
-bool Is(void* object, const char* expected) {
-    return object && Named(api.objectGetClass(object), expected);
-}
-
-void* FieldType(void* field) {
-    if (!field || (optionsStateApi.fieldFlags(field) & 0x0010)) return nullptr;
-    const auto type = optionsStateApi.getFieldType(field);
-    return type ? viewApi.classFromType(type) : nullptr;
-}
-
-void* Field(void* object, const char* name) {
-    return object ? api.classGetFieldFromName(api.objectGetClass(object), name) : nullptr;
-}
-
-bool ReadRef(void* object, const char* name, void*& out) {
-    void* field = Field(object, name);
-    void* type = FieldType(field);
-    if (!type || genericStaticsApi.isValueType(type)) return false;
-    out = nullptr;
-    api.fieldGetValue(object, field, &out);
-    return true;
-}
-
-void* Ref(void* object, const char* name) {
-    void* result = nullptr;
-    return ReadRef(object, name, result) ? result : nullptr;
-}
+using namespace managed_fields;
 
 // The minimap's generated callback fields are renamed between releases.
 // Match a unique declared type and verify the actual target before following it.
@@ -79,26 +48,6 @@ bool UiName(void* node, const wchar_t* expected) {
     const auto n = std::wcslen(expected);
     const auto* text = api.stringChars(value);
     return text && api.stringLength(value) == static_cast<int>(n) && !std::wmemcmp(text, expected, n);
-}
-
-// Reject unknown element types before reading slots as managed references.
-void** List(void* list, const char* arrayName, int size) {
-    if (!Is(list, "List`1")) return nullptr;
-    void* field = Field(list, "_size");
-    if (!Named(FieldType(field), "Int32")) return nullptr;
-    int count = -1;
-    api.fieldGetValue(list, field, &count);
-    if (count != size) return nullptr;
-    void* array = Ref(list, "_items");
-    if (!Is(array, arrayName) || worldApi.arrayLength(array) < static_cast<unsigned>(size)) return nullptr;
-    return FactoryReferenceSlots(array);
-}
-
-bool ReadInt(void* object, const char* name, int& value) {
-    void* field = Field(object, name);
-    if (!Named(FieldType(field), "Int32")) return false;
-    api.fieldGetValue(object, field, &value);
-    return true;
 }
 
 // Only the live range belongs to the pool. The backing array can wrap and

@@ -1,4 +1,5 @@
 #include "options_state.h"
+#include "sequence_cleanup.h"
 #include "session_state.h"
 #include "ui_state.h"
 #include "audio/audio_fmod.h"
@@ -944,6 +945,7 @@ void StopBootstrap(int s) {
         viewApi.release(secondaryEowServices[s]);
         secondaryEowServices[s] = nullptr;
     }
+    ResetSequenceSweep(s);
     if (secondaryGphServices[s]) {
         viewApi.release(secondaryGphServices[s]);
         secondaryGphServices[s] = nullptr;

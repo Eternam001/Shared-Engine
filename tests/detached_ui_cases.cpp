@@ -1,4 +1,5 @@
 #include "sessions/detached_ui.h"
+#include "sessions/sequence_cleanup.h"
 #include "sessions/options_state.h"
 #include "sessions/session_state.h"
 #include "world/map_state.h"
@@ -6,10 +7,12 @@
 #include "world/world_state.h"
 #include "test_check.h"
 
+#include <client_symbols_generated.h>
 #include <array>
 #include <cstring>
 #include <cwchar>
 #include <deque>
+#include <string>
 
 namespace shared_engine {
 namespace {
@@ -36,6 +39,8 @@ Object* bankArray{};
 Object* textArray{};
 int resetMethod, setterMethod, releaseMethod, resets, releases;
 bool failClear{};
+Object serialType("UInt64"), booleanType("Boolean");
+int removeAt;
 std::deque<Object> pool;
 
 Object* Make(const char* name) {
@@ -115,7 +120,9 @@ void Bind() {
         else if (field == &sizeField) *static_cast<int*>(out) = static_cast<Table*>(o)->count;
         else {
             auto* f = static_cast<Member*>(field);
-            if (f->type == &integer || f->type == &idType)
+            if (f->type == &serialType) *static_cast<std::uint64_t*>(out) = f->value->number;
+            else if (f->type == &booleanType) *static_cast<std::uint8_t*>(out) = static_cast<std::uint8_t>(f->value->number);
+            else if (f->type == &integer || f->type == &idType)
                 std::memcpy(out, &(f->value ? f->value : static_cast<Object*>(o))->number, sizeof(unsigned));
             else *static_cast<void**>(out) = f->value;
         }
@@ -131,7 +138,7 @@ void Bind() {
     optionsStateApi.getFieldType = [](const void* f) -> const void* { return static_cast<const Member*>(f)->type; };
     optionsStateApi.fieldFlags = [](const void*) { return 0; };
     viewApi.classFromType = [](const void* type) { return const_cast<void*>(type); };
-    genericStaticsApi.isValueType = [](void* t) { return t == &integer || t == &idType || t == &addressType; };
+    genericStaticsApi.isValueType = [](void* t) { return t == &integer || t == &idType || t == &addressType || t == &booleanType || t == &serialType; };
     genericStaticsApi.valueSize = [](void* t, std::uint32_t*) { return t == &addressType ? 48 : 4; };
     optionsStateApi.fieldOffset = [](void*) { return 2 * sizeof(void*); };
     uiApi.visualElementPanel = [](void* p, const void*) -> void* { return static_cast<Object*>(p)->attached ? p : nullptr; };
@@ -139,11 +146,21 @@ void Bind() {
     worldApi.arrayHeaderBytes = [] { return 0u; };
     pointerApi.readStatic = [](void* f, void* out) { *static_cast<void**>(out) = f; };
     viewApi.method = [](void*, const char* name, int count) -> const void* {
+        if (count == 1 && std::strcmp(name, "RemoveAt") == 0) return &removeAt;
         if (count == 0 && std::strcmp(name, "ReleaseTileSprite") == 0) return &resetMethod;
         if (count == 1 && std::strcmp(name, "set_sprite") == 0) return &setterMethod;
         return nullptr;
     };
     pointerApi.invoke = [](const void* method, void* o, void** args, void** error) -> void* {
+        if (method == &removeAt) {
+            auto* list = static_cast<Object*>(o);
+            auto& slots = list->fields.back().value->slots;
+            auto i = static_cast<unsigned>(*static_cast<int*>(args[0]));
+            CHECK(i < list->number && list->number <= slots.size());
+            while (i + 1 < list->number) { slots[i] = slots[i+1]; ++i; }
+            slots[--list->number] = nullptr;
+            return nullptr;
+        }
         if (method == &resetMethod) {
             ++resets;
             static_cast<Member*>(api.classGetFieldFromName(o, "m_currentAssetAddress"))->value = nullptr;
@@ -300,6 +317,139 @@ void CheckFloatingPool() {
     CHECK(releases == 1002 && detachedUiTotals.textReleases == 1002);
 }
 
+Object* StepFixture(const char* type, bool finished) {
+    auto* step = Make(type);
+    step->Set(symbols::Sequence_StepCompletedEventField, nullptr, &visual);
+    step->Set(symbols::Sequence_StepRunningField, Number(0), &booleanType);
+    step->Set(symbols::Sequence_StepFinishedField, Number(finished), &booleanType);
+    step->Set(symbols::Sequence_StepWaitingField, Number(!finished), &booleanType);
+    return step;
+}
+
+Member& MemberOf(Object* obj, const char* name) {
+    return *static_cast<Member*>(api.classGetFieldFromName(obj, name));
+}
+
+void CheckAbandonedSequences() {
+    viewApi.isAlive = [](void* o, const void*) { return static_cast<Object*>(o)->attached; };
+    viewApi.target = [](void* h) { return h; };
+    if (!symbols::Sequence_ServiceClass[0]) {
+        secondaryGphServices[1] = Make("UnsupportedService");
+        SweepAbandonedSequences(1);
+        SweepAbandonedSequences(60'001);
+        CHECK(!sequenceTotals.passes && !sequenceTotals.errors);
+        secondaryGphServices[1] = nullptr;
+        return;
+    }
+    static const std::string stepArray = std::string(symbols::Sequence_StepInterface) + "[]";
+    static const std::string sequenceArray = std::string(symbols::Sequence_Class) + "[]";
+    auto make = [](unsigned id, bool recycled) {
+        auto* seq = Make(symbols::Sequence_Class);
+        seq->Set(symbols::Sequence_IdField, Number(id), &serialType);
+        seq->Set(symbols::Sequence_EndEventField, nullptr, &visual);
+        seq->Set(symbols::Sequence_StepStartEventField, nullptr, &visual);
+        auto* finish = Delegate(symbols::Sequence_StepEventClass, seq);
+        finish->Set("delegates", nullptr, &visual);
+        seq->Set(symbols::Sequence_StepFinishEventField, finish);
+        seq->Set(symbols::Sequence_RunningField, Number(0), &booleanType);
+        seq->Set(symbols::Sequence_FinishedField, Number(0), &booleanType);
+        seq->Set(symbols::Sequence_StartBlockedField, Number(!recycled), &booleanType);
+        seq->Set(symbols::Sequence_IndexField, Number(recycled ? 0 : -1), &integer);
+        seq->Set(symbols::Sequence_PendingField, Number(recycled), &integer);
+        auto* first = StepFixture(symbols::Sequence_AnimationStepClass, true);
+        auto* actor = Make(recycled ? symbols::Sequence_ActorClass : symbols::Sequence_EntityClass);
+        actor->Set(symbols::Sequence_ActorContextField, recycled ? Make(symbols::Sequence_ContextClass) : nullptr, &visual);
+        actor->Set(symbols::Sequence_ActorAnimatorField, Make(symbols::Sequence_AnimatorClass));
+        first->Set(symbols::Sequence_AnimationActorField, actor);
+        first->Set(symbols::Sequence_AnimationContextField, recycled ? Make(symbols::Sequence_ContextClass) : nullptr, &visual);
+        if (!recycled) {
+            seq->Set(symbols::Sequence_StepsField, Sequence(stepArray.c_str(), {first}));
+            seq->Set(symbols::Sequence_CurrentStepField, nullptr, &visual);
+        } else {
+            auto* next = StepFixture(symbols::Sequence_NextStepClass, false);
+            next->Set(symbols::Sequence_NextActorField, actor);
+            next->Set(symbols::Sequence_NextContextField, Make(symbols::Sequence_ContextClass));
+            auto* last = StepFixture(symbols::Sequence_CallbackStepClass, false);
+            auto* closure = Make(symbols::Sequence_ClosureClass);
+            closure->Set(symbols::Sequence_ClosureSequenceField, seq);
+            closure->Set(symbols::Sequence_ClosureActorField, actor);
+            auto* callback = Delegate("Action", closure);
+            callback->Set("delegates", nullptr, &visual);
+            last->Set(symbols::Sequence_CallbackField, callback);
+            seq->Set(symbols::Sequence_StepsField, Sequence(stepArray.c_str(), {first, next, last}));
+            seq->Set(symbols::Sequence_CurrentStepField, next);
+        }
+        return seq;
+    };
+    auto* dead = make(1, false);
+    auto* reused = make(2, true);
+    auto* live = make(3, false);
+    auto* listening = make(4, true);
+    auto first = [](Object* seq) {
+        return MemberOf(MemberOf(seq, symbols::Sequence_StepsField).value, "_items").value->slots[0];
+    };
+    auto actor = [&](Object* seq) { return MemberOf(first(seq), symbols::Sequence_AnimationActorField).value; };
+    MemberOf(actor(live), symbols::Sequence_ActorAnimatorField).value->attached = true;
+    MemberOf(listening, symbols::Sequence_EndEventField).value = Make("Listener");
+    auto* service = Make(symbols::Sequence_ServiceClass);
+    auto* work = Sequence(sequenceArray.c_str(), {live, dead, reused, listening});
+    auto* scratch = Sequence(sequenceArray.c_str(), {live, dead, reused, listening});
+    service->Set(symbols::Sequence_QueueField, work);
+    service->Set(symbols::Sequence_SnapshotField, scratch);
+    secondaryGphServices[1] = service;
+    auto& active = MemberOf(work, "_items").value->slots;
+    auto& copy = MemberOf(scratch, "_items").value->slots;
+    SweepAbandonedSequences(1);
+    SweepAbandonedSequences(60'000);
+    CHECK(work->number == 4 && sequenceTotals.passes == 1);
+
+    // Rebinding the actor or restoring the listener cancels an observation.
+    MemberOf(actor(reused), symbols::Sequence_ActorContextField).value = MemberOf(first(reused), symbols::Sequence_AnimationContextField).value;
+    MemberOf(first(dead), symbols::Sequence_StepCompletedEventField).value = Make("Listener");
+    SweepAbandonedSequences(60'001);
+    CHECK(work->number == 4);
+    MemberOf(actor(reused), symbols::Sequence_ActorContextField).value = nullptr;
+    MemberOf(first(dead), symbols::Sequence_StepCompletedEventField).value = nullptr;
+    SweepAbandonedSequences(120'001);
+    CHECK(work->number == 4);
+    ResetSequenceSweep(1);
+    SweepAbandonedSequences(180'001);
+    CHECK(work->number == 4);
+    SweepAbandonedSequences(240'001);
+    CHECK(work->number == 2 && active[0] == live && active[1] == listening && !active[2] && !active[3]);
+    CHECK(scratch->number == 4 && copy[1] == dead && copy[2] == reused);
+    CHECK(sequenceTotals.destroyed == 1 && sequenceTotals.recycled == 1 && sequenceTotals.queued == 2);
+    // Two removals consumed the frame budget. Resume the last slot next frame.
+    CHECK(sequenceTotals.passes == 4);
+    SweepAbandonedSequences(240'002);
+    CHECK(sequenceTotals.passes == 5);
+    for (unsigned i = 1; i <= 1000; ++i) {
+        work->number = 4;
+        active = copy;
+        const auto now = 240'001ULL + i * 120'002ULL;
+        SweepAbandonedSequences(now);
+        CHECK(work->number == 4);
+        SweepAbandonedSequences(now + 60'000);
+        CHECK(work->number == 2 && active[0] == live && active[1] == listening);
+        SweepAbandonedSequences(now + 60'001);
+    }
+    CHECK(sequenceTotals.destroyed == 1001 && sequenceTotals.recycled == 1001 && !sequenceTotals.errors);
+
+    // Keep both entries if either the runtime type or a bound field no longer matches.
+    ResetSequenceSweep(1);
+    work->number = 4;
+    active = copy;
+    SweepAbandonedSequences(1);
+    first(dead)->name = "UnexpectedStep";
+    MemberOf(actor(reused), symbols::Sequence_ActorContextField).name = "UnknownBinding";
+    SweepAbandonedSequences(60'001);
+    CHECK(work->number == 4 && sequenceTotals.queued == 4);
+    CHECK(sequenceTotals.destroyed == 1001 && sequenceTotals.recycled == 1001 && !sequenceTotals.errors);
+    ResetSequenceSweep(1);
+    secondaryGphServices[1] = nullptr;
+    CHECK(!sequenceTotals.queued);
+}
+
 } // namespace
 
 void CheckDetachedUi() {
@@ -416,6 +566,7 @@ void CheckDetachedUi() {
     CHECK(detachedUi.previous.size() == 3 && !detachedUi.previous.count(icon->number));
     CheckBankPool();
     CheckFloatingPool();
+    CheckAbandonedSequences();
 }
 
 } // namespace shared_engine

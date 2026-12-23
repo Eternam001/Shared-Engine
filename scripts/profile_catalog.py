@@ -81,6 +81,50 @@ def checked_profile(assembly: Path, source: bytes) -> tuple[dict, Path]:
     return profile, metadata
 
 
+# A sequence must be identified by a complete set of bindings from one client.
+# Earlier catalogs can still build, but must never trigger sequence removal.
+SEQUENCE_SYMBOLS = (
+    "Sequence_ServiceClass",
+    "Sequence_Class",
+    "Sequence_QueueField",
+    "Sequence_SnapshotField",
+    "Sequence_IdField",
+    "Sequence_RunningField",
+    "Sequence_FinishedField",
+    "Sequence_StepsField",
+    "Sequence_IndexField",
+    "Sequence_CurrentStepField",
+    "Sequence_StartBlockedField",
+    "Sequence_PendingField",
+    "Sequence_EndEventField",
+    "Sequence_StepStartEventField",
+    "Sequence_StepFinishEventField",
+    "Sequence_StepEventClass",
+    "Sequence_StepInterface",
+    "Sequence_StepCompletedEventField",
+    "Sequence_StepRunningField",
+    "Sequence_StepFinishedField",
+    "Sequence_StepWaitingField",
+    "Sequence_AnimationStepClass",
+    "Sequence_AnimationActorField",
+    "Sequence_AnimationContextField",
+    "Sequence_ContextClass",
+    "Sequence_ActorClass",
+    "Sequence_EntityClass",
+    "Sequence_ActorContextField",
+    "Sequence_ActorAnimatorField",
+    "Sequence_AnimatorClass",
+    "Sequence_NextStepClass",
+    "Sequence_NextActorField",
+    "Sequence_NextContextField",
+    "Sequence_CallbackStepClass",
+    "Sequence_CallbackField",
+    "Sequence_ClosureClass",
+    "Sequence_ClosureSequenceField",
+    "Sequence_ClosureActorField",
+)
+
+
 def read_symbol_catalog(version: str) -> dict:
     catalog_path = PROFILE_DIR / f"symbols-{version}.json"
     if not catalog_path.is_file():
@@ -88,7 +132,18 @@ def read_symbol_catalog(version: str) -> dict:
             f"Catalogue de symboles absent : {catalog_path}. "
             "Placer symbols-<version>.json dans core/profiles/ avant la compilation."
         )
-    return json.loads(catalog_path.read_text(encoding="utf-8"))
+    data = json.loads(catalog_path.read_text(encoding="utf-8"))
+    symbols = data["symbols"]
+    if not any(key in symbols for key in SEQUENCE_SYMBOLS):
+        symbols.update(dict.fromkeys(SEQUENCE_SYMBOLS, ""))
+    else:
+        for key in SEQUENCE_SYMBOLS:
+            value = symbols.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{catalog_path.name} — symbole de séquence absent ou vide {key}")
+        if symbols["Sequence_QueueField"] == symbols["Sequence_SnapshotField"]:
+            raise ValueError(f"{catalog_path.name} — les deux listes de séquences doivent être distinctes")
+    return data
 
 
 def extract_required_metadata_symbols(version: str) -> list[str]:
@@ -97,6 +152,8 @@ def extract_required_metadata_symbols(version: str) -> list[str]:
     syms: set[str] = set()
     for key, val in data["symbols"].items():
         if key in ("Session_PrimaryUiTagNamespace", "Session_PrimaryUiTagClass"):
+            continue
+        if key in SEQUENCE_SYMBOLS and not val:
             continue
         syms.add(val)
     for vals in data["arrays"].values():

@@ -2,6 +2,7 @@
 #include "sprite_references.h"
 #include "sessions/ui_state.h"
 #include "sessions/detached_ui.h"
+#include "sessions/sequence_cleanup.h"
 #include "sessions/options_state.h"
 #include "presentation/view_state.h"
 #include "world_state.h"
@@ -161,11 +162,13 @@ void FormatUiMemoryDiagnostic(char* buffer, std::size_t byteSize) {
     _snprintf_s(buffer, byteSize, _TRUNCATE,
         "  MEM_UI attached=%u detached=%u skipped_slots=%u cursor_removed=%llu fighter_removed=%llu "
         "buff_removed=%llu truncated=%llu sprite_keys=%llu sprite_releases=%llu sprite_blocked=%llu "
-        "loot=%llu challenges=%llu objectives=%llu markers=%llu passes=%llu overflow=%llu errors=%llu bank_tiles=%llu detached_types=%s",
+        "loot=%llu challenges=%llu objectives=%llu markers=%llu passes=%llu overflow=%llu errors=%llu bank_tiles=%llu "
+        "seq_queued=%llu seq_destroyed=%llu seq_recycled=%llu seq_passes=%llu seq_errors=%llu detached_types=%s",
         attached, detached, extent - limit, totals.cursorKeys, totals.fighterKeys, totals.buffKeys,
         totals.truncatedSnapshots, totals.spriteKeys, totals.spriteReleases, totals.spriteBlocked,
         sweep.loot, sweep.challenges, sweep.objectives, sweep.markers, sweep.passes, sweep.overflow, sweep.errors,
-        sweep.bankTiles, names);
+        sweep.bankTiles, sequenceTotals.queued, sequenceTotals.destroyed, sequenceTotals.recycled,
+        sequenceTotals.passes, sequenceTotals.errors, names);
 }
 
 void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize, char* spriteBuffer, std::size_t spriteBytes) {
