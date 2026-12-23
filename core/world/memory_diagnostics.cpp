@@ -1,5 +1,6 @@
 #include "map_state.h"
 #include "sessions/ui_state.h"
+#include "sessions/detached_ui.h"
 #include "presentation/view_state.h"
 #include "world_state.h"
 #include <algorithm>
@@ -153,11 +154,14 @@ void FormatUiMemoryDiagnostic(char* buffer, std::size_t byteSize) {
     char names[256]{};
     types.FormatTop(names, sizeof(names));
     const auto& totals = uiCleanupTotals;
+    const auto& sweep = detachedUiTotals;
     _snprintf_s(buffer, byteSize, _TRUNCATE,
         "  MEM_UI attached=%u detached=%u skipped_slots=%u cursor_removed=%llu fighter_removed=%llu "
-        "buff_removed=%llu truncated=%llu sprite_keys=%llu sprite_releases=%llu sprite_blocked=%llu detached_types=%s",
+        "buff_removed=%llu truncated=%llu sprite_keys=%llu sprite_releases=%llu sprite_blocked=%llu "
+        "loot=%llu challenges=%llu objectives=%llu markers=%llu passes=%llu overflow=%llu errors=%llu detached_types=%s",
         attached, detached, extent - limit, totals.cursorKeys, totals.fighterKeys, totals.buffKeys,
-        totals.truncatedSnapshots, totals.spriteKeys, totals.spriteReleases, totals.spriteBlocked, names);
+        totals.truncatedSnapshots, totals.spriteKeys, totals.spriteReleases, totals.spriteBlocked,
+        sweep.loot, sweep.challenges, sweep.objectives, sweep.markers, sweep.passes, sweep.overflow, sweep.errors, names);
 }
 
 void FormatManagedHeapDiagnostic(char* buffer, std::size_t byteSize) {

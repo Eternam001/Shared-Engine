@@ -3,6 +3,7 @@
 #include "session_cleanup_policy.h"
 #include "session_state.h"
 #include "ui_state.h"
+#include "detached_ui.h"
 #include "presentation/view_state.h"
 #include "world/world_state.h"
 #include <client_symbols_generated.h>
@@ -486,6 +487,7 @@ void* FindTradeHubAuctionListField(void* clsTradeHub, void* clsAuctionItemsList,
 }
 
 bool BindGenericStaticsApi(HMODULE gameModule) {
+    detachedUi = {};
     auto& stateObj = genericStaticsApi;
     stateObj.classes.clear();
     stateObj.refs.clear();
@@ -552,6 +554,9 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
         && Resolve(gameModule, "il2cpp_class_array_element_size", arrayElemSize)
         && Resolve(gameModule, "il2cpp_field_get_offset", fieldOffset);
     void* visualElementClass = FindClass("UnityEngine.UIElements", "VisualElement");
+    // The marker closure declares its owner as the common map view base.
+    void* banner = FindClass("Core.Services.Roleplay.CartographyService", "CartographyBannerView");
+    detachedUi.bannerBase = banner ? api.classGetParent(banner) : nullptr;
     void* spriteClass = FindClass("UnityEngine", "Sprite");
 
     auto scanObservedStaticClass = [&](void* cls, const char* clsLabel, bool includeVeDicts) {
@@ -596,6 +601,18 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
                                 || std::strcmp(fName, "s_mouseLeaveCursorMap") == 0)
                             && stateObj.dofusCursorMapCount < stateObj.dofusCursorMaps.size()) {
                             stateObj.dofusCursorMaps[stateObj.dofusCursorMapCount++] = dictInfo;
+                            if (stateObj.dofusCursorMapCount == 1)
+                                detachedUi.tables.push_back({dictInfo, 0, true});
+                        } else if (clsLabel && std::strcmp(clsLabel, symbols::Ui_VisualElementTrackerClass) == 0) {
+                            // Resolve the value slot from the real generic entry. Tracker
+                            // field names and the number of aliases vary by client build.
+                            void* value = api.classGetFieldFromName(clsEnt, "value");
+                            void* type = value ? viewApi.classFromType(optionsStateApi.getFieldType(value)) : nullptr;
+                            const auto off = value ? fieldOffset(value) : 0;
+                            const char* name = type ? api.classGetName(type) : nullptr;
+                            if (name && std::strcmp(name, "List`1") == 0 && off >= 16
+                                && off - 16 + sizeof(void*) <= static_cast<std::size_t>(stride))
+                                detachedUi.tables.push_back({dictInfo, off - 16, false});
                         }
                     }
                 }
@@ -847,6 +864,10 @@ bool BindGenericStaticsApi(HMODULE gameModule) {
 
 void ReleaseGenericStatics(int s) {
     if (s < 0) {
+        detachedUi.previous.clear();
+        detachedUi.current.clear();
+        detachedUi.table = detachedUi.slot = 0;
+        detachedUi.nextPass = 0;
         if (activeGenericStaticsSession != 0 && genericStaticsRefs[0]) {
             SwitchGenericStatics(0);
         }
@@ -914,7 +935,7 @@ std::uint32_t PurgePanelVisualElementDicts(void* closedPanel) {
     return totalRemoved;
 }
 
-static bool RemoveVisualKey(const VisualElementDictInfo& info, void* dict, void* key) {
+bool RemoveVisualKey(const VisualElementDictInfo& info, void* dict, void* key) {
     void* args[1] = {key};
     void* exception = nullptr;
     void* result = pointerApi.invoke(info.removeMethod, dict, args, &exception);

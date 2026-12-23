@@ -1,0 +1,248 @@
+#include "detached_ui.h"
+#include "options_state.h"
+#include "presentation/view_state.h"
+#include "world/world_state.h"
+#include <cstring>
+#include <cwchar>
+
+namespace shared_engine {
+
+#ifdef DOFUS_SHARED_ENGINE
+namespace {
+
+using Kind = DetachedUiKind;
+
+bool Named(void* type, const char* expected) {
+    const char* name = type ? api.classGetName(type) : nullptr;
+    return name && std::strcmp(name, expected) == 0;
+}
+
+bool Is(void* object, const char* expected) {
+    return object && Named(api.objectGetClass(object), expected);
+}
+
+void* FieldType(void* field) {
+    if (!field || (optionsStateApi.fieldFlags(field) & 0x0010)) return nullptr;
+    const auto type = optionsStateApi.getFieldType(field);
+    return type ? viewApi.classFromType(type) : nullptr;
+}
+
+void* Field(void* object, const char* name) {
+    return object ? api.classGetFieldFromName(api.objectGetClass(object), name) : nullptr;
+}
+
+bool ReadRef(void* object, const char* name, void*& out) {
+    void* field = Field(object, name);
+    void* type = FieldType(field);
+    if (!type || genericStaticsApi.isValueType(type)) return false;
+    out = nullptr;
+    api.fieldGetValue(object, field, &out);
+    return true;
+}
+
+void* Ref(void* object, const char* name) {
+    void* result = nullptr;
+    return ReadRef(object, name, result) ? result : nullptr;
+}
+
+// The minimap's generated callback fields are renamed between releases.
+// Match a unique declared type and verify the actual target before following it.
+void* UniqueMember(void* object, const char* name, void* declaredBase = nullptr) {
+    if (!object) return nullptr;
+    void* type = api.objectGetClass(object);
+    void* iter = nullptr;
+    void* found = nullptr;
+    while (void* field = optionsStateApi.nextField(type, &iter)) {
+        void* declared = FieldType(field);
+        if (!Named(declared, name) && (!declaredBase || declared != declaredBase)) continue;
+        if (found) return nullptr;
+        found = field;
+    }
+    void* value = nullptr;
+    if (found) api.fieldGetValue(object, found, &value);
+    return Is(value, name) ? value : nullptr;
+}
+
+bool AtParent(void* node, void* expected) {
+    void* physical = nullptr;
+    void* logical = nullptr;
+    return node && !uiApi.visualElementPanel(node, nullptr)
+        && ReadRef(node, "m_PhysicalParent", physical) && physical == expected
+        && ReadRef(node, "m_LogicalParent", logical) && logical == expected;
+}
+
+bool UiName(void* node, const wchar_t* expected) {
+    void* value = Ref(node, "m_Name");
+    if (!Is(value, "String")) return false;
+    const auto n = std::wcslen(expected);
+    const auto* text = api.stringChars(value);
+    return text && api.stringLength(value) == static_cast<int>(n) && !std::wmemcmp(text, expected, n);
+}
+
+// Reject unknown element types before reading slots as managed references.
+void** List(void* list, const char* arrayName, int size) {
+    if (!Is(list, "List`1")) return nullptr;
+    void* field = Field(list, "_size");
+    if (!Named(FieldType(field), "Int32")) return nullptr;
+    int count = -1;
+    api.fieldGetValue(list, field, &count);
+    if (count != size) return nullptr;
+    void* array = Ref(list, "_items");
+    if (!Is(array, arrayName) || worldApi.arrayLength(array) < static_cast<unsigned>(size)) return nullptr;
+    return FactoryReferenceSlots(array);
+}
+
+bool Objective(void* icon) {
+    if (!Is(icon, "DofusIcon") || !UiName(icon, L"icon_loc")) return false;
+    void* row = Ref(icon, "m_PhysicalParent");
+    if (!Is(row, "DofusVisualElement") || !UiName(row, L"ctr_objective") || !AtParent(icon, row)) return false;
+    void* root = Ref(row, "m_PhysicalParent");
+    if (!Is(root, "TemplateContainer") || !AtParent(row, root) || !AtParent(root, nullptr)) return false;
+    auto** container = List(Ref(root, "m_Children"), "VisualElement[]", 1);
+    auto** children = List(Ref(row, "m_Children"), "VisualElement[]", 2);
+    return container && container[0] == row && children && children[0] == icon
+        && Is(children[1], "DofusLabel") && UiName(children[1], L"lbl_objective") && AtParent(children[1], row);
+}
+
+Kind Classify(void* node, void* handlers, bool cursor) {
+    if (uiApi.visualElementPanel(node, nullptr)) return Kind::None;
+    if (cursor) return Objective(node) ? Kind::Objective : Kind::None;
+    if (!AtParent(node, nullptr)) return Kind::None;
+    if (Is(node, "VisualElement")) {
+        auto** callbacks = List(handlers, "EventCallback`1[]", 1);
+        if (!callbacks || !Is(callbacks[0], "EventCallback`1")
+            || !List(Ref(node, "m_Children"), "VisualElement[]", 0)) return Kind::None;
+        void* listener = Ref(callbacks[0], "m_target");
+        if (UniqueMember(listener, "VisualElement") != node) return Kind::None;
+        void* closure = Ref(UniqueMember(listener, "Action`1"), "m_target");
+        return UniqueMember(closure, "CartographyBannerView", detachedUi.bannerBase) ? Kind::Marker : Kind::None;
+    }
+
+    const bool challenge = Is(node, "ChallengeIcon");
+    if (!challenge && !Is(node, "Tile")) return Kind::None;
+    auto** tools = List(handlers, "Manipulator[]", challenge ? 1 : 2);
+    if (!tools || !Is(tools[0], "TooltipManipulator") || Ref(tools[0], "m_Target") != node) return Kind::None;
+    void* target = Ref(Ref(tools[0], "m_tooltipBuilder"), "m_target");
+    if (challenge) {
+        void* params = Ref(target, "makerParams");
+        void* data = Ref(node, "<data>k__BackingField");
+        return data && Is(params, "ChallengeTooltipInformation") && Ref(target, "<>4__this") == node
+            && Ref(params, "challengeWrapper") == data ? Kind::Challenge : Kind::None;
+    }
+    if (!Is(tools[1], "DofusContextualMenuManipulator") || Ref(tools[1], "m_Target") != node)
+        return Kind::None;
+    void* menu = Ref(Ref(tools[1], "m_menuBuilder"), "m_target");
+    return Is(Ref(target, "<>4__this"), "UIFightResultSimple") && Ref(target, "itemWrapper")
+        && Ref(menu, "itemTile") == node ? Kind::Loot : Kind::None;
+}
+
+bool Consider(const DetachedUiTable& table, void* dict, void* node, void* handlers) {
+    const Kind kind = Classify(node, handlers, table.cursor);
+    if (kind == Kind::None) return false;
+    void* field = Field(node, "controlid");
+    if (!Named(FieldType(field), "UInt32")) return false;
+    std::uint32_t id = 0;
+    api.fieldGetValue(node, field, &id);
+    if (!id) return false;
+    auto& sweep = detachedUi;
+    auto& totals = detachedUiTotals;
+    const auto old = sweep.previous.find(id);
+    if (old == sweep.previous.end() || old->second != kind) {
+        if (sweep.current.size() < 4096) sweep.current.emplace(id, kind);
+        else ++totals.overflow;
+        return false;
+    }
+
+    // Only the exact tables that rooted this shape. Never walk into child
+    // controls or remove unrelated dictionaries (notably storage pools).
+    sweep.previous.erase(old);
+    if (kind == Kind::Objective || kind == Kind::Loot) {
+        const auto removed = PurgeDofusCursorHandlerMaps(node);
+        uiCleanupTotals.cursorKeys += removed;
+        if (table.cursor) {
+            if (removed) ++totals.objectives;
+            if (removed != 2) ++totals.errors;
+            return true;
+        }
+    }
+    if (RemoveVisualKey(table.info, dict, node)) {
+        if (kind == Kind::Loot) ++totals.loot;
+        if (kind == Kind::Challenge) ++totals.challenges;
+        if (kind == Kind::Marker) ++totals.markers;
+    } else {
+        ++totals.errors;
+    }
+    return true;
+}
+
+bool IsAlias(std::size_t index, void* dict) {
+    for (std::size_t i = 0; i < index; ++i) {
+        void* other = nullptr;
+        pointerApi.readStatic(detachedUi.tables[i].info.fieldPtr, &other);
+        if (other == dict) return true;
+    }
+    return false;
+}
+
+void Step(std::uint64_t now) {
+    auto& sweep = detachedUi;
+    unsigned slots = 64, removals = 4;
+    while (sweep.table < sweep.tables.size()) {
+        const auto& table = sweep.tables[sweep.table];
+        const auto& d = table.info;
+        void* dict = nullptr;
+        pointerApi.readStatic(d.fieldPtr, &dict);
+        if (dict && !IsAlias(sweep.table, dict)) {
+            void* entries = nullptr;
+            int count = 0;
+            api.fieldGetValue(dict, d.entriesField, &entries);
+            api.fieldGetValue(dict, d.countField, &count);
+            if (entries && count > 0 && static_cast<unsigned>(count) <= worldApi.arrayLength(entries)
+                && d.entryStride > 0 && d.hashOffset + sizeof(int) <= static_cast<unsigned>(d.entryStride)
+                && d.keyOffset + sizeof(void*) <= static_cast<unsigned>(d.entryStride)
+                && (table.cursor || table.valueOffset + sizeof(void*) <= static_cast<unsigned>(d.entryStride))) {
+                const auto* base = static_cast<const char*>(entries) + worldApi.arrayHeaderBytes();
+                while (sweep.slot < static_cast<unsigned>(count)) {
+                    if (!slots || !removals) return;
+                    --slots;
+                    const char* entry = base + static_cast<std::size_t>(sweep.slot++) * d.entryStride;
+                    int hash = -1;
+                    std::memcpy(&hash, entry + d.hashOffset, sizeof(hash));
+                    if (hash < 0) continue;
+                    void* node = nullptr;
+                    void* handlers = nullptr;
+                    std::memcpy(&node, entry + d.keyOffset, sizeof(node));
+                    if (!table.cursor) std::memcpy(&handlers, entry + table.valueOffset, sizeof(handlers));
+                    if (node && Consider(table, dict, node, handlers)) --removals;
+                }
+            }
+        }
+        ++sweep.table;
+        sweep.slot = 0;
+    }
+    sweep.previous.swap(sweep.current);
+    sweep.current.clear();
+    sweep.table = 0;
+    sweep.nextPass = now + 60'000;
+    ++detachedUiTotals.passes;
+}
+
+} // namespace
+
+void SweepDetachedUi(std::uint64_t now) {
+    if (GetCurrentThreadId() != mainThread || detachedUi.failed || now < detachedUi.nextPass
+        || !genericStaticsApiReady || !worldApiReady || !pointerApiReady || !uiApiReady
+        || !optionsStateApiReady || !viewApiReady || !entityFactoryApiReady || !entityFactoryApi.unbox
+        || !uiApi.visualElementPanel || !genericStaticsApi.isValueType
+        || genericStaticsApi.dofusCursorMapCount != 2 || detachedUi.tables.empty()) return;
+    __try {
+        Step(now);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        detachedUi.failed = true;
+        ++detachedUiTotals.errors;
+        Log("ui_cache=detached_sweep_disabled");
+    }
+}
+#endif
+
+} // namespace shared_engine

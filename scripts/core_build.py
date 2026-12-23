@@ -37,6 +37,7 @@ CORE_SOURCES = tuple(CORE_DIR / source for source in (
     "input/window_keyboard.cpp",
     "input/window_pointer.cpp",
     "sessions/static_isolation.cpp",
+    "sessions/detached_ui.cpp",
     "sessions/session_context.cpp",
     "sessions/session_network.cpp",
     "sessions/session_options.cpp",

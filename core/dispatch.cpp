@@ -11,6 +11,7 @@
 #include "sessions/session_state.h"
 #include "sessions/session_cleanup_policy.h"
 #include "sessions/ui_state.h"
+#include "sessions/detached_ui.h"
 #include "sessions/options_state.h"
 #include "world/map_state.h"
 #include "world/world_state.h"
@@ -1410,6 +1411,7 @@ void Tick(void* compositor) {
             PurgeUnusedAssetsIfDue();
             TrimMemoryAfterCloseIfDue();
             PurgeUnusedAssetsPeriodicallyIfDue();
+            SweepDetachedUi(GetTickCount64());
             PurgePvSpriteCacheIfDue();
         }
         if (IsSecondarySession(sComp) && views[sComp].textureHandle) {

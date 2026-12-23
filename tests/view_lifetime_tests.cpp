@@ -21,6 +21,7 @@ void CheckPresenter();
 void CheckWarpFrame(bool resizeBeforeDraw);
 void EmitHeapSamples();
 void CheckFighterReset();
+void CheckDetachedUi();
 void CheckSpriteCache();
 void CheckFrameDelivery();
 void CheckWindowCreation();
@@ -489,6 +490,7 @@ int main(int argc, char** argv) {
     else if (scenario == "warp_resize") CheckWarpFrame(true);
     else if (scenario == "heap") EmitHeapSamples();
     else if (scenario == "fighter_reset") CheckFighterReset();
+    else if (scenario == "detached_ui") CheckDetachedUi();
     else if (scenario == "sprites") CheckSpriteCache();
     else if (scenario == "delivery") CheckFrameDelivery();
     else if (scenario == "creation") CheckWindowCreation();
