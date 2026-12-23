@@ -19,7 +19,9 @@ def inventory(report: dict) -> dict[str, Counts]:
 
     def record(path, scope, counts):
         normalized = "/" + path.replace("\\", "/")
-        marker = f"/shared-engine/{scope}/"
+        marker = f"/shared-engine/multi-window/{scope}/"
+        if marker not in normalized:
+            marker = f"/shared-engine/{scope}/"
         if marker not in normalized and not normalized.startswith(f"/{scope}/"):
             raise ValueError(f"Chemin hors périmètre — {path}")
         name = scope + "/" + normalized.split(marker if marker in normalized else f"/{scope}/", 1)[1]

@@ -1,14 +1,22 @@
 #include "log_files.h"
 #include "host/host_hooks.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 namespace shared_engine {
 namespace {
 
 constexpr std::size_t MaximumPathCharacters = 32767;
+constexpr std::size_t MaxRetainedProcessLogs = 10;
+
+struct LogEntryInfo {
+    std::wstring path;
+    ULONGLONG lastWriteTime;
+};
 
 std::wstring ExtendedPath(std::wstring path) {
     // The host executable and Windows policy may both use legacy path limits.
@@ -21,6 +29,60 @@ std::wstring ExtendedPath(std::wstring path) {
     }
     if (path.size() >= MaximumPathCharacters) return {};
     return path;
+}
+
+void PruneOldProcessLogs(std::wstring_view directory, const wchar_t* filenameFormat, std::wstring_view activePath) noexcept {
+    if (!filenameFormat || directory.empty()) return;
+    try {
+        const std::wstring_view fmt(filenameFormat);
+        const auto percentPos = fmt.find(L'%');
+        if (percentPos == std::wstring_view::npos || percentPos == 0) return;
+        const auto dotPos = fmt.rfind(L'.');
+        const std::wstring_view prefix = fmt.substr(0, percentPos);
+        const std::wstring_view suffix = (dotPos != std::wstring_view::npos && dotPos > percentPos)
+            ? fmt.substr(dotPos)
+            : std::wstring_view{};
+        std::wstring patternName(prefix);
+        patternName += L'*';
+        patternName += suffix;
+        const std::wstring pattern = LogPathInDirectory(directory, patternName);
+        if (pattern.empty()) return;
+
+        const auto activeSep = activePath.find_last_of(L'\\');
+        const std::wstring activeName(activeSep == std::wstring_view::npos ? activePath : activePath.substr(activeSep + 1));
+
+        WIN32_FIND_DATAW data{};
+        HANDLE find = FindFirstFileW(pattern.c_str(), &data);
+        if (find == INVALID_HANDLE_VALUE) return;
+
+        std::vector<LogEntryInfo> others;
+        do {
+            if ((data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) continue;
+            const std::wstring_view name(data.cFileName);
+            if (name.size() < prefix.size() + suffix.size()) continue;
+            if (_wcsnicmp(data.cFileName, prefix.data(), prefix.size()) != 0) continue;
+            if (!suffix.empty() && _wcsicmp(data.cFileName + name.size() - suffix.size(), suffix.data()) != 0) continue;
+            if (_wcsicmp(data.cFileName, activeName.c_str()) == 0) continue;
+            auto fullPath = LogPathInDirectory(directory, name);
+            if (fullPath.empty()) continue;
+            const ULONGLONG writeTime = (static_cast<ULONGLONG>(data.ftLastWriteTime.dwHighDateTime) << 32)
+                | data.ftLastWriteTime.dwLowDateTime;
+            others.push_back({std::move(fullPath), writeTime});
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+
+        // Keep MaxRetainedProcessLogs including the currently opened log file.
+        const std::size_t keepOthers = MaxRetainedProcessLogs > 0 ? MaxRetainedProcessLogs - 1 : 0;
+        if (others.size() <= keepOthers) return;
+        std::sort(others.begin(), others.end(), [](const LogEntryInfo& a, const LogEntryInfo& b) {
+            return a.lastWriteTime > b.lastWriteTime;
+        });
+        for (std::size_t i = keepOthers; i < others.size(); ++i) {
+            // Silently skip logs still held open by another active process.
+            DeleteFileW(others[i].path.c_str());
+        }
+    } catch (...) {
+    }
 }
 
 } // namespace
@@ -116,6 +178,7 @@ HANDLE OpenProcessLogInDirectory(std::wstring_view directory, const wchar_t* fil
         CloseHandle(handle);
         return INVALID_HANDLE_VALUE;
     }
+    PruneOldProcessLogs(directory, filenameFormat, path);
     return handle;
 }
 

@@ -34,6 +34,8 @@ class CoverageScopeTests(unittest.TestCase):
         before = report((r"shared-engine\core\a.cpp", 3, 2), ("core/b.cpp", 5, 4), ("core/h.h", 40, 10))
         after = report(("core/b.cpp", 5, 4), ("/build/shared-engine/core/a.cpp", 3, 2))
         self.assertIn("2/8 (25,0 %)", compare(before, after))
+        moved = report(("core/b.cpp", 5, 4), ("/build/shared-engine/multi-window/core/a.cpp", 3, 2))
+        self.assertIn("2/8 (25,0 %)", compare(before, moved))
         for invalid in (
             report(("core/a.cpp", 3, 2), ("core/c.cpp", 5, 4)),
             report(("core/a.cpp", 3, 4), ("core/b.cpp", 5, 2)),

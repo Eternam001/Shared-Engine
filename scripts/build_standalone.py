@@ -147,7 +147,7 @@ def build_standalone_dll(
     inputs_sha256: tuple[bytes, bytes, bytes],
     additional_validation: Callable[[Path], None] | None = None,
 ) -> Path:
-    """Compile version.dll en liant shared-engine/core + shared-engine/standalone."""
+    """Build version.dll from the local core and standalone directories."""
     profiles.verify_appel_session_abi()
     vcvars = vcvars64_path()
     output_dir = output_dir.resolve()
