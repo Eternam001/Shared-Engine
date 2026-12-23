@@ -473,11 +473,11 @@ bool FindSpriteHandle(void* resourceObj, SpriteHandle& handle, bool itemOnly = f
         void* key = nullptr;
         std::memcpy(&key, elem + mapApi.res2HandleKeyOffset, sizeof(key));
         if (key != resourceObj) continue;
-        if (itemOnly) {
-            SpriteReferences check{};
-            check.Observe(elem, stride);
-            if (check.items != 1) return false;
-        }
+        // A matching key can outlive its operation. Keep the last cache key
+        // unless its handle matches a live, referenced operation.
+        SpriteReferences check{};
+        check.Observe(elem, stride);
+        if (!check.observed || (itemOnly && !check.items)) return false;
         std::memcpy(handle.value, elem + mapApi.res2HandleValueOffset, bytes);
         return true;
     }

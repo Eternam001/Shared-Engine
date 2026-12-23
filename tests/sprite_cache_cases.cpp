@@ -1,5 +1,6 @@
 #include "presentation/view_state.h"
 #include "sessions/session_state.h"
+#include "sessions/options_state.h"
 #include "sessions/ui_state.h"
 #include "world/map_state.h"
 #include "world/world_state.h"
@@ -12,7 +13,9 @@
 namespace shared_engine {
 namespace {
 
-struct Entry { int hash; void* key; void* value; };
+struct Entry { int hash; void* key; void* value; int version{}; };
+int versionField{}, refsField{}, operationVersion{}, operationRefs{1};
+char integerType[] = "Int32";
 struct Table {
     std::array<Entry, 72> entries{};
     int count{}, freeCount{};
@@ -45,7 +48,9 @@ bool rejectSecond = true;
 std::vector<void*> freed;
 
 void ReadField(void* instance, void* field, void* out) {
-    if (field == &countField || field == &freeField) {
+    if (field == &versionField || field == &refsField) {
+        *static_cast<int*>(out) = field == &versionField ? operationVersion : operationRefs;
+    } else if (field == &countField || field == &freeField) {
         auto& table = *static_cast<Table*>(instance);
         *static_cast<int*>(out) = field == &countField ? table.count : table.freeCount;
     } else if (field == &sizeField) {
@@ -127,7 +132,19 @@ void InstallCache() {
     mapApi.addrRes2HandleCountField = &countField;
     mapApi.addrReleaseHandleMethod = &releaseMethod;
     mapApi.res2HandleEntryStride = sizeof(Entry);
-    mapApi.res2HandleValueSize = sizeof(void*);
+    mapApi.res2HandleValueSize = sizeof(Entry) - offsetof(Entry, value);
+    mapApi.spriteOperationOffset = offsetof(Entry, value);
+    mapApi.spriteVersionOffset = offsetof(Entry, version);
+    viewApiReady = optionsStateApiReady = true;
+    api.classGetFieldFromName = [](void*, const char* name) -> void* {
+        if (std::strcmp(name, "m_Version") == 0) return &versionField;
+        if (std::strcmp(name, "m_referenceCount") == 0) return &refsField;
+        return nullptr;
+    };
+    api.classGetName = [](void* type) { return static_cast<const char*>(type); };
+    optionsStateApi.fieldFlags = [](const void*) { return 0; };
+    optionsStateApi.getFieldType = [](const void*) -> const void* { return integerType; };
+    viewApi.classFromType = [](const void* type) { return const_cast<void*>(type); };
     mapApi.res2HandleHashOffset = offsetof(Entry, hash);
     mapApi.res2HandleKeyOffset = offsetof(Entry, key);
     mapApi.res2HandleValueOffset = offsetof(Entry, value);
@@ -187,7 +204,16 @@ void CheckSpriteCache() {
     CHECK(PurgePvSpriteCacheIfDue(420'006, true) == 0);
     CHECK(cache.count - cache.freeCount == 65 && uiCleanupTotals.spriteBlocked == 2);
     handles.entries[2].hash = 2;
-    CHECK(PurgePvSpriteCacheIfDue(420'007, true) == 1);
+    // A recycled operation may still be reachable under the same sprite key.
+    operationVersion = 1;
+    CHECK(PurgePvSpriteCacheIfDue(420'007, true) == 0);
+    CHECK(cache.count - cache.freeCount == 65 && freed.size() == 3);
+    handles.entries[2].version = operationVersion;
+    operationRefs = 0;
+    CHECK(PurgePvSpriteCacheIfDue(420'008, true) == 0);
+    CHECK(cache.count - cache.freeCount == 65 && uiCleanupTotals.spriteBlocked == 4);
+    operationRefs = 1;
+    CHECK(PurgePvSpriteCacheIfDue(420'009, true) == 1);
     CHECK(cache.count - cache.freeCount == 64 && freed.size() == 4);
     publishedSessions[1].store(nullptr);
 }
